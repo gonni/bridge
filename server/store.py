@@ -1,0 +1,251 @@
+"""프로젝트(세션 묶음)·세션 목록·설정을 한 JSON 파일에 둔다.
+
+세션 대화 내용 자체는 Claude Code가 ~/.claude/projects/…/<id>.jsonl 에 쓴다 — 여기에는 목록·표시용 정보만.
+"""
+import json
+import os
+import threading
+import time
+import uuid
+
+from . import config
+
+_lock = threading.RLock()
+_state = None
+_dirty = False
+_last_save = 0.0
+
+COLORS = ["#5b8def", "#22a06b", "#e2683c", "#a970ff", "#d4a72c", "#1aa3b8", "#e0457b", "#7a869a"]
+
+DEFAULT_SETTINGS = {
+    "idle_minutes": 30,          # 마지막 활동 뒤 이만큼 조용하면 CLI 프로세스를 내린다(대화는 남음)
+    "default_backend": "claude",
+    "default_model": "",
+    "default_mode": "bypassPermissions",
+    "default_effort": "",
+    "enter_sends": True,
+    "project_sort": "manual",    # 사이드바 프로젝트 순서: manual(직접 끌어 정함) | activity(최근 활동 많은 순)
+}
+
+
+def _path():
+    return os.path.join(config.DATA, "state.json")
+
+
+def load():
+    global _state
+    with _lock:
+        if _state is not None:
+            return _state
+        p = _path()
+        st = None
+        if os.path.exists(p):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    st = json.load(f)
+            except Exception:
+                os.replace(p, p + ".broken-%d" % int(time.time()))
+        if not isinstance(st, dict):
+            st = {}
+        st.setdefault("projects", {})
+        st.setdefault("sessions", {})
+        st.setdefault("settings", {})
+        for k, v in DEFAULT_SETTINGS.items():
+            st["settings"].setdefault(k, v)
+        st.setdefault("project_order", list(st["projects"].keys()))
+        _state = st
+        return _state
+
+
+def save(force=False):
+    """쓰기는 모아서 — 잦은 상태 변화(읽음 표시 등)로 디스크를 두드리지 않게."""
+    global _dirty, _last_save
+    with _lock:
+        _dirty = True
+        if not force and time.time() - _last_save < 1.0:
+            return
+        _flush()
+
+
+def _flush():
+    global _dirty, _last_save
+    with _lock:
+        if not _dirty or _state is None:
+            return
+        p = _path()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_state, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, p)
+        _dirty = False
+        _last_save = time.time()
+
+
+def flusher():
+    while True:
+        time.sleep(1.5)
+        try:
+            _flush()
+        except Exception as e:  # pragma: no cover
+            print("store flush error", e, flush=True)
+
+
+# ---------- 프로젝트 ----------
+
+def projects():
+    st = load()
+    order = [p for p in st["project_order"] if p in st["projects"]]
+    for pid in st["projects"]:
+        if pid not in order:
+            order.append(pid)
+    return [st["projects"][p] for p in order]
+
+
+def project(pid):
+    return load()["projects"].get(pid)
+
+
+def project_for_path(path):
+    path = os.path.realpath(path)
+    for p in load()["projects"].values():
+        if os.path.realpath(p["path"]) == path:
+            return p
+    return None
+
+
+def add_project(name, path, defaults=None):
+    with _lock:
+        st = load()
+        pid = "p" + uuid.uuid4().hex[:10]
+        n = len(st["projects"])
+        st["projects"][pid] = {
+            "id": pid,
+            "name": name or os.path.basename(path.rstrip("/")) or path,
+            "path": path,
+            "color": COLORS[n % len(COLORS)],
+            "created": time.time(),
+            "collapsed": False,
+            "defaults": defaults or {},
+            "note": "",
+        }
+        st["project_order"].append(pid)
+        save(force=True)
+        return st["projects"][pid]
+
+
+def update_project(pid, **kw):
+    with _lock:
+        p = project(pid)
+        if not p:
+            return None
+        for k in ("name", "color", "collapsed", "defaults", "note", "path"):
+            if k in kw and kw[k] is not None:
+                p[k] = kw[k]
+        save()
+        return p
+
+
+def bump_activity(pid, n=1):
+    """프로젝트 하루 활동(보낸 메시지 수) — 사이드바 「활동순」 정렬에 쓴다. 30일만 남긴다."""
+    with _lock:
+        p = project(pid)
+        if not p:
+            return
+        day = time.strftime("%Y-%m-%d")
+        act = p.setdefault("activity", {})
+        act[day] = act.get(day, 0) + n
+        for d in sorted(act)[:-30]:
+            act.pop(d, None)
+        save()
+
+
+def reorder_projects(order):
+    with _lock:
+        st = load()
+        st["project_order"] = [p for p in order if p in st["projects"]]
+        save()
+
+
+def delete_project(pid):
+    with _lock:
+        st = load()
+        st["projects"].pop(pid, None)
+        st["project_order"] = [p for p in st["project_order"] if p != pid]
+        for s in st["sessions"].values():
+            if s.get("project") == pid:
+                s["project"] = None
+                s["archived"] = True
+        save(force=True)
+
+
+# ---------- 세션 ----------
+
+def sessions():
+    return list(load()["sessions"].values())
+
+
+def session(sid):
+    return load()["sessions"].get(sid)
+
+
+def add_session(sid, project_id, backend, model="", mode="", effort="", title="", cwd="", worktree="", imported=False):
+    with _lock:
+        st = load()
+        now = time.time()
+        st["sessions"][sid] = {
+            "id": sid,
+            "project": project_id,
+            "title": title,
+            "backend": backend,
+            "model": model,
+            "mode": mode,
+            "effort": effort,
+            "cwd": cwd,
+            "worktree": worktree,
+            "created": now,
+            "updated": now,
+            "archived": False,
+            "pinned": False,
+            "unread": False,
+            "imported": imported,
+            "started": imported,     # 이미 대화 기록이 있으면 --resume, 아니면 --session-id
+            "cost": 0.0,
+            "turns": 0,
+            "ctx_tokens": 0,
+            "summary": "",
+            "needs_action": "",
+            "handoff": None,
+        }
+        save(force=True)
+        return st["sessions"][sid]
+
+
+def update_session(sid, **kw):
+    with _lock:
+        s = session(sid)
+        if not s:
+            return None
+        for k, v in kw.items():
+            s[k] = v
+        save()
+        return s
+
+
+def delete_session(sid):
+    with _lock:
+        load()["sessions"].pop(sid, None)
+        save(force=True)
+
+
+def settings():
+    return load()["settings"]
+
+
+def update_settings(**kw):
+    with _lock:
+        s = settings()
+        for k in DEFAULT_SETTINGS:
+            if k in kw:
+                s[k] = kw[k]
+        save()
+        return s

@@ -1,0 +1,274 @@
+// 대화상자: 프로젝트 추가·설정, 세션 가져오기, 설정, 빠른 전환(⌘K), 프로젝트 고르기
+import { h, icon, api, ago, size, toast, toastErr, modal, menu, confirmDlg, debounce, LS } from './util.js';
+import { S, project, runState } from './state.js';
+import { MODE_OPTS, modelOptions, optionEls, EFFORT_LEVELS } from './composer.js';
+
+let A;
+export function initDialogs(actions) { A = actions; }
+
+const COLORS = ['#5b8def', '#22a06b', '#e2683c', '#a970ff', '#d4a72c', '#1aa3b8', '#e0457b', '#7a869a'];
+const sel = (opts, val, attrs = {}) => h('select.input', attrs, optionEls(opts, val));
+const field = (label, ctrl, hint) => h('label.field', h('span', label), ctrl, hint ? h('small.muted', hint) : null);
+const BACKEND_OPTS = () => [['claude', 'Claude (Anthropic)'], ['qwen', `Qwen4 (${S.where})`]];
+// 모델·effort 목록은 CLI가 알려 주는 것(composer.js modelOptions·effortOptions). 기본값 칸에서는 모든 단계를 보인다.
+const EFFORT_ALL = [['', '기본', '모델 기본값'], ...EFFORT_LEVELS.map((l) => [l, l])];
+const MODE_SEL = MODE_OPTS.map(([v, l]) => [v, l]);
+
+// ======================================================================== 프로젝트 고르기
+
+export function pickProject(e, cb, preferPid) {
+  const fn = cb || ((pid) => A.newDraft(pid));
+  if (S.projects.length === 1) { fn(S.projects[0].id); return; }
+  const list = [...S.projects].sort((a, b) => (b.id === preferPid) - (a.id === preferPid));
+  menu(e, [{ head: '프로젝트' }, ...list.map((p) => ({ icon: 'folder', label: p.name, fn: () => fn(p.id) })), '-', { icon: 'plus', label: '새 프로젝트…', fn: () => newProject() }]);
+}
+
+// ======================================================================== 프로젝트 추가
+
+export function newProject(initialPath) {
+  const pathInp = h('input.input.mono', { value: initialPath || (S.home ? S.home + '/' : '~/'), placeholder: '/path/to/project', autocomplete: 'off', spellcheck: false });
+  const nameInp = h('input.input', { placeholder: '비우면 폴더 이름' });
+  const backend = sel(BACKEND_OPTS(), S.settings.default_backend || 'claude');
+  const ac = h('div.dir-ac', { hidden: true });
+  const info = h('div.dir-info');
+  let items = [], idx = -1;
+  const suggest = debounce(async () => {
+    try {
+      const r = await api(`/api/fs/dirs?path=${encodeURIComponent(pathInp.value)}`);
+      items = r.items || [];
+      idx = -1;
+      ac.hidden = !items.length;
+      ac.replaceChildren(...items.map((p, i) => h('div', { onmousedown: (e) => { e.preventDefault(); choose(i); } }, p)));
+      info.replaceChildren();
+      if (r.info) {
+        info.append(...[h('span.chip.ok', icon('check'), '폴더 있음'),
+          r.info.git ? h('span.chip', icon('git'), 'git') : null,
+          r.info.claude_md ? h('span.chip', 'CLAUDE.md') : null,
+          r.info.sessions ? h('span.chip.accent', `Claude 대화 ${r.info.sessions}개`) : null].filter(Boolean));
+        if (!nameInp.value) nameInp.placeholder = r.info.path.split('/').pop();
+      }
+    } catch { }
+  }, 140);
+  const choose = (i) => { pathInp.value = items[i] + '/'; ac.hidden = true; suggest(); pathInp.focus(); };
+  pathInp.addEventListener('input', suggest);
+  pathInp.addEventListener('focus', suggest);
+  pathInp.addEventListener('blur', () => setTimeout(() => { ac.hidden = true; }, 150));
+  pathInp.addEventListener('keydown', (e) => {
+    if (ac.hidden || !items.length) { if (e.key === 'Enter') { e.preventDefault(); go(); } return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      idx = (idx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      [...ac.children].forEach((c, i) => c.classList.toggle('on', i === idx));
+      ac.children[idx].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Tab' || (e.key === 'Enter' && idx >= 0)) { e.preventDefault(); choose(Math.max(0, idx)); }
+    else if (e.key === 'Enter') { e.preventDefault(); go(); }
+  });
+  const go = async () => {
+    const path = pathInp.value.trim().replace(/\/+$/, '') || '/';
+    try {
+      const p = await api('/api/projects', { path, name: nameInp.value.trim(), defaults: { backend: backend.value } });
+      m.close();
+      const st = await A.reload();
+      toast(`「${p.name}」 프로젝트를 추가했습니다`);
+      const r = await api(`/api/projects/${p.id}/importable`).catch(() => ({ items: [] }));
+      if ((r.items || []).length) importSessions(p.id);
+      else A.newDraft(p.id);
+    } catch (e) { toastErr(e); }
+  };
+  const m = modal({
+    title: '프로젝트(작업 폴더) 추가',
+    body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+      h('p.muted', { style: { margin: '0', fontSize: '13px' } }, 'Mac의 폴더 하나를 프로젝트로 묶습니다. 세션은 이 폴더에서 Claude Code를 띄웁니다.'),
+      field('폴더 경로', h('div', pathInp, ac, info)),
+      field('이름', nameInp),
+      field('기본 모델', backend)),
+    foot: [h('button.btn', { onclick: () => m.close() }, '취소'), h('button.btn.primary', { onclick: go }, '추가')],
+  });
+  setTimeout(() => { pathInp.focus(); pathInp.setSelectionRange(pathInp.value.length, pathInp.value.length); suggest(); }, 50);
+}
+
+// ======================================================================== 프로젝트 설정
+
+export function projectSettings(p) {
+  const d = p.defaults || {};
+  const name = h('input.input', { value: p.name });
+  const path = h('input.input.mono', { value: p.path });
+  let color = p.color;
+  const sw = h('div', { style: { display: 'flex', gap: '6px' } }, COLORS.map((c) => h('button', {
+    style: { width: '24px', height: '24px', borderRadius: '7px', border: c === color ? '2px solid var(--ink)' : '1px solid var(--line)', background: c, cursor: 'pointer' },
+    onclick: (e) => { color = c; [...sw.children].forEach((b) => { b.style.border = '1px solid var(--line)'; }); e.currentTarget.style.border = '2px solid var(--ink)'; },
+  })));
+  const backend = sel(BACKEND_OPTS(), d.backend || '');
+  backend.insertBefore(h('option', { value: '', selected: !d.backend }, '전체 설정 따름'), backend.firstChild);
+  const model = sel(modelOptions(d.model || ''), d.model || '');
+  const mode = sel([['', '전체 설정 따름'], ...MODE_SEL], d.mode || '');
+  const effort = sel(EFFORT_ALL, d.effort || '');
+  const note = h('textarea.input', { rows: 2, placeholder: '메모(나만 봄)' }, p.note || '');
+  const save = async () => {
+    try {
+      await api(`/api/projects/${p.id}`, { name: name.value.trim() || p.name, path: path.value.trim(), color, note: note.value, defaults: { backend: backend.value, model: model.value, mode: mode.value, effort: effort.value } });
+      m.close();
+      toast('저장했습니다');
+    } catch (e) { toastErr(e); }
+  };
+  const m = modal({
+    title: '프로젝트 설정',
+    body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+      field('이름', name), field('색', sw), field('폴더', path, '옮겼을 때만 바꾸세요. 기존 세션은 원래 폴더 기록을 씁니다.'),
+      h('div.sect-h', { style: { padding: '6px 0 0' } }, '새 세션 기본값'),
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' } },
+        field('모델', backend), field('Claude 모델', model), field('권한', mode), field('effort(생각 세기)', effort)),
+      field('메모', note)),
+    foot: [h('button.btn', { onclick: () => m.close() }, '취소'), h('button.btn.primary', { onclick: save }, '저장')],
+  });
+}
+
+// ======================================================================== 세션 가져오기
+
+/** resume = Claude Code의 /resume처럼: 이 폴더의 모든 대화(Bridge 목록에 있는 것 포함)를 최근 순으로 → 고르면 열어서 이어 하기 */
+export async function importSessions(pid, { resume = false, cur = null } = {}) {
+  const list = h('div.imp-list', h('div.empty-s', h('span.spin'), ' Claude 대화 기록을 찾는 중…'));
+  const q = h('input.input', { placeholder: '찾기 (제목·첫 질문·마지막 질문·폴더)' });
+  const p = pid ? project(pid) : null;
+  const m = modal({
+    title: resume ? `이전 대화 이어 하기${p ? ` — ${p.name}` : ''}` : p ? `「${p.name}」의 기존 세션 가져오기` : '기존 Claude 세션 가져오기', cls: 'lg',
+    body: h('div', h('p.muted', { style: { margin: '0 0 8px', fontSize: '13px' } }, resume
+      ? 'Claude Code의 /resume과 같습니다 — 이 폴더에서 Bridge·데스크톱 앱·터미널로 나눈 대화를 최근 순으로 보여 줍니다. 고르면 그 대화를 열고, 다음 메시지부터 이어서 진행합니다(--resume).'
+      : 'Mac 데스크톱 앱·터미널에서 쓰던 Claude Code 대화를 이어 할 수 있게 목록에 넣습니다. 대화 기록은 그대로 둡니다.'), q, list),
+    foot: [h('button.btn', { onclick: () => m.close() }, '닫기')],
+  });
+  let items = [];
+  try {
+    const r = await api(pid ? `/api/projects/${pid}/importable${resume ? '?all=1' : ''}` : '/api/claude-sessions?limit=200');
+    items = r.items || [];
+  } catch (e) { list.replaceChildren(h('div.empty-s', e.message)); return; }
+  const draw = () => {
+    const f = q.value.trim().toLowerCase();
+    const shown = items.filter((it) => !f || [it.title, it.first_prompt, it.last_prompt, it.cwd].some((x) => (x || '').toLowerCase().includes(f)));
+    if (!shown.length) { list.replaceChildren(h('div.empty-s', items.length ? '맞는 대화가 없습니다' : '가져올 대화가 없습니다')); return; }
+    list.replaceChildren(...shown.slice(0, 150).map((it) => {
+      const btn = it.id === cur ? h('span.chip', '지금 이 대화')
+        : it.known
+        ? h('button.btn.small' + (resume ? '.primary' : ''), { onclick: () => { m.close(); A.open(it.id); } }, resume ? '이어 하기' : '열기')
+        : h('button.btn.small.primary', {
+          onclick: async (e) => {
+            e.currentTarget.disabled = true;
+            try {
+              const s = await api('/api/sessions/import', { sid: it.id, project: pid || undefined });
+              it.known = true;
+              await A.reload();
+              m.close();
+              A.open(s.id);
+            } catch (er) { toastErr(er); e.currentTarget.disabled = false; }
+          },
+        }, resume ? '가져와 이어 하기' : '가져오기');
+      return h('div.imp',
+        h('div.b',
+          h('div.t', it.bridge_title || it.title || it.first_prompt || it.last_prompt || it.id),
+          h('div.s', [ago(it.mtime), size(it.size), resume ? (it.known ? (it.backend === 'qwen' ? 'Bridge · Qwen4' : 'Bridge') + (it.archived ? ' · 보관함' : '') : '데스크톱·터미널') : null,
+            pid ? null : (it.cwd || '').replace(S.home, '~'), (it.bridge_title || it.title) && it.first_prompt ? it.first_prompt : null].filter(Boolean).join(' · ')),
+          resume && it.last_prompt && it.last_prompt !== it.first_prompt ? h('div.s', '마지막 질문: ' + it.last_prompt.slice(0, 140)) : null),
+        btn);
+    }));
+  };
+  q.addEventListener('input', draw);
+  draw();
+}
+
+// ======================================================================== 설정
+
+export function settings() {
+  const st = S.settings;
+  const backend = sel(BACKEND_OPTS(), st.default_backend || 'claude');
+  const model = sel(modelOptions(st.default_model || ''), st.default_model || '');
+  const mode = sel(MODE_SEL, st.default_mode || 'bypassPermissions');
+  const effort = sel(EFFORT_ALL, st.default_effort || '');
+  const idle = h('input.input', { type: 'number', min: 0, max: 1440, value: st.idle_minutes ?? 30, style: { width: '100px' } });
+  const enter = h('input', { type: 'checkbox', checked: st.enter_sends !== false });
+  const notif = h('input', { type: 'checkbox', checked: LS.get('notify', true) });
+  const cur = h('input.input', { type: 'password', placeholder: '지금 비밀번호', autocomplete: 'current-password' });
+  const nw = h('input.input', { type: 'password', placeholder: '새 비밀번호(10자 이상)', autocomplete: 'new-password' });
+  const save = async () => {
+    try {
+      const r = await api('/api/settings', { default_backend: backend.value, default_model: model.value, default_mode: mode.value, default_effort: effort.value, idle_minutes: Math.max(0, parseInt(idle.value || '0', 10)), enter_sends: enter.checked });
+      S.settings = r.settings;
+      LS.set('notify', notif.checked);
+      if (notif.checked && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
+      m.close();
+      toast('저장했습니다');
+    } catch (e) { toastErr(e); }
+  };
+  const changePw = async () => {
+    try {
+      await api('/api/auth/password', { current: cur.value, new: nw.value });
+      cur.value = ''; nw.value = '';
+      S.hasPassword = true;
+      toast('비밀번호를 바꿨습니다');
+    } catch (e) { toastErr(e); }
+  };
+  const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  const m = modal({
+    title: '설정', cls: 'lg',
+    body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+      h('div.sect-h', { style: { padding: '0' } }, '새 세션 기본값'),
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' } },
+        field('모델', backend), field('Claude 모델', model), field('권한 방식', mode, '모두 허용 = 묻지 않고 실행(지금 CLI 사용 방식과 같음)'), field('effort(생각 세기)', effort)),
+      h('div.sect-h', { style: { padding: '6px 0 0' } }, '동작'),
+      h('label.check', enter, 'Enter로 보내기 (Shift+Enter 줄바꿈 · 휴대폰에서는 늘 줄바꿈)'),
+      h('label.check', notif, '다른 세션이 끝나거나 응답을 기다리면 브라우저 알림', h('span.faint', ` (지금 권한: ${{ granted: '허용', denied: '막힘', default: '아직 묻지 않음', unsupported: '지원 안 함' }[perm]})`)),
+      field('쉬는 프로세스 끄기(분)', idle, '마지막 활동 뒤 이만큼 조용하면 Claude Code 프로세스를 내립니다. 대화는 남고, 다음 메시지에서 이어 띄웁니다. 0 = 끄지 않음'),
+      h('div.sect-h', { style: { padding: '6px 0 0' } }, '보안'),
+      h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, cur, nw, h('button.btn', { onclick: changePw }, '비밀번호 바꾸기')),
+      h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+        h('span.muted', { style: { fontSize: '13px' } }, `로그인된 기기 ${S.logins ?? '?'}개`),
+        h('button.btn.small', { onclick: logout }, icon('logout'), '이 기기 로그아웃'),
+        h('button.btn.small.danger', { onclick: logoutAll }, '모든 기기 로그아웃')),
+      h('p.faint', { style: { fontSize: '12px', margin: '6px 0 0' } }, `공개 주소 ${S.publicUrl || ''} · 화면 ${S.build || ''} · 홈 ${S.home || ''}`)),
+    foot: [h('button.btn', { onclick: () => m.close() }, '닫기'), h('button.btn.primary', { onclick: save }, '저장')],
+  });
+}
+
+async function logout() {
+  await api('/api/logout', {}).catch(() => { });
+  location.reload();
+}
+async function logoutAll() {
+  if (!await confirmDlg('모든 기기 로그아웃', '이 기기를 포함해 로그인된 모든 브라우저의 접속을 끊습니다.', { ok: '모두 로그아웃', danger: true })) return;
+  await api('/api/logout-all', {}).catch(() => { });
+  location.reload();
+}
+
+// ======================================================================== 빠른 전환(⌘K)
+
+export function switcher() {
+  const inp = h('input', { placeholder: '세션·프로젝트 찾기 — Enter 열기', autocomplete: 'off', spellcheck: false });
+  const list = h('div.list');
+  let rows = [], idx = 0;
+  const draw = () => {
+    const f = inp.value.trim().toLowerCase();
+    const sess = [...S.sessions.values()].filter((s) => !s.archived || f)
+      .filter((s) => !f || (s.title || '').toLowerCase().includes(f) || ((project(s.project) || {}).name || '').toLowerCase().includes(f) || (s.summary || '').toLowerCase().includes(f))
+      .sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 40);
+    rows = sess.map((s) => ({ t: s.title || '새 세션', p: (project(s.project) || {}).name || '', st: runState(s), fn: () => A.open(s.id), q4: s.backend === 'qwen' }));
+    for (const p of S.projects) if (!f || p.name.toLowerCase().includes(f)) rows.push({ t: `새 세션 — ${p.name}`, p: '', ic: 'plus', fn: () => A.newDraft(p.id) });
+    idx = 0;
+    list.replaceChildren(...rows.map((r, i) => h('div.it' + (i === 0 ? '.on' : ''), { onmousedown: (e) => { e.preventDefault(); pick(i); } },
+      r.ic ? icon(r.ic) : h('span.st-dot.' + r.st), h('span.t', r.t), r.q4 ? h('span.chip.q4', 'Q4') : null, h('span.p', r.p))));
+    if (!rows.length) list.replaceChildren(h('div.empty-s', '없음'));
+  };
+  const pick = (i) => { const r = rows[i]; if (!r) return; m.close(); r.fn(); };
+  inp.addEventListener('input', draw);
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!rows.length) return;
+      idx = (idx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+      [...list.children].forEach((c, i) => c.classList.toggle('on', i === idx));
+      list.children[idx].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); pick(idx); }
+  });
+  const m = modal({ body: h('div', inp, list), cls: 'switcher' });
+  m.box.querySelector('.modal-b').style.padding = '0';
+  draw();
+  setTimeout(() => inp.focus(), 20);
+}

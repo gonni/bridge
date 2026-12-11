@@ -1,0 +1,17 @@
+# 내 환경 값·비밀(절대 올리지 않음)
+deploy.env
+bridge.env
+magic.json
+auth.json
+tokens.json
+*.key
+*.local.md
+
+# 실행 중 생기는 것
+__pycache__/
+*.pyc
+.DS_Store
+*.bak*
+*.tgz
+node_modules/
+*.local/

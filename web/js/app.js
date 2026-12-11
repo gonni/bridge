@@ -1,0 +1,230 @@
+// 시작: 로그인 → 상태 불러오기 → 화면 조립 → 실시간 연결 → 주소(#/s/<id>)에 따라 화면 열기
+import { h, api, toast, toastErr, confirmDlg, modal, copyText, shq, narrow, LS, $, U } from './util.js';
+import { S, on, emit, loadState, connect, runState, project } from './state.js';
+import { initSidebar, renderList } from './sidebar.js';
+import { initChat, openSession, openDraft, showHome, showPage, focusComposer } from './chat.js';
+import { initTasks, showTasksPage, T as TK } from './tasks.js';
+import { initPanel, openPanel, closePanel, openPath, newTerm, panelOpen, panelTab, askBtw } from './panel.js';
+import { initDialogs, newProject, projectSettings, importSessions, settings, switcher, pickProject } from './dialogs.js';
+import { initNet } from './net.js';
+
+const actions = {
+  open: (sid) => go('#/s/' + sid),
+  home: () => go('#/'),
+  newDraft: (pid) => go('#/new/' + pid),
+  newProject: () => newProject(),
+  importSessions: (pid) => importSessions(pid),
+  resume: (pid, cur) => importSessions(pid, { resume: true, cur }),   // /resume
+  askBtw: (q) => askBtw(q),   // /btw
+  settings: () => settings(),
+  projectSettings: (p) => projectSettings(p),
+  openPanel: (tab, pid) => { openPanel(tab, pid); if (tab === 'gpu') refreshGpu(true); },
+  openTerminal: (pid) => newTerm(pid),
+  openPath: (p) => openPath(p),
+  pickProject: (e, cb, prefer) => pickProject(e, cb, prefer),
+  toggleSide: () => $('#app').classList.toggle('side-open'),
+  insertText: (t) => {
+    const ta = $('.composer textarea');
+    if (!ta || $('.composer-wrap').hidden) { toast('열린 입력창이 없습니다', { err: true }); return; }
+    const s = ta.selectionStart ?? ta.value.length;
+    ta.value = ta.value.slice(0, s) + t + ta.value.slice(ta.selectionEnd ?? s);
+    ta.dispatchEvent(new Event('input'));
+    ta.focus();
+    if (narrow()) closePanel();
+  },
+  handoff: (sid) => handoff(sid),
+  copyResume: (sid) => {
+    const s = S.sessions.get(sid);
+    if (!s) return;
+    const cwd = s.cwd || (project(s.project) || {}).path || '~';
+    copyText(`cd ${shq(cwd)} && ${s.backend === 'qwen' ? 'claude-qwen4' : 'claude'} --resume ${sid}`);
+  },
+  refreshGpu: (force) => refreshGpu(force),
+  reload: () => loadState(),
+  showPage: (o) => showPage(o),
+  // 업무 지도: view = 들어가 볼 노드(null = 전체), keepSel = 고른 노드 유지, selId = 고를 노드
+  openTasks: (view, keepSel, selId) => {
+    if (selId) TK.sel = { type: 'node', id: selId };
+    else if (!keepSel) TK.sel = null;
+    if ((view ?? null) !== TK.view) { TK.view = view ?? null; TK.fitNext = true; }
+    go('#/tasks' + (view ? '/' + encodeURIComponent(view) : ''));
+  },
+};
+
+function go(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
+}
+
+function route() {
+  const hsh = location.hash || '#/';
+  let m;
+  if ((m = hsh.match(/^#\/s\/([0-9a-f-]{36})$/))) {
+    if (S.sessions.has(m[1])) openSession(m[1]);
+    else { toast('없는 세션입니다', { err: true }); history.replaceState(null, '', '#/'); showHome(); }
+  } else if ((m = hsh.match(/^#\/new\/(p[0-9a-f]+)$/))) openDraft(m[1]);
+  else if ((m = hsh.match(/^#\/tasks(?:\/(.+))?$/))) showTasksPage(m[1] ? decodeURIComponent(m[1]) : null);
+  else showHome();
+  $('#app').classList.remove('side-open');
+  LS.set('last', hsh);
+  updateTitle();
+}
+
+// ======================================================================== 로그인
+
+async function boot() {
+  let me;
+  try { me = await api('/api/me', undefined, { noAuthRedirect: true }); }
+  catch (e) {
+    $('#boot').replaceChildren(h('div', { style: { textAlign: 'center', color: 'var(--mute)' } }, h('p', '서버에 닿지 않습니다: ' + e.message), h('button.btn', { onclick: () => location.reload() }, '다시 시도')));
+    return;
+  }
+  if (!me.authed) return showLogin(me);
+  start();
+}
+
+function showLogin(me) {
+  $('#boot').hidden = true;
+  $('#app').hidden = true;
+  const box = $('#login');
+  box.hidden = false;
+  const hint = $('#login-hint');
+  hint.textContent = me && me.has_password === false ? '아직 비밀번호가 없습니다. Mac 터미널에서 bridge passwd 로 정하거나 bridge login-link 로 1회용 주소를 받으세요.' : '';
+  const pw = $('#login-pw');
+  setTimeout(() => pw.focus(), 30);
+  $('#login-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('#login-btn');
+    btn.disabled = true;
+    $('#login-err').textContent = '';
+    try {
+      await api('/api/login', { password: pw.value }, { noAuthRedirect: true });
+      pw.value = '';
+      box.hidden = true;
+      start();
+    } catch (er) { $('#login-err').textContent = er.message; pw.select(); }
+    finally { btn.disabled = false; }
+  };
+}
+
+let started = false;
+addEventListener('bridge:unauth', () => { if (started) location.reload(); else showLogin({}); });
+
+// ======================================================================== 시작
+
+async function start() {
+  try { await loadState(); }
+  catch (e) { toastErr(e); return; }
+  $('#boot').hidden = true;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  if (started) { route(); return; }
+  started = true;
+  initDialogs(actions);
+  initSidebar(actions);
+  initChat(actions);
+  initPanel(actions);
+  initTasks(actions);
+  $('#side-scrim').addEventListener('click', () => $('#app').classList.remove('side-open'));
+  connect();
+  initNet();   // 통신 지연 재기(사이드바·머리줄 표시)
+  addEventListener('hashchange', route);
+  if (!location.hash && LS.get('last') && LS.get('last') !== '#/') history.replaceState(null, '', LS.get('last'));
+  route();
+  const lastPanel = LS.get('panel', null);
+  if (lastPanel && !narrow()) actions.openPanel(lastPanel);
+  refreshGpu();
+  gpuLoop();
+  on('sess', onSessEvent);
+  on('state', updateTitle);
+  on('conn', (ok) => { document.body.classList.toggle('offline', !ok); });
+  keys();
+  if (!S.hasPassword) toast('아직 비밀번호가 없습니다 — 설정에서 정해 두세요', { action: { label: '설정', fn: settings }, ms: 9000 });
+}
+
+// ======================================================================== gpu2 상태(주기적으로)
+
+let gpuBusy = false;
+async function refreshGpu(force) {
+  if (gpuBusy && !force) return;
+  gpuBusy = true;
+  try { S.gpu = await api('/api/gpu2' + (force ? '?force=1' : '')); }
+  catch (e) { if (!S.gpu) S.gpu = { ok: false, verdict: { level: 'down', text: '확인 실패' }, ts: Date.now() / 1000 }; }
+  finally { gpuBusy = false; }
+  emit('gpu');
+}
+function gpuLoop() {
+  const fast = panelOpen() && panelTab() === 'gpu' && !document.hidden;
+  setTimeout(() => { if (!document.hidden) refreshGpu(); gpuLoop(); }, fast ? 4000 : 20000);
+}
+
+// ======================================================================== 알림·제목
+
+const notified = new Map();
+function onSessEvent({ sid, sess, why, quiet, prev }) {
+  updateTitle();
+  if (quiet || !why || !sess) return;
+  const here = sid === S.cur && !document.hidden;
+  if (here) return;
+  const key = sid + why;
+  if (Date.now() - (notified.get(key) || 0) < 4000) return;
+  notified.set(key, Date.now());
+  const title = sess.title || '세션';
+  const text = why === 'done' ? '끝났습니다' : why === 'ask' ? '응답을 기다립니다' : why === 'error' ? '오류로 멈췄습니다' : null;
+  if (!text) return;
+  if (sid !== S.cur) toast(`「${title}」 ${text}`, { action: { label: '열기', fn: () => actions.open(sid) }, ms: 6000, err: why === 'error' });
+  if (document.hidden && LS.get('notify', true) && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      const n = new Notification(`${title} — ${text}`, { body: sess.summary || (project(sess.project) || {}).name || '', tag: sid, icon: U('/favicon.svg') });
+      n.onclick = () => { focus(); actions.open(sid); n.close(); };
+    } catch { }
+  }
+}
+
+function updateTitle() {
+  let n = 0;
+  for (const s of S.sessions.values()) { const st = runState(s); if (st === 'ask' || (st === 'unread' && s.id !== S.cur)) n++; }
+  const cur = S.cur && S.sessions.get(S.cur);
+  document.title = (n ? `(${n}) ` : '') + (cur ? (cur.title || '세션') + ' · ' : '') + 'Bridge';
+}
+
+// ======================================================================== 데스크톱으로 넘기기
+
+async function handoff(sid) {
+  const s = S.sessions.get(sid);
+  if (!s) return;
+  if (s.backend === 'qwen') {
+    toast('Qwen4 세션은 데스크톱 앱으로 넘길 수 없습니다 — 「터미널에서 이어 하는 명령 복사」를 쓰세요', { err: true, ms: 7000 });
+    return;
+  }
+  if (!await confirmDlg('Mac 데스크톱 앱에서 열기', '여기서 돌던 Claude Code 프로세스를 멈추고, Mac의 Claude 데스크톱 앱(Code 탭)에서 이 대화를 이어 엽니다.\n나중에 여기서 다시 보내면 웹에서 이어집니다 — 그때는 데스크톱 쪽을 먼저 멈춰 주세요.', { ok: '넘기기' })) return;
+  try {
+    const r = await api(`/api/sessions/${sid}/handoff`, {});
+    if (r.ok) toast('데스크톱 앱으로 넘겼습니다');
+    else modal({ title: '넘기기 결과', body: h('pre.out-pre', r.output || '(출력 없음)') });
+  } catch (e) { toastErr(e); }
+}
+
+// ======================================================================== 단축키
+
+function keys() {
+  addEventListener('keydown', (e) => {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); switcher(); return; }
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      const s = S.cur && S.sessions.get(S.cur);
+      const pid = (s && s.project) || (S.draft && S.draft.project) || (S.projects[0] && S.projects[0].id);
+      if (pid) actions.newDraft(pid);
+      return;
+    }
+    if (mod && e.key === '/') { e.preventDefault(); focusComposer(); return; }
+    if (mod && e.key === '.') { e.preventDefault(); panelOpen() ? closePanel() : actions.openPanel(LS.get('lastTab', 'files')); }
+  });
+  on('panel', (t) => { if (t) LS.set('lastTab', t); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { updateTitle(); refreshGpu(); }
+  });
+}
+
+boot();

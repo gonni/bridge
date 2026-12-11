@@ -1,0 +1,9 @@
+{
+  "name": "Bridge — Claude Code 원격 작업대",
+  "short_name": "Bridge",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#16171a",
+  "theme_color": "#4f6bed",
+  "icons": [{"src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}

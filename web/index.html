@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko" data-base="__BASE__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16171a" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bridge">
+<title>Bridge</title>
+<link rel="icon" href="__BASE__/favicon.svg?v=__V__" type="image/svg+xml">
+<link rel="manifest" href="__BASE__/manifest.webmanifest">
+<link rel="stylesheet" href="__BASE__/static/vendor/hl-light.css?v=__V__" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="__BASE__/static/vendor/hl-dark.css?v=__V__" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="__BASE__/static/vendor/xterm.css?v=__V__">
+<link rel="stylesheet" href="__BASE__/static/css/app.css?v=__V__">
+<link rel="stylesheet" href="__BASE__/static/css/tasks.css?v=__V__">
+<script src="__BASE__/static/vendor/marked.min.js?v=__V__"></script>
+<script src="__BASE__/static/vendor/purify.min.js?v=__V__"></script>
+<script src="__BASE__/static/vendor/highlight.min.js?v=__V__"></script>
+<script src="__BASE__/static/vendor/xterm.js?v=__V__"></script>
+<script src="__BASE__/static/vendor/addon-fit.js?v=__V__"></script>
+<script src="__BASE__/static/vendor/addon-web-links.js?v=__V__"></script>
+<script type="module" src="__BASE__/static/js/app.js?v=__V__"></script>
+</head>
+<body>
+<div id="boot" class="boot"><div class="boot-mark"></div></div>
+
+<!-- 로그인 -->
+<div id="login" class="login" hidden>
+  <form class="login-card" id="login-form" autocomplete="on">
+    <div class="login-brand"><span class="brand-mark"></span><b>Bridge</b></div>
+    <p class="login-sub">Claude Code · Qwen4 원격 작업대</p>
+    <input type="text" name="username" value="__USER__" autocomplete="username" hidden>
+    <input type="password" id="login-pw" name="password" placeholder="비밀번호" autocomplete="current-password" required>
+    <button type="submit" class="btn primary wide" id="login-btn">들어가기</button>
+    <p class="login-err" id="login-err"></p>
+    <p class="login-hint" id="login-hint"></p>
+  </form>
+</div>
+
+<!-- 앱 -->
+<div id="app" class="app" hidden>
+  <aside id="side" class="side"></aside>
+  <div class="side-scrim" id="side-scrim"></div>
+  <main id="main" class="main"></main>
+  <section id="panel" class="panel" hidden></section>
+</div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="modal-root"></div>
+</body>
+</html>

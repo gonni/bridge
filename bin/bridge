@@ -1,0 +1,56 @@
+#!/opt/homebrew/bin/python3.13
+"""Bridge 관리 명령(Mac에서만).
+
+  bridge passwd        비밀번호 정하기/바꾸기(입력은 화면에 안 보임)
+  bridge login-link    10분짜리 1회용 로그인 링크 만들기(비밀번호를 잊었을 때·처음 설정)
+  bridge status        서버·세션 상태
+  bridge logout-all    모든 기기 로그아웃
+"""
+import getpass
+import json
+import os
+import sys
+import urllib.request
+
+HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, HERE)
+from server import auth, config  # noqa: E402
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
+    config.ensure_dirs()
+    if cmd == "passwd":
+        a = getpass.getpass("새 비밀번호(10자 이상): ")
+        b = getpass.getpass("한 번 더: ")
+        if a != b:
+            sys.exit("두 번 입력한 값이 다릅니다")
+        auth.set_password(a)
+        print("비밀번호를 바꿨습니다. 이미 로그인한 기기는 그대로입니다(모두 끊으려면 bridge logout-all).")
+    elif cmd == "login-link":
+        tok = auth.make_magic(10)
+        print("10분 안에 한 번만 쓸 수 있는 링크:")
+        print("  Mac에서:  http://127.0.0.1:%d/login?magic=%s" % (config.PORT, tok))
+        if config.PUBLIC_URL:
+            print("  밖에서:   %s/login?magic=%s" % (config.PUBLIC_URL, tok))
+    elif cmd == "logout-all":
+        auth.drop_all()
+        print("모든 로그인을 끊었습니다.")
+    elif cmd == "status":
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:%d/api/health" % config.PORT, timeout=3) as r:
+                print("서버:", json.loads(r.read()))
+        except Exception as e:
+            print("서버 응답 없음:", e)
+        print("비밀번호:", "설정됨" if auth.has_password() else "없음")
+        print("로그인된 기기:", auth.token_count())
+        st = os.path.join(config.DATA, "state.json")
+        if os.path.exists(st):
+            d = json.load(open(st))
+            print("프로젝트 %d개 · 세션 %d개" % (len(d.get("projects", {})), len(d.get("sessions", {}))))
+    else:
+        print(__doc__)
+
+
+if __name__ == "__main__":
+    main()

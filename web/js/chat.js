@@ -1,0 +1,945 @@
+// 가운데: 세션 대화 화면(기록 + 실시간 흐름 + 권한·질문·계획 카드 + 입력창), 첫 화면, 새 세션 초안
+import { h, icon, api, ago, clock, dur, tok, toast, toastErr, confirmDlg, promptDlg, lightbox, uuid, LS, $, U } from './util.js';
+import { renderMd, setMd, splitAttachments } from './markdown.js';
+import { toolCard, partialTool, thinkingEl, setCwd, rel, lineDiff, diffView } from './blocks.js';
+import { S, on, emit, watch, runState, project } from './state.js';
+import { Composer, dropZone, modeLabel, modelShort, modelLabel, CONTINUE_TEXT } from './composer.js';
+import { sessMenu, markCurrent } from './sidebar.js';
+import { netBadge } from './net.js';
+import { ctxMeter, sessionUsage } from './usage.js';
+import { openSummary } from './sumup.js';
+import { sessionChip } from './tasks.js';
+
+let A;
+let main, headEl, statusEl, bodyEl, queueEl, composer;
+let V = null;   // 지금 보는 화면 {sid|draft|home, …}
+let netHead = null;   // 좁은 화면(사이드바가 숨을 때) 머리줄의 통신 상태 — 하나를 다시 붙여 쓴다
+
+export function initChat(actions) {
+  A = actions;
+  main = $('#main');
+  headEl = h('div.head');
+  statusEl = h('div.statusbar', { hidden: true });
+  bodyEl = h('div.convo-wrap');
+  queueEl = h('div.queue-area');
+  composer = new Composer({ onSend: send, onStop: stop, onOpt: setOpt });
+  main.replaceChildren(headEl, statusEl, bodyEl, queueEl, composer.el);
+  dropZone(main, (files) => { if (V && (V.sid || V.draft)) composer.addFiles(files); else toast('먼저 세션을 열거나 새로 만드세요', { err: true }); });
+  // 화면 밖에 떨어뜨려도 브라우저가 파일을 열지 않게
+  addEventListener('dragover', (e) => e.preventDefault());
+  addEventListener('drop', (e) => e.preventDefault());
+
+  on('sev', onEvent);
+  on('sess', ({ sid, sess }) => {
+    if (V && V.sid === sid) {
+      V.sess = sess;
+      renderHead(); renderStatus(); syncComposer(); checkQueue();
+    }
+  });
+  on('resync', () => { if (V && V.sid) openSession(V.sid); });
+  on('models', () => { if (V && (V.sid || V.draft)) { syncComposer(); renderHead(); } });
+  on('state', () => {
+    if (V && V.home) showHome();
+    else if (V && V.sid) { const s = S.sessions.get(V.sid); if (!s) A.home(); else { V.sess = s; renderHead(); } }
+  });
+  on('gpu', () => { if (V && (V.sid || V.draft)) syncNote(); });
+  on('tasksBoard', () => { if (V && V.sid && V.sess) renderHead(); });
+  setInterval(tick, 1000);
+}
+
+const mdCtx = { onPath: (p) => A.openPath(p) };
+
+// ======================================================================== 화면 틀
+
+function leavePage() {
+  if (V && V.page && V.onLeave) { try { V.onLeave(); } catch { } }
+}
+
+/** 대화가 아닌 화면(업무 지도 등)을 가운데에: 머리줄 도구·본문을 그대로 붙인다 */
+export function showPage({ title, crumbs, tools, body, onLeave }) {
+  if (!(V && V.page && V.body === body)) leavePage();
+  S.cur = null;
+  S.draft = null;
+  markCurrent();
+  V = { page: true, title, crumbs, tools, body, onLeave };
+  renderHead();
+  statusEl.hidden = true;
+  queueEl.replaceChildren();
+  composer.el.hidden = true;
+  if (body.parentNode !== bodyEl) bodyEl.replaceChildren(body);
+  emit('cur', null);
+}
+
+function newView(o) {
+  leavePage();
+  const inner = h('div.convo-inner');
+  const ask = h('div.convo-inner', { style: { marginTop: '10px' } });
+  const convo = h('div.convo', inner, ask);
+  const toBtm = h('button.btn.small.to-bottom', { hidden: true, onclick: () => scrollBottom(true) }, icon('down'), '맨 아래로');
+  const qpin = h('div.qpin', { hidden: true });
+  convo.addEventListener('scroll', () => {
+    if (!V || V.convo !== convo) return;
+    V.stick = convo.scrollHeight - convo.scrollTop - convo.clientHeight < 140;
+    toBtm.hidden = V.stick;
+    if (convo.scrollTop < 200 && V.hasMore && !V.loadingMore) loadMore();
+    pinSoon();
+  });
+  bodyEl.replaceChildren(convo, toBtm, qpin);
+  queueEl.replaceChildren();
+  V = { ...o, inner, ask, convo, toBtm, qpin, cards: new Map(), parts: new Map(), uuids: new Set(), midTypes: new Set(), asks: new Map(), queued: [], buf: [], stick: true, base: 0, commands: [], init: {} };
+  return V;
+}
+
+// ---------- 지금 보고 있는 응답의 질의를 위에 고정(12-10 사용자 「현재 확인 중인 응답의 질의를 상단에 표시」)
+let pinRaf = 0;
+function pinSoon() { if (!pinRaf) pinRaf = requestAnimationFrame(() => { pinRaf = 0; updatePin(); }); }
+function userEls() { return V && V.inner ? [...V.inner.querySelectorAll(':scope > .msg-user')] : []; }
+function updatePin() {
+  if (!V || !V.convo || !V.qpin) return;
+  const top = V.convo.getBoundingClientRect().top;
+  const us = userEls();
+  let i = -1;
+  for (let k = us.length - 1; k >= 0; k--) { if (us[k].getBoundingClientRect().top - top <= 12) { i = k; break; } }
+  const el = us[i];
+  // 그 질의가 아직 화면에 보이면(아래쪽 끝이 위에서 48px 안쪽) 띠가 필요 없다
+  if (!el || el.getBoundingClientRect().bottom - top > 48) { V.qpin.hidden = true; V.pinIdx = -1; return; }
+  if (V.pinIdx === i && !V.qpin.hidden) return;
+  V.pinIdx = i;
+  const txt = (el.querySelector('.bubble')?.textContent || '').trim() || (el.querySelector('.imgs') ? '(그림)' : '(첨부)');
+  const when = el.querySelector('.meta')?.textContent || '';
+  const go = (k) => { const t = us[k]; if (t) V.convo.scrollTop += t.getBoundingClientRect().top - top - 10; };
+  V.qpin.replaceChildren(h('div.qpin-card',
+    h('span.qpin-n', { title: '이 응답을 부른 질의' }, `질의 ${i + 1}/${us.length}`),
+    h('div.qpin-q', { title: '눌러서 그 질의로', onclick: () => go(i) }, txt),
+    when ? h('span.qpin-t', when) : null,
+    h('button.icon-btn.sm', { title: '앞 질의', disabled: i <= 0 ? true : null, onclick: () => go(i - 1) }, icon('chev')),
+    h('button.icon-btn.sm', { title: '다음 질의', disabled: i >= us.length - 1 ? true : null, onclick: () => go(i + 1) }, icon('chev'))));
+  V.qpin.hidden = false;
+}
+
+function scrollBottom(force) {
+  if (!V || !V.convo) return;
+  if (force || V.stick) {
+    V.stick = true;
+    V.toBtm.hidden = true;
+    requestAnimationFrame(() => { if (V && V.convo) V.convo.scrollTop = V.convo.scrollHeight; });
+  }
+}
+
+// ======================================================================== 첫 화면
+
+export function showHome() {
+  leavePage();
+  S.cur = null;
+  S.draft = null;
+  markCurrent();
+  V = { home: true };
+  renderHead();
+  statusEl.hidden = true;
+  queueEl.replaceChildren();
+  composer.el.hidden = true;
+  const qa = (ic, t, s, fn) => h('button.qa', { onclick: fn }, h('b', icon(ic), t), h('span', s));
+  const recent = [...S.sessions.values()].filter((s) => !s.archived).sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 8);
+  const busy = [...S.sessions.values()].filter((s) => ['busy', 'ask'].includes(runState(s)));
+  bodyEl.replaceChildren(h('div.empty', { style: { position: 'absolute', inset: '0' } }, h('div.empty-card',
+    h('h2', '무엇을 할까요?'),
+    h('p.lead', busy.length ? `지금 ${busy.length}개 세션이 작업 중입니다.` : `Claude Code나 ${S.where} Qwen4로 프로젝트 폴더에서 바로 작업합니다.`),
+    h('div.qa-grid',
+      qa('plus', '새 세션', S.projects.length ? '프로젝트를 골라 대화를 시작' : '먼저 프로젝트 폴더를 추가하세요', (e) => S.projects.length ? A.pickProject(e) : A.newProject()),
+      qa('folder', '프로젝트 추가', 'Mac의 작업 폴더를 묶음으로 등록', () => A.newProject()),
+      qa('inbox', '기존 세션 가져오기', '데스크톱 앱·터미널에서 하던 대화 이어 하기', () => A.importSessions()),
+      qa('map', '업무 지도', '업무 그래프 · 대화 연결 · Qwen 자동 동기화', () => A.openTasks(null)),
+      qa('gpu', `${S.gpuName} 작업 줄`, 'GPU 상태와 줄 선 작업 보기', () => A.openPanel('gpu')),
+      qa('term', '터미널', '프로젝트 폴더에서 셸 열기', (e) => S.projects.length ? A.pickProject(e, (pid) => A.openTerminal(pid)) : A.newProject())),
+    recent.length ? h('div.recent-list', h('h3', '최근 세션'),
+      recent.map((s) => h('div.sess', { onclick: () => A.open(s.id) },
+        h('span.st', h('span.st-dot.' + runState(s))),
+        h('div.body', h('div.t', s.title || '새 세션'),
+          h('div.sub', s.backend === 'qwen' ? h('span.chip.q4', 'Q4') : null, h('span.ell', (project(s.project) || {}).name || ''), h('span.faint', { style: { marginLeft: 'auto' } }, ago(s.updated))))))) : null)));
+}
+
+// ======================================================================== 새 세션 초안
+
+export function openDraft(pid, opts = {}) {
+  const p = project(pid);
+  if (!p) { A.home(); return; }
+  const d = p.defaults || {};
+  const st = S.settings || {};
+  S.draft = {
+    id: uuid(), project: pid,
+    backend: opts.backend || d.backend || st.default_backend || 'claude',
+    model: d.model != null && d.model !== '' ? d.model : (st.default_model || ''),
+    mode: d.mode || st.default_mode || 'bypassPermissions',
+    effort: d.effort || st.default_effort || '',
+    worktree: false,
+  };
+  if (S.draft.backend === 'qwen') S.draft.model = '';
+  S.cur = null;
+  markCurrent();
+  newView({ draft: true, pid });
+  setCwd(p.path);
+  const wt = h('input', { type: 'checkbox', onchange: (e) => { S.draft.worktree = e.target.checked; } });
+  V.inner.appendChild(h('div.draft-intro',
+    h('h2', p.name),
+    h('div.path', p.path),
+    h('p', '첫 메시지를 보내면 세션이 시작됩니다. 파일은 아래 입력창에 끌어 놓으세요.'),
+    h('label.check', { style: { justifyContent: 'center', marginTop: '10px' } }, wt, '따로 떨어진 git worktree에서 작업 (--worktree)')));
+  renderHead();
+  renderStatus();
+  syncComposer();
+  composer.focus();
+}
+
+// ======================================================================== 세션 열기
+
+export async function openSession(sid) {
+  const s = S.sessions.get(sid);
+  if (!s) { A.home(); return; }
+  S.cur = sid;
+  S.draft = null;
+  markCurrent();
+  emit('cur', sid);
+  const v = newView({ sid, sess: s, loading: true });
+  const p = project(s.project);
+  setCwd(s.cwd || (p && p.path) || '');
+  v.inner.appendChild(h('div.empty-s', { style: { textAlign: 'center' } }, h('span.spin'), ' 대화를 불러오는 중…'));
+  renderHead();
+  renderStatus();
+  syncComposer();
+  let wseq = 0;
+  try { wseq = await watch(sid); } catch { }
+  let hist;
+  const kofixP = s.backend === 'qwen' ? api(`/api/sessions/${sid}/kofix`).catch(() => ({})) : null;   // 정제해 둔 답
+  try { hist = await api(`/api/sessions/${sid}/history`); }
+  catch (e) {
+    if (V !== v) return;
+    v.inner.replaceChildren(h('div.msg-note.error', '불러오지 못했습니다: ' + e.message));
+    v.loading = false;
+    return;
+  }
+  if (V !== v) return;
+  v.loading = false;
+  if (hist.session) { v.sess = hist.session; S.sessions.set(sid, hist.session); }
+  if (v.sess.cwd) setCwd(v.sess.cwd);
+  const live = hist.live;
+  v.base = live ? live.seq : wseq;
+  v.start = hist.start || 0;
+  v.hasMore = !!hist.has_more;
+  v.elsewhere = !!hist.elsewhere;
+  if (live) {
+    v.commands = live.commands || [];
+    v.init = live.init || {};
+    if (v.commands.length) { S.commands = v.commands; LS.set('commands', v.commands); }
+  }
+  v.kofix = kofixP ? await kofixP : null;
+  if (V !== v) return;
+  v.inner.replaceChildren();
+  if (v.hasMore) v.inner.appendChild(moreBtn());
+  for (const m of hist.messages || []) applyMsg(m, v.inner);
+  if (!(hist.messages || []).length) {
+    v.inner.appendChild(h('div.draft-intro', h('h2', v.sess.title || '새 세션'), h('div.path', v.sess.cwd || ''),
+      h('p', hist.found ? '보여 줄 메시지가 없습니다.' : '아직 대화가 없습니다. 첫 메시지를 보내세요.')));
+  }
+  if (live) {
+    for (const pt of live.partial || []) {
+      // 이미 기록(대화 파일)에 들어간 블록은 다시 「준비 중」으로 그리지 않는다
+      if (pt.ptu || (pt.done && v.midTypes.has(pt.mid + ':' + pt.type))) continue;
+      makePart(pt.mid, pt.idx, pt.type, pt.name, pt.text || '', pt.n || 0, pt.id);
+    }
+    for (const q of live.pending || []) addAsk(q);
+    if (live.queued > 0) queueEl.appendChild(h('div.qlabel', `보낸 메시지 ${live.queued}개가 차례를 기다립니다`));
+  }
+  const buf = v.buf;
+  v.buf = [];
+  for (const ev of buf) apply(ev);
+  renderHead();
+  renderStatus();
+  syncComposer();
+  scrollBottom(true);
+  setTimeout(() => { scrollBottom(); pinSoon(); }, 60);    // 그림이 늦게 그려져 높이가 바뀌는 것 보정
+  composer.focus();
+}
+
+function moreBtn() {
+  return h('button.btn.small.more-hist', { onclick: loadMore }, icon('clock'), '이전 대화 더 보기');
+}
+
+async function loadMore() {
+  const v = V;
+  if (!v || !v.sid || !v.hasMore || v.loadingMore) return;
+  v.loadingMore = true;
+  try {
+    const hist = await api(`/api/sessions/${v.sid}/history?before=${v.start}`);
+    if (V !== v) return;
+    const tmp = h('div');
+    for (const m of hist.messages || []) applyMsg(m, tmp, true);
+    const btn = v.inner.querySelector('.more-hist');
+    if (btn) btn.remove();
+    const oldH = v.convo.scrollHeight, oldT = v.convo.scrollTop;
+    const first = v.inner.firstChild;
+    while (tmp.firstChild) v.inner.insertBefore(tmp.firstChild, first);
+    v.start = hist.start || 0;
+    v.hasMore = !!hist.has_more;
+    if (v.hasMore) v.inner.insertBefore(moreBtn(), v.inner.firstChild);
+    v.convo.scrollTop = oldT + (v.convo.scrollHeight - oldH);
+  } catch (e) { toastErr(e); }
+  finally { v.loadingMore = false; }
+}
+
+// ======================================================================== 사건 적용
+
+function onEvent(ev) {
+  if (!V || ev.sid !== V.sid) return;
+  if (V.loading) { V.buf.push(ev); return; }
+  apply(ev);
+}
+
+function apply(ev) {
+  try { apply1(ev); } catch (e) { console.error('사건 적용 실패', e, ev); }
+}
+
+function apply1(ev) {
+  const old = ev.seq && ev.seq <= V.base;   // 이미 기록·스냅숏에 들어 있는 사건
+  switch (ev.t) {
+    case 'msg': applyMsg(ev.msg, V.inner); break;
+    case 'blk': if (!old && !ev.ptu) makePart(ev.mid, ev.idx, ev.type, ev.name, '', 0, ev.id); break;
+    case 'd': if (!old) deltaPart(ev); break;
+    case 'think': {
+      const p = [...V.parts.values()].reverse().find((x) => x.type === 'thinking');
+      if (p && ev.n) p.th.setLabel(`생각 중… ${tok(ev.n)} 토큰`);
+      break;
+    }
+    case 'perm': addAsk(ev.req); break;
+    case 'perm_done': doneAsk(ev.rid, ev.behavior); break;
+    case 'result': if (!old) addResult(ev); break;
+    case 'note': if (!old) V.inner.appendChild(h('div.msg-note.' + (ev.level === 'error' ? 'error' : 'warn'), icon('alert'), ev.text)); break;
+    case 'init': V.init = ev.init || {}; renderHead(); syncComposer(); break;
+    case 'commands':
+      V.commands = ev.commands || [];
+      if (V.commands.length) { S.commands = V.commands; LS.set('commands', V.commands); }
+      syncComposer();
+      break;
+    case 'partial_clear': clearParts(); break;
+    case 'deep':   // 울트라 갈래를 멈춰 메시지를 보내지 않음
+      if (!old && ev.op === 'cancel') for (const el of V.queued) { const m = el.querySelector('.meta'); if (m) m.textContent = '울트라 분석을 멈춰 보내지 않았습니다'; }
+      break;
+  }
+  scrollBottom();
+}
+
+// ---------- 메시지 ----------
+
+function group(target) {
+  const last = target.lastElementChild;
+  if (last && last.classList.contains('msg-asst')) return last;
+  const g = h('div.msg-asst');
+  target.appendChild(g);
+  return g;
+}
+
+function applyMsg(m, target, older) {
+  // 메시지 하나가 그리다 실패해도 나머지 대화는 보이게
+  try { applyMsg1(m, target, older); }
+  catch (e) { console.error('메시지 그리기 실패', e, m); target.appendChild(h('div.msg-note.warn', icon('alert'), '이 메시지를 그리지 못했습니다: ' + e.message)); }
+}
+
+function applyMsg1(m, target, older) {
+  if (!m) return;
+  if (m.uuid) {
+    if (V.uuids.has(m.uuid)) return;
+    V.uuids.add(m.uuid);
+  }
+  if (m.role === 'assistant') {
+    if (m.ptu) {   // 하위 에이전트의 걸음 → 부모 카드에 한 줄씩
+      const card = V.cards.get(m.ptu);
+      if (card) for (const b of m.blocks) if (b.type === 'tool_use') card.addSub(b);
+      return;
+    }
+    for (const b of m.blocks) {
+      if (m.mid) V.midTypes.add(m.mid + ':' + b.type);
+      const el = asstBlock(b);
+      const pt = older ? null : takePart(m.mid, b.type);
+      if (pt) { if (el) pt.el.replaceWith(el); else pt.el.remove(); }
+      else if (el) group(target).appendChild(el);
+    }
+    if (!older) unstream();
+    return;
+  }
+  if (m.role === 'user') {
+    if (m.ptu) return;
+    const results = m.blocks.filter((b) => b.type === 'tool_result');
+    if (results.length && results.length === m.blocks.length) {
+      for (const b of results) { const c = V.cards.get(b.tool_use_id); if (c) c.setResult(b); }
+      return;
+    }
+    if (m.echo && !older) popQueued();
+    const el = userEl(m);
+    if (el) target.appendChild(el);
+    return;
+  }
+  if (m.role === 'system') {
+    const t = (m.blocks[0] || {}).text || '';
+    if (m.kind === 'compact') target.appendChild(h('div.msg-note', h('span.line'), icon('archive'), t, h('span.line')));
+    else if (m.kind === 'error') target.appendChild(h('div.msg-note.error', t));
+    else if (m.kind === 'command_output') target.appendChild(h('div.out-pre', { style: { alignSelf: 'stretch' } }, cleanOut(t)));
+  }
+}
+
+function asstBlock(b) {
+  if (b.type === 'text') {
+    if (!b.text || !b.text.trim()) return null;
+    const md = renderMd(b.text, mdCtx);
+    return V && V.sess && V.sess.backend === 'qwen' && foreignCount(b.text) ? kofixWrap(b.text, md) : md;
+  }
+  if (b.type === 'thinking') return b.text && b.text.trim() ? thinkingEl(b.text, false).el : null;
+  if (b.type === 'tool_use') {
+    if (V.cards.has(b.id)) return null;
+    const c = toolCard(b, mdCtx);
+    V.cards.set(b.id, c);
+    return c.el;
+  }
+  if (b.type === 'image') return b.src ? h('img', { src: b.src, style: { maxWidth: '100%', borderRadius: '8px', cursor: 'zoom-in' }, onclick: () => lightbox(b.src) }) : null;
+  return null;
+}
+
+// ---------- 한국어 정제(Qwen 답에 섞인 한자·가나 등 → 한국어, server/kofix.py) ----------
+// 코드 블록·인라인 코드·주소는 빼고 센다(서버와 같은 기준). 그리스 문자(μ·Δ)는 셈에서 뺀다.
+const FOREIGN = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0e00-\u0e7f\u0900-\u097f]+/g;
+function foreignCount(text) {
+  const prose = text.replace(/^\s*(```|~~~)[\s\S]*?^\s*\1.*$/gm, ' ').replace(/`[^`\n]+`|https?:\/\/\S+/g, ' ');
+  return new Set(prose.match(FOREIGN) || []).size;
+}
+function kofixKey(text) {   // 서버 kofix.key 와 같은 값
+  let hv = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { hv ^= text.charCodeAt(i); hv = Math.imul(hv, 0x01000193) >>> 0; }
+  return `${text.length}-${hv.toString(16).padStart(8, '0')}`;
+}
+function kofixWrap(text, md) {
+  const key = kofixKey(text);
+  const st = { fixed: null, showing: 'orig' };
+  const body = h('div.kofix-body', md);
+  const btn = h('button.btn.small.ghost.kofix-btn', { title: 'Qwen 답에 섞인 한자·간체자·가나 등을 한국어 낱말로 바꿔 보여 줍니다(코드·주소는 그대로). 원문은 그대로 남습니다' });
+  const info = h('span.kofix-info');
+  const show = (which) => {
+    st.showing = which;
+    body.replaceChildren(renderMd(which === 'fixed' ? st.fixed.text : text, mdCtx));
+    wrap.classList.toggle('fixed', which === 'fixed');
+    btn.replaceChildren(icon(which === 'fixed' ? 'refresh' : 'sparkle'), which === 'fixed' ? '원문 보기' : st.fixed ? '정제본 보기' : '한국어 정제');
+    info.textContent = which === 'fixed' ? `정제됨 · 낱말 ${st.fixed.found}개${st.fixed.left ? ` · ${st.fixed.left}개 못 고침` : ''}` : `외국 문자 낱말 ${foreignCount(text)}개`;
+  };
+  btn.addEventListener('click', async () => {
+    if (st.fixed) { show(st.showing === 'fixed' ? 'orig' : 'fixed'); return; }
+    btn.disabled = true;
+    btn.replaceChildren(h('span.spin'), '정제 중…');
+    try {
+      st.fixed = await api(`/api/sessions/${V.sid}/kofix`, { text });
+      if (V.kofix) V.kofix[key] = st.fixed;
+      show('fixed');
+    } catch (e) { toastErr(e); show('orig'); }
+    finally { btn.disabled = false; }
+  });
+  const wrap = h('div.kofix', body, h('div.kofix-bar', btn, info));
+  wrap.__kofix = { key, apply: (rec) => { if (!st.fixed) { st.fixed = rec; show('fixed'); } } };
+  const have = V && V.kofix && V.kofix[key];
+  if (have) { st.fixed = have; show('fixed'); } else show('orig');
+  return wrap;
+}
+
+function cleanOut(t) {
+  return (t || '').replace(/<\/?local-command-(stdout|stderr)>/g, '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim() || '(출력 없음)';
+}
+
+function userEl(m) {
+  const texts = m.blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  if (m.kind === 'command') {
+    const name = (texts.match(/<command-name>([\s\S]*?)<\/command-name>/) || [])[1] || '';
+    const args = (texts.match(/<command-args>([\s\S]*?)<\/command-args>/) || [])[1] || '';
+    return h('div.msg-cmd', (name.startsWith('/') ? name : '/' + name) + (args ? ' ' + args : ''));
+  }
+  if (m.kind === 'command_output') return h('div.out-pre', { style: { alignSelf: 'stretch' } }, cleanOut(texts));
+  if (m.kind === 'interrupted') return h('div.msg-note.warn', icon('stop'), '사용자가 중단했습니다');
+  if (m.kind === 'compact_summary') {
+    const th = thinkingEl(texts, false);
+    th.setLabel('이전 대화 요약');
+    return th.el;
+  }
+  if (/^\s*<bridge-review>/.test(texts)) {   // 심층: Bridge가 자동으로 보낸 검토 요청
+    return h('details.thinking.deep-note', h('summary', icon('search'), '심층 검토 — Bridge가 자동으로 요청함'),
+      h('div.tx', texts.replace(/<\/?bridge-review>/g, '').trim()));
+  }
+  const ho = /^\s*<bridge-handoff from="([^"]*)" title="([^"]*)">([\s\S]*?)<\/bridge-handoff>\s*/.exec(texts);
+  let raw = ho ? texts.slice(ho[0].length) : texts, drafts = '';
+  const ro = /^\s*<bridge-readonly(-off)?>[\s\S]*?<\/bridge-readonly(?:-off)?>\n?/.exec(raw);   // 「검토만」 꼬리표 → 딱지
+  if (ro) raw = raw.slice(ro[0].length);
+  const dm = raw.match(/\n*<bridge-drafts>([\s\S]*?)<\/bridge-drafts>\s*$/);
+  if (dm) { drafts = dm[1].trim(); raw = raw.slice(0, dm.index); }
+  const { text, files } = splitAttachments(raw);
+  const imgs = m.blocks.filter((b) => b.type === 'image');
+  const docs = m.blocks.filter((b) => b.type === 'document');
+  const showFiles = files.filter((f) => !/^image\//.test(f.mime) || !imgs.length);
+  if (!text.trim() && !imgs.length && !showFiles.length && !docs.length && !ho) return null;
+  return h('div.msg-user',
+    ho ? h('details.thinking.handoff-note', h('summary', icon('ext'), `이전 대화에서 이어옴 — 「${ho[2]}」`),
+      S.sessions.has(ho[1]) ? h('button.btn.small', { style: { margin: '6px 0' }, onclick: () => A.open(ho[1]) }, '원래 대화 열기') : null,
+      renderMd(ho[3].trim(), mdCtx)) : null,
+    imgs.length ? h('div.imgs', imgs.map((b) => b.src ? h('img', { src: b.src, onclick: () => lightbox(b.src) }) : h('span.chip', '그림(큼)'))) : null,
+    text.trim() ? h('div.bubble', text.trim()) : null,
+    showFiles.length || docs.length ? attChips(showFiles, docs) : null,
+    ro ? (ro[1] ? h('div.ro-chip.off', { title: '「검토만」을 풀고 보낸 첫 메시지 — 이제 파일을 고칠 수 있다고 알림' }, icon('edit'), '검토만 풀림')
+      : h('div.ro-chip', { title: '「검토만」(읽기 전용) 방식으로 보냄 — 파일을 고치지 않고 검토 의견만' }, icon('read'), '검토만')) : null,
+    drafts ? h('details.thinking.deep-drafts', h('summary', icon('sparkle'), `울트라 — 갈래 초안 ${(drafts.match(/^## 초안 /gm) || []).length}개`), renderMd(drafts, mdCtx)) : null,
+    h('div.meta', m.ts ? clock(m.ts) : ''));
+}
+
+function attChips(files, docs = []) {
+  return h('div.att-list',
+    files.map((f) => {
+      const mm = (f.path || '').match(/\/uploads\/([0-9a-f-]{36})\/([^/]+)$/);
+      const url = mm ? U(`/api/uploads/${mm[1]}/${encodeURIComponent(mm[2])}`) : null;
+      const name = (f.name || (f.path || '').split('/').pop()).replace(/^\d{4}-\d{6}-/, '');
+      return h('a.att-chip', {
+        href: url || '#', target: '_blank', rel: 'noopener', title: f.path,
+        onclick: (e) => { if (!url) { e.preventDefault(); return; } if (/^image\//.test(f.mime || '')) { e.preventDefault(); lightbox(url); } },
+      }, icon(/^image\//.test(f.mime || '') ? 'image' : /pdf/.test(f.mime || '') ? 'read' : 'file'), h('span.n', name), f.size ? h('span.faint', f.size) : null);
+    }),
+    docs.map((d) => h('span.att-chip', icon('read'), h('span.n', d.title || '문서'))));
+}
+
+// ---------- 흐르는 중인 블록 ----------
+
+function makePart(mid, idx, type, name, text, n, id) {
+  const key = mid + ':' + idx;
+  if (V.parts.has(key) || (id && V.cards.has(id))) return;
+  let p;
+  if (type === 'text') {
+    const el = h('div.md');
+    p = { type, el, text: text || '' };
+    if (p.text) setMd(el, p.text, mdCtx);
+    group(V.inner).classList.add('streaming');
+  } else if (type === 'thinking') {
+    const th = thinkingEl(text || '', true);
+    p = { type, el: th.el, th };
+  } else if (type === 'tool_use') {
+    const pt = partialTool(name || '');
+    if (n) pt.setN(n);
+    p = { type, el: pt.el, pt };
+  } else return;
+  p.mid = mid; p.idx = idx; p.key = key;
+  V.parts.set(key, p);
+  group(V.inner).appendChild(p.el);
+}
+
+function deltaPart(ev) {
+  const p = V.parts.get(ev.mid + ':' + ev.idx);
+  if (!p) return;
+  if (p.type === 'tool_use') { p.pt.setN(ev.n || 0); return; }
+  if (p.type === 'thinking') { p.th.add(ev.text || ''); return; }
+  p.text += ev.text || '';
+  if (!p.timer) p.timer = setTimeout(() => { p.timer = null; setMd(p.el, p.text, mdCtx); scrollBottom(); }, 70);
+}
+
+function takePart(mid, type) {
+  let best = null;
+  for (const p of V.parts.values()) if (p.mid === mid && p.type === type && (!best || p.idx < best.idx)) best = p;
+  if (best) { V.parts.delete(best.key); clearTimeout(best.timer); }
+  return best;
+}
+
+function unstream() {
+  if ([...V.parts.values()].some((p) => p.type === 'text')) return;
+  for (const g of V.inner.querySelectorAll('.msg-asst.streaming')) g.classList.remove('streaming');
+}
+
+function clearParts() {
+  for (const p of V.parts.values()) { clearTimeout(p.timer); p.el.remove(); }
+  V.parts.clear();
+  unstream();
+}
+
+// ---------- 한 차례 끝 ----------
+
+function addResult(ev) {
+  clearParts();
+  // 사용자가 방금 중단한 차례는 오류가 아니라 「중단함」으로 보인다
+  const stopped = ev.is_error && V.stopAt && Date.now() - V.stopAt < 120000;
+  if (stopped) { V.stopAt = 0; ev = { ...ev, is_error: false, result: '' }; }
+  const bits = [icon(stopped ? 'stop' : ev.is_error ? 'alert' : 'check')];
+  const add = (x) => { if (bits.length > 1) bits.push(h('span.sep')); bits.push(x); };
+  if (ev.duration_ms != null) add(dur(ev.duration_ms / 1000));
+  if (ev.usage && ev.usage.output_tokens) add(`출력 ${tok(ev.usage.output_tokens)} 토큰`);
+  if (ev.cost) add('$' + ev.cost.toFixed(ev.cost < 1 ? 3 : 2));
+  if (stopped) add('중단함');
+  if (ev.is_error) add(ev.subtype === 'error_max_turns' ? '최대 횟수 도달' : ev.subtype === 'error_during_execution' ? '실행 중 오류' : '오류');
+  V.inner.appendChild(h('div.turn-foot' + (ev.is_error ? '.err' : ''), bits));
+  if (ev.is_error && ev.result) V.inner.appendChild(h('div.msg-note.error', ev.result));
+  if (ev.denials && ev.denials.length) {
+    V.inner.appendChild(h('div.msg-note.warn', icon('shield'), '거부된 도구: ' + [...new Set(ev.denials.map((d) => d.tool_name))].join(', ')));
+  }
+}
+
+// ======================================================================== 권한·질문·계획 카드
+
+function addAsk(q) {
+  if (!q || V.asks.has(q.rid)) return;
+  const card = q.kind === 'question' ? questionCard(q) : q.kind === 'plan' ? planCard(q) : toolAsk(q);
+  V.asks.set(q.rid, card);
+  V.ask.appendChild(card);
+  scrollBottom(true);
+}
+
+function doneAsk(rid) {
+  const c = V.asks.get(rid);
+  if (c) { c.remove(); V.asks.delete(rid); }
+}
+
+async function respond(q, body, card) {
+  const btns = [...card.querySelectorAll('button')];
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    await api(`/api/sessions/${V.sid}/respond`, { rid: q.rid, ...body });
+    doneAsk(q.rid);
+  } catch (e) {
+    toastErr(e);
+    if (e.status === 409) doneAsk(q.rid);
+    else btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
+function toolAsk(q) {
+  const inp = q.input || {};
+  let detail;
+  if (q.tool === 'Bash') detail = h('pre', inp.command || '');
+  else if (q.tool === 'Edit') detail = h('div', h('div.desc.mono', rel(inp.file_path)), diffView(lineDiff(inp.old_string, inp.new_string)));
+  else if (q.tool === 'MultiEdit') detail = h('div', h('div.desc.mono', rel(inp.file_path)), (inp.edits || []).map((e) => diffView(lineDiff(e.old_string, e.new_string))));
+  else if (q.tool === 'Write') detail = h('div', h('div.desc.mono', rel(inp.file_path)), h('pre', (inp.content || '').split('\n').slice(0, 80).join('\n')));
+  else if (q.tool === 'WebFetch') detail = h('pre', inp.url || '');
+  else detail = h('pre', JSON.stringify(inp, null, 2).slice(0, 6000));
+  const msg = h('input.input', { placeholder: '거부하면서 대신 할 일을 알려 주기(선택)', style: { flex: '1', minWidth: '160px' } });
+  const card = h('div.ask-card',
+    h('h4', icon('shield'), `권한 요청 · ${q.tool.startsWith('mcp__') ? q.tool.replace(/^mcp__(.+?)__/, '$1 · ') : q.tool}`),
+    q.description && q.description !== inp.file_path && rel(q.description) !== rel(inp.file_path) ? h('div.desc', q.description) : null,
+    q.blocked_path ? h('div.desc', icon('alert'), ' 작업 폴더 밖 경로: ', h('span.mono', q.blocked_path)) : null,
+    detail,
+    h('div.acts',
+      h('button.btn.primary', { onclick: () => respond(q, { behavior: 'allow' }, card) }, icon('check'), '허용'),
+      (q.suggestions || []).length ? h('button.btn', { onclick: () => respond(q, { behavior: 'allow', always: true }, card), title: '이 세션 동안 같은 종류는 묻지 않습니다' }, '이 세션에서 항상 허용') : null,
+      msg,
+      h('button.btn.danger', { onclick: () => respond(q, { behavior: 'deny', message: msg.value.trim() }, card) }, icon('x'), '거부')));
+  return card;
+}
+
+function askerName() {               // 질문한 쪽 — 세션 엔진(Qwen 세션도 Claude Code CLI가 돌리지만 답을 만드는 건 Qwen4)
+  const s = V && (V.sess || (V.sid && S.sessions.get(V.sid)));
+  return s && s.backend === 'qwen' ? 'Qwen4' : 'Claude';
+}
+
+function questionCard(q) {
+  const qs = (q.input || {}).questions || [];
+  const st = qs.map(() => ({ sel: new Set(), other: '' }));
+  const blocks = qs.map((qq, i) => {
+    const name = `q-${q.rid}-${i}`;
+    const multi = !!qq.multiSelect;
+    const opts = (qq.options || []).map((o) => {
+      const inp = h('input', { type: multi ? 'checkbox' : 'radio', name });
+      const row = h('label.qopt', inp, h('div', h('div.ol', o.label), o.description ? h('div.od', o.description) : null));
+      inp.addEventListener('change', () => {
+        if (!multi) { st[i].sel.clear(); st[i].other = ''; otherInp.value = ''; }
+        if (inp.checked) st[i].sel.add(o.label); else st[i].sel.delete(o.label);
+        for (const r of row.parentElement.querySelectorAll('.qopt')) r.classList.toggle('sel', r.querySelector('input').checked);
+      });
+      return row;
+    });
+    const otherInp = h('input.input', {
+      placeholder: '기타 — 직접 적기', oninput: () => {
+        st[i].other = otherInp.value.trim();
+        if (!multi && st[i].other) {
+          st[i].sel.clear();
+          for (const r of otherInp.closest('.qblock').querySelectorAll('.qopt')) { r.querySelector('input').checked = false; r.classList.remove('sel'); }
+        }
+      },
+    });
+    return h('div.qblock', qq.header ? h('div.qh', qq.header) : null, h('div.qq', qq.question), opts, h('div', { style: { marginTop: '6px' } }, otherInp));
+  });
+  const card = h('div.ask-card.q',
+    h('h4', icon('question'), `${askerName()}가 묻습니다`),
+    blocks,
+    h('div.acts',
+      h('button.btn.primary', {
+        onclick: () => {
+          const answers = {};
+          for (let i = 0; i < qs.length; i++) {
+            const parts = [...st[i].sel];
+            if (st[i].other) parts.push(st[i].other);
+            if (!parts.length) { toast(`「${qs[i].header || qs[i].question}」에 답을 고르세요`, { err: true }); return; }
+            answers[qs[i].question] = parts.join(', ');
+          }
+          respond(q, { behavior: 'allow', answers }, card);
+        },
+      }, icon('send'), '답 보내기'),
+      h('span.grow'),
+      h('button.btn.ghost', { onclick: () => respond(q, { behavior: 'deny', message: '사용자가 답하지 않고 넘겼습니다' }, card) }, '답하지 않기')));
+  return card;
+}
+
+function planCard(q) {
+  const msg = h('input.input', { placeholder: '고칠 점을 적고 「계획 계속」', style: { flex: '1', minWidth: '180px' } });
+  const card = h('div.ask-card.plan',
+    h('h4', icon('plan'), '계획을 승인할까요?'),
+    h('div.plan-md', renderMd((q.input || {}).plan || '', mdCtx)),
+    h('div.acts',
+      h('button.btn.primary', { onclick: () => respond(q, { behavior: 'allow', mode: 'acceptEdits' }, card), title: '파일 고치기는 묻지 않고 진행' }, icon('check'), '승인 · 편집 자동'),
+      h('button.btn', { onclick: () => respond(q, { behavior: 'allow', mode: 'bypassPermissions' }, card), title: '모든 도구를 묻지 않고 진행' }, '승인 · 모두 허용'),
+      h('button.btn', { onclick: () => respond(q, { behavior: 'allow', mode: 'default' }, card), title: '도구마다 묻기' }, '승인 · 매번 묻기')),
+    h('div.acts', msg,
+      h('button.btn', { onclick: () => respond(q, { behavior: 'deny', message: msg.value.trim() || '계획을 더 다듬어 주세요' }, card) }, '계획 계속')));
+  return card;
+}
+
+// ======================================================================== 머리·상태 줄
+
+function renderHead() {
+  const menuBtn = h('button.icon-btn.menu-btn', { title: '목록', onclick: () => A.toggleSide() }, icon('menu'));
+  if (!netHead) netHead = netBadge('only-sm');
+  const tools = (pid) => h('div.tools', netHead,
+    h('button.icon-btn', { title: '파일', onclick: () => A.openPanel('files', pid) }, icon('folder')),
+    h('button.icon-btn', { title: '바뀐 파일(git)', onclick: () => A.openPanel('git', pid) }, icon('git')),
+    h('button.icon-btn', { title: '터미널', onclick: () => A.openPanel('term', pid) }, icon('term')),
+    h('button.icon-btn.hide-sm', { title: S.gpuName, hidden: !S.gpuOn, onclick: () => A.openPanel('gpu') }, icon('gpu')));
+  if (V && V.page) {
+    headEl.replaceChildren(menuBtn, h('div.ttl', h('div.t', { style: { cursor: 'default' } }, V.title), V.crumbs ? h('div.s', V.crumbs) : null), V.tools || null);
+    return;
+  }
+  if (!V || V.home) {
+    headEl.replaceChildren(menuBtn, h('div.ttl', h('div.t', { style: { cursor: 'default' } }, 'Bridge'), h('div.s', h('span.ell', `프로젝트 ${S.projects.length}개 · 세션 ${S.sessions.size}개`))),
+      h('div.tools', netHead, h('button.icon-btn', { title: S.gpuName, hidden: !S.gpuOn, onclick: () => A.openPanel('gpu') }, icon('gpu'))));
+    return;
+  }
+  if (V.draft) {
+    const p = project(V.pid) || {};
+    headEl.replaceChildren(menuBtn,
+      h('div.ttl', h('div.t', { style: { cursor: 'default' } }, '새 세션'), h('div.s', h('span.dot', { style: { background: p.color } }), h('span.ell', p.name || ''))),
+      tools(V.pid));
+    return;
+  }
+  const s = V.sess;
+  const p = project(s.project) || {};
+  const r = s.run || {};
+  const model = s.backend === 'qwen' ? 'qwen4-35b-a3b' : (r.model_now || V.init.model ? modelShort(r.model_now || V.init.model) : modelLabel(s.model || ''));
+  const sub = [h('span.dot', { style: { background: p.color } }), h('span', p.name || '')];
+  if (s.backend === 'qwen') sub.push(h('span.chip.q4', 'Qwen4'));
+  sub.push(h('span.faint', model));
+  if (s.worktree) sub.push(h('span.chip', { title: s.cwd }, icon('git'), s.worktree));
+  if (s.ctx_tokens || s.ctx_window) sub.push(ctxMeter(s, s.backend === 'qwen' ? 'qwen4-35b-a3b' : (r.model_now || V.init.model || s.ctx_model || s.model)));
+  const tk = sessionChip(s.id);
+  if (tk) sub.push(tk);
+  if (s.archive) sub.push(h('span.chip.arch', { title: `SSD 보관 폴더에서 읽는 중 — ${s.archive.path}\n메시지를 보내면 원래 자리로 꺼내 이어 씁니다`, onclick: () => sessionUsage(s.id) }, icon('archive'), '보관됨'));
+  else if (s.archived) sub.push(h('span.chip.arch', { title: '보관함에 있는 세션' }, icon('archive'), '보관됨'));
+  if (s.note) sub.push(h('span.chip.note', { title: '메모\n' + s.note, onclick: () => sessionUsage(s.id) }, icon('edit'), '메모'));
+  if (s.cost) sub.push(h('span.faint', { title: 'Bridge에서 쓴 비용(추정, 구독이면 실제 청구 아님)' }, '$' + s.cost.toFixed(2)));
+  headEl.replaceChildren(menuBtn,
+    h('div.ttl',
+      h('div.t', { title: '이름 바꾸기', onclick: rename }, s.title || '새 세션'),
+      h('div.s', { title: s.cwd || '' }, sub)),
+    tools(s.project),
+    h('button.icon-btn', { title: '대화 흐름 요약 (Qwen) · 맥락 이어 새 세션', onclick: () => openSummary(s.id) }, icon('list')),
+    h('span.sep'),
+    h('button.icon-btn', { title: '세션 메뉴', onclick: (e) => sessMenu(e, s.id) }, icon('more')));
+}
+
+async function rename() {
+  if (!V || !V.sid) return;
+  const t = await promptDlg('세션 이름', V.sess.title || '');
+  if (t != null) api(`/api/sessions/${V.sid}`, { title: t }).catch(toastErr);
+}
+
+function renderStatus() {
+  if (!V || !V.sid) { statusEl.hidden = true; return; }
+  const s = V.sess, r = s.run || {};
+  const st = runState(s);
+  if (st === 'busy') {
+    statusEl.hidden = false;
+    statusEl.className = 'statusbar busy';
+    V.timerEl = h('span.faint', elapsed(r));
+    statusEl.replaceChildren(h('span.spin'), h('span.act', r.state === 'starting' ? 'Claude Code 시작 중…' : (r.activity || '작업 중')), V.timerEl,
+      r.queued ? h('span.chip', `대기 ${r.queued}`) : null,
+      h('button.btn.small', { onclick: stop, title: 'Esc' }, icon('stop'), '중단'));
+  } else if (st === 'ask') {
+    statusEl.hidden = false;
+    statusEl.className = 'statusbar ask';
+    statusEl.replaceChildren(icon('alert'), h('span.act', '응답이 필요합니다 — ' + (r.activity || '').replace(/^응답 기다림: /, '')),
+      h('button.btn.small', { onclick: () => { scrollBottom(true); const c = V.ask.lastElementChild; c && c.scrollIntoView({ block: 'center' }); } }, '보기'));
+  } else if (st === 'error') {
+    statusEl.hidden = false;
+    statusEl.className = 'statusbar error';
+    statusEl.replaceChildren(icon('alert'), h('span.act', { title: r.exit_info || '' }, 'Claude Code가 멈췄습니다 — ' + ((r.exit_info || '').split('\n').filter(Boolean).pop() || '까닭 모름')),
+      h('span.faint', '다음 메시지를 보내면 다시 시작합니다'),
+      h('button.btn.small.primary', { onclick: () => continueTurn(), title: '「' + CONTINUE_TEXT + '」를 보냅니다 (/continue)' }, '이어 하기'));
+  } else {
+    statusEl.hidden = true;
+    V.timerEl = null;
+  }
+}
+
+async function continueTurn() {
+  if (!V || !V.sid) return;
+  try { await send(CONTINUE_TEXT, []); } catch { }
+}
+
+function elapsed(r) {
+  return r.turn_started ? dur(Date.now() / 1000 - r.turn_started) : '';
+}
+
+function tick() {
+  if (V && V.timerEl && V.sess) V.timerEl.textContent = elapsed(V.sess.run || {});
+}
+
+// ======================================================================== 입력창 연결
+
+function syncComposer() {
+  if (!V || V.home || V.page) { composer.el.hidden = true; return; }
+  composer.el.hidden = false;
+  if (V.draft) {
+    const d = S.draft;
+    composer.setTarget(d.id, { ...d, started: false, uploadSid: d.id, commands: S.commands });
+    composer.setBusy(false);
+    composer.setCtxInfo('');
+  } else {
+    const s = V.sess, r = s.run || {};
+    composer.setTarget(s.id, { backend: s.backend, model: s.model, mode: s.mode, effort: s.effort, started: !!s.started, uploadSid: s.id, sid: s.id, commands: V.commands, modelNow: r.model_now || V.init.model });
+    composer.setBusy(r.state === 'busy' || r.state === 'starting');
+    composer.setCtxInfo(s.ctx_tokens ? `맥락 ${tok(s.ctx_tokens)}` : '');
+  }
+  syncNote();
+}
+
+function syncNote() {
+  if (!V) return;
+  const backend = V.draft ? S.draft && S.draft.backend : V.sess && V.sess.backend;
+  const q4 = S.gpu && S.gpu.residents && S.gpu.residents.qwen4;
+  if (backend === 'qwen' && S.gpu && (!S.gpu.ok || (q4 && (q4.evicted || q4.state !== 'up')))) {
+    composer.setNote('warn', !S.gpu.ok ? `${S.gpuName} 작업 줄에 닿지 않습니다 — Qwen4 응답이 없을 수 있습니다` : `${S.gpuName}의 Qwen4가 지금 내려가 있습니다(다른 작업이 GPU를 쓰는 중). 다시 올라올 때까지 응답이 멈출 수 있습니다`,
+      { label: `${S.gpuName} 보기`, fn: () => A.openPanel('gpu') });
+    return;
+  }
+  if (V.sid && V.elsewhere) {
+    composer.setNote('warn', '이 대화는 방금까지 다른 곳(데스크톱 앱·터미널)에서 쓰였습니다. 그쪽을 멈춘 뒤 이어 보내세요 — 둘이 함께 쓰면 기록이 갈라집니다.');
+    return;
+  }
+  if (V.sid && V.sess.handoff) {
+    composer.setNote('info', 'Mac 데스크톱 앱으로 넘긴 대화입니다. 여기서 다시 보내면 이 화면에서 이어집니다(데스크톱 쪽은 멈춰 주세요).');
+    return;
+  }
+  composer.setNote(null);
+}
+
+async function setOpt(key, value) {
+  if (!V) return;
+  if (V.draft) {
+    S.draft[key] = value;
+    if (key === 'backend' && value === 'qwen') S.draft.model = '';
+    syncComposer();
+    return;
+  }
+  try {
+    const s = await api(`/api/sessions/${V.sid}`, { [key]: value });
+    if (s && s.id) { V.sess = s; S.sessions.set(s.id, s); syncComposer(); renderHead(); }
+    if (key === 'mode') toast('권한 방식: ' + modeLabel(value));
+    if (key === 'effort') toast('생각 세기를 바꿨습니다 — 다음 메시지부터');
+    if (key === 'model') toast('모델: ' + (value || '기본') + ' — 다음 요청부터');
+  } catch (e) { toastErr(e); syncComposer(); }
+}
+
+async function send(text, atts, force) {
+  if (!V) return;
+  const cmd = (text || '').trim();
+  if (cmd === '/resume' && !atts.length) {   // Bridge가 처리: 이 폴더의 이전 대화 고르기
+    const pid = V.draft ? (S.draft || {}).project : (V.sess || {}).project;
+    A.resume(pid, V.sid || null);
+    return;
+  }
+  if (/^\/btw(\s|$)/.test(cmd)) {   // 곁 질문: 본 작업을 멈추지 않고 오른쪽 판에서 답
+    const q = cmd.replace(/^\/btw\s*/, '');
+    if (V.draft) { toast('곁 질문은 대화를 시작한 뒤에 할 수 있습니다', { err: true }); throw new Error('draft'); }
+    if (!q) { A.openPanel('btw'); return; }
+    await A.askBtw(q);
+    return;
+  }
+  if (cmd === '/continue' && !atts.length) {
+    if (V.draft) { toast('이어 갈 앞 턴이 없습니다 — 새 세션입니다', { err: true }); throw new Error('no turn'); }
+    text = CONTINUE_TEXT;
+  }
+  if (V.draft) {
+    const d = S.draft;
+    const s = await api('/api/sessions', { project: d.project, id: d.id, backend: d.backend, model: d.model, mode: d.mode, effort: d.effort, worktree: d.worktree || undefined, title: d.title || undefined });
+    S.sessions.set(s.id, s);
+    composer.moveKey(d.id, s.id);
+    S.draft = null;
+    S.cur = s.id;
+    V.draft = false;
+    V.sid = s.id;
+    V.sess = s;
+    V.base = 0;
+    V.inner.replaceChildren();
+    history.replaceState(null, '', '#/s/' + s.id);
+    try { await watch(s.id); } catch { }
+    markCurrent();
+    renderHead();
+    syncComposer();
+  }
+  const sid = V.sid;
+  try {
+    await api(`/api/sessions/${sid}/send`, { text, attachments: atts.map((a) => ({ file: a.file })), force: !!force });
+  } catch (e) {
+    if (e.status === 409 && !force) {
+      if (await confirmDlg('다른 곳에서 쓰던 대화', e.message, { ok: '그래도 보내기' })) return send(text, atts, true);
+    } else toastErr(e);
+    throw e;
+  }
+  V.elsewhere = false;
+  syncNote();
+  addQueued(text, atts);
+}
+
+function addQueued(text, atts) {
+  const lbl = queueEl.querySelector('.qlabel');
+  if (lbl) lbl.remove();
+  const el = h('div.msg-user',
+    text.trim() ? h('div.bubble.queued', text.trim()) : null,
+    atts.length ? attChips(atts.map((a) => ({ path: a.path, mime: a.type, name: a.name }))) : null,
+    h('div.meta', '보냄 · 차례를 기다리는 중'));
+  V.queued.push(el);
+  queueEl.appendChild(el);
+  scrollBottom(true);
+}
+
+function popQueued() {
+  const el = V.queued.shift();
+  if (el) el.remove();
+  else { const l = queueEl.querySelector('.qlabel'); if (l) l.remove(); }
+}
+
+function checkQueue() {
+  const r = (V.sess && V.sess.run) || {};
+  if ((r.state === 'error' || r.state === 'stopped') && V.queued.length) {
+    for (const el of V.queued) { const m = el.querySelector('.meta'); if (m) m.textContent = '전달되지 않았을 수 있습니다 — 다시 보내 주세요'; }
+  }
+  if (r.state === 'idle' && !r.queued) { const l = queueEl.querySelector('.qlabel'); if (l) l.remove(); }
+}
+
+async function stop() {
+  if (!V || !V.sid) return;
+  V.stopAt = Date.now();
+  try { await api(`/api/sessions/${V.sid}/interrupt`, {}); toast('중단을 요청했습니다'); }
+  catch (e) { toastErr(e); }
+}
+
+export function current() { return V; }
+
+/** 새 세션을 만들고 첫 메시지를 바로 보낸다(맥락 이어 새 세션) */
+export async function startSession({ pid, backend, model, mode, effort, title, text }) {
+  openDraft(pid, { backend });
+  Object.assign(S.draft, { backend, model: backend === 'qwen' ? '' : (model ?? S.draft.model), mode: mode || S.draft.mode, effort: effort ?? S.draft.effort, title });
+  syncComposer();
+  await send(text, []);
+}
+export function focusComposer() { composer.focus(); }
