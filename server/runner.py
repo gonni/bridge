@@ -17,11 +17,20 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from collections import deque
 
-from . import config, store, tasksync, transcript
+from . import config, saferm, store, tasksync, transcript
 
 # ---------------------------------------------------------------- 사건 허브
+
+def _audit(msg):
+    try:
+        with open(os.path.join(config.DATA, "logs", "audit.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
+
 
 class Hub:
     def __init__(self):
@@ -30,6 +39,7 @@ class Hub:
         self.buf = deque(maxlen=8000)
         self.watch = {}       # 클라이언트 id → 보고 있는 세션 id
         self.seen = {}        # 클라이언트 id → 마지막으로 연결된 시각
+        self.hooks = []       # 사건마다 부르는 함수(푸시 알림 등) — 발행을 막지 않게 밖에서 처리
 
     def publish(self, ev, sid=None):
         with self.cond:
@@ -37,7 +47,13 @@ class Hub:
             ev["seq"] = self.seq
             self.buf.append((self.seq, sid, json.dumps(ev, ensure_ascii=False)))
             self.cond.notify_all()
-            return self.seq
+            seq = self.seq
+        for fn in self.hooks:
+            try:
+                fn(ev)
+            except Exception as e:
+                print("hub hook", type(e).__name__, e, flush=True)
+        return seq
 
     def collect(self, cid, last):
         """last 다음 사건 중 이 클라이언트에 줄 것. (사건들, 새 last, 다시 맞춤 필요?)"""
@@ -467,6 +483,8 @@ class Run:
         self._ctl_seq = 0
         self.model_now = ""
         self.relaunch = False           # 「검토만」으로/에서 바꿈 — 이번 턴이 끝나면 내리고 다음 메시지에서 새 설정으로 띄움
+        self.relaunch_why = ""          # 내릴 때 남길 까닭(비면 권한 방식)
+        self.started_at = 0.0           # 이 서버가 Claude Code를 띄운 시각(다시 붙은 것은 0) — MCP 설정 변경 뒤 다시 시작 판단
         self.silent = False             # 다시 붙을 때 이미 처리했던 줄을 조용히 다시 읽는 중(화면 사건·기록 갱신 없음)
         self._off = 0                   # out.jsonl 에서 처리한 위치
         self._off_t = 0.0
@@ -534,6 +552,8 @@ class Run:
         if s.get("mode") == READONLY:
             args += ["--disallowedTools", *READONLY_DENY, "--append-system-prompt", READONLY_SYS]
         self.relaunch = False
+        self.relaunch_why = ""
+        self.started_at = time.time()
         has_tx = bool(transcript.find(self.sid, cwd))
         if s.get("started") or has_tx:
             args += ["--resume", self.sid]
@@ -896,6 +916,18 @@ class Run:
                 if o.get("status") == "requesting":
                     self.activity = "모델에 요청 중"
                     self.publish_sess(quiet=True)
+                elif o.get("status") == "compacting":
+                    # 맥락이 자동 압축 기준(이 계정 약 37만 토큰)에 닿으면 Claude Code가 먼저 대화를 요약한다(보통 1~2분).
+                    # 그동안 보낸 메시지는 기다린다 — 까닭이 화면에 보이게.
+                    if not self.activity.startswith("대화 압축 중"):
+                        self.compact_t = time.time()
+                    n = o.get("compact_output_chars") or 0
+                    self.activity = "대화 압축 중(맥락 정리 · 보통 1~2분)" + (" · 요약 %d자" % n if n else "")
+                    self.publish_sess(quiet=True)
+                elif o.get("compact_result") and self.activity.startswith("대화 압축 중"):
+                    secs = int(time.time() - getattr(self, "compact_t", time.time()))
+                    self.activity = "압축 끝(%d초) — 이어서 처리" % secs if o.get("compact_result") == "success" else "압축 실패 — 이어서 처리"
+                    self.publish_sess(quiet=True)
             elif st == "thinking_tokens":
                 self._pub({"t": "think", "sid": self.sid, "n": o.get("estimated_tokens")}, self.sid)
             elif st == "task_summary":
@@ -1069,7 +1101,10 @@ class Run:
             kind = "question" if tool == "AskUserQuestion" else "plan" if tool == "ExitPlanMode" else "tool"
             info = {"rid": rid, "kind": kind, "tool": tool, "input": req.get("input") or {},
                     "suggestions": req.get("permission_suggestions") or [], "description": req.get("description") or "",
-                    "blocked_path": req.get("blocked_path"), "tool_use_id": req.get("tool_use_id"), "ts": time.time()}
+                    "blocked_path": req.get("blocked_path"), "tool_use_id": req.get("tool_use_id"), "ts": time.time(),
+                    "reason": req.get("decision_reason") or "", "reason_type": req.get("decision_reason_type") or ""}
+            if kind == "tool" and not self.silent and self._auto_safe_rm(rid, req, info):
+                return
             self.pending[rid] = info
             self.activity = "응답 기다림: " + ("질문" if kind == "question" else "계획 승인" if kind == "plan" else tool)
             self._pub({"t": "perm", "sid": self.sid, "req": info}, self.sid)
@@ -1083,6 +1118,32 @@ class Run:
                          "response": {"subtype": "error", "request_id": rid, "error": "bridge: 지원하지 않는 요청 %s" % st}})
         except Exception:
             pass
+
+    def _auto_safe_rm(self, rid, req, info):
+        """「모두 허용」 세션에서 CLI가 안전 확인으로 따로 묻는 rm — 대상이 /tmp·프로젝트 폴더 안의 고정 경로뿐이면 대신 허용한다.
+        판별은 saferm.check(조금이라도 모르면 False → 평소처럼 카드로 묻는다). 설정 auto_safe_rm 으로 끈다."""
+        try:
+            if info["tool"] != "Bash" or info["reason_type"] != "safetyCheck" or not saferm.REASON.search(info["reason"]):
+                return False
+            if store.settings().get("auto_safe_rm") is False:
+                return False
+            s = store.session(self.sid) or {}
+            if (s.get("mode") or "bypassPermissions") != "bypassPermissions":
+                return False
+            proj = store.project(s.get("project")) or {}
+            ok, why = saferm.check(info["input"].get("command"), s.get("cwd") or proj.get("path") or "", proj.get("path") or "")
+            info["auto_why"] = why                     # 묻게 되면 카드에 「자동 허용하지 않은 까닭」으로 보인다
+            if not ok:
+                return False
+            self._write({"type": "control_response",
+                         "response": {"subtype": "success", "request_id": rid,
+                                      "response": {"behavior": "allow", "updatedInput": info["input"]}}})
+            _audit("auto-allow %s Bash safe-rm %s" % (self.sid, why))
+            self._pub({"t": "perm_auto", "sid": self.sid, "tool_use_id": info["tool_use_id"], "why": why}, self.sid)
+            return True
+        except Exception:
+            traceback.print_exc()
+            return False
 
     def _on_result(self, o):
         self._flush_deltas()
@@ -1133,7 +1194,7 @@ class Run:
     def _relaunch_if_idle(self):
         if self.relaunch and self.alive() and self.state == "idle" and not self.unechoed:
             self.relaunch = False
-            self.stop("권한 방식 바뀜 — 다음 메시지에서 새 방식으로 다시 시작")
+            self.stop(self.relaunch_why or "권한 방식 바뀜 — 다음 메시지에서 새 방식으로 다시 시작")
 
     def _send_review(self):
         from . import deep
@@ -1180,6 +1241,16 @@ def get_run(sid, create=True):
         if r is None and create:
             r = RUNS[sid] = Run(sid)
         return r
+
+
+def activity_of(sid):
+    """정리(server/tidy.py)가 묻는다: 이 세션이 지금 작업 중("busy")·켜져 있거나 응답 대기("alive")·아니면 ""."""
+    r = RUNS.get(sid)
+    if not r:
+        return ""
+    if r.state in ("busy", "starting") or r.turn_active:
+        return "busy"
+    return "alive" if (r.alive() or r.pending) else ""
 
 
 def public_session(sid):

@@ -77,7 +77,7 @@ function resultImages(res) {
   return (res && res.content || []).filter((c) => c.type === 'image');
 }
 function imgEl(c) {
-  if (c.src) return h('img', { src: c.src, onclick: () => lightbox(c.src), style: { cursor: 'zoom-in' } });
+  if (c.src) return h('img', { src: c.src, loading: 'lazy', onclick: () => lightbox(c.src), style: { cursor: 'zoom-in' } });
   return h('div.muted', '[그림' + (c.bytes ? ' ' + size(c.bytes) : '') + ' — 너무 커서 생략]');
 }
 function pre(text, cls = '') {

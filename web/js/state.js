@@ -16,7 +16,7 @@ export const S = {
   commands: LS.get('commands', []),
   gpu: null,
   panel: LS.get('panel', null),     // 열린 오른쪽 판 탭
-  showArchived: false,
+  listMode: 'active',   // 왼쪽 목록: 'active'(활성) | 'archive'(보관 영역)
   filter: '',
   connected: false,
 };
@@ -125,6 +125,15 @@ function handle(ev) {
     case 'sumup':      // 대화 흐름 요약(Qwen) 진행
       emit('sumup', ev);
       return;
+    case 'persona':    // 업무 페르소나 분석 진행
+      emit('persona', ev);
+      return;
+    case 'mcp':        // MCP 서버 설정이 바뀜(다른 창에서 고침 포함)
+      emit('mcp', ev);
+      return;
+    case 'digest':     // 오늘의 진행 현황 분석 진행
+      emit('digest', ev);
+      return;
     case 'models':   // CLI가 알려 준 모델 목록이 바뀜(CLI 갱신 등)
       S.models = ev.models || [];
       emit('models');
@@ -139,8 +148,9 @@ export async function watch(sid) {
   return r.seq;
 }
 
-export function sessionsOf(pid) {
-  const list = [...S.sessions.values()].filter((s) => s.project === pid && (S.showArchived ? true : !s.archived));
+/** 프로젝트의 세션 — archived: false = 활성만, true = 보관된 것만, 'all' = 둘 다(찾기) */
+export function sessionsOf(pid, archived = false) {
+  const list = [...S.sessions.values()].filter((s) => s.project === pid && (archived === 'all' || !!s.archived === archived));
   list.sort((a, b) => (b.pinned - a.pinned) || ((b.updated || 0) - (a.updated || 0)));
   return list;
 }

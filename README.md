@@ -97,19 +97,88 @@ conversations are attached. Open a topic to get its graph:
 
 A `tb` command-line client (`tb next`, `tb show`, `tb add`, `tb set`, …) gives agents and scripts the same board.
 
+### Today's progress
+
+With several sessions running at once it is easy to miss which one is waiting for you. **Today's progress** (sidebar
+"오늘 진행") has the local model read the conversations that moved today and lay out, per session, **where it stands ·
+what you need to decide (with the options offered) · what is left · what got done today**, plus a ranked **look at
+these first** list across sessions. Open permission/question cards and "working" badges are added live, without a model.
+
+- Transcripts are read incrementally, and each session's state is stored; a refresh sends only **the new part of the
+  conversation** together with the previous state. Sessions with nothing new cost no model call.
+- The local model is the default. If it is unreachable, or you pick "Claude", Claude does the analysis: first through
+  the Messages API (your `ant auth login` sign-in or an API key file, billed to API credits), and if that fails — low
+  credit, sign-in, network — through `claude -p` on your subscription (no tools, no CLAUDE.md). The automatic refresh
+  when you open the page only ever uses the local model.
+- `claude -p` runs launched by other programs (non-Bridge `sdk-*` entrypoints) are left out. Ranges: today, 24 h, 3 days.
+
+
+### Work persona
+
+**Work persona** (sidebar "내 페르소나") reads every conversation you have had and models **how you work**. Numbers come
+straight from the transcripts; anything that needs reading for meaning is done by the local model only (there is no
+Claude option — the volume is large).
+
+- **Charts:** a trait spectrum (delegate ↔ control, speed ↔ polish and six more axes) · weekday × hour activity ·
+  messages per day · what your messages do (instruct, correct, ask, decide …) and the weekly mix · what follows what
+  within a session · message length · time from the assistant's reply to your next message · how often you take the
+  recommended option on question cards and how long you take to answer · why you corrected the assistant · weekly
+  trends. Every chart has a table view.
+- **Written by the model:** an archetype and portrait · the steps you go through when choosing · **principles** backed
+  by evidence (decisions, corrections and standing rules clustered together, each linking back to its sessions) ·
+  request style · what you value · what you end up correcting · **automation candidates** ("at this kind of fork I
+  would choose …", graded *safe to delegate / propose then confirm / decide myself*). The candidates are for review
+  only; Bridge does not act on them yet.
+- Transcripts are read incrementally and the model only ever sees **new messages**. Extracted numbers and observations
+  are stored separately, so the long-term picture survives after old transcripts are deleted. Messages copied into a
+  resumed session are counted once.
+
+### MCP servers
+
+The "MCP" page manages the external tools (MCP servers) your sessions get. Bridge keeps no config of its own: it reads
+Claude Code's (user and local scope in `~/.claude.json`, a project's `.mcp.json`) and edits it through
+`claude mcp add-json` / `remove`, so the terminal `claude` sees the same servers. New sessions (Claude or local model)
+pick them up.
+
+- **Add, edit, remove** HTTP, SSE or stdio servers in any scope: all projects / this project only / shared `.mcp.json`.
+  Secrets (header and env values) are never sent back to the browser (last four characters only); leaving one blank on
+  edit keeps it. The config goes to the CLI on stdin, so keys never appear on a command line.
+- **Connection test**: Bridge connects itself (initialize → tools/list) and shows the server name and version, the tool
+  list (read-only hints, parameters) and the server's instructions. A 401 shows the server's own message. Works before saving.
+- **Seen in sessions**: what Claude Code reported at session start, including claude.ai connectors and plugin servers.
+- **Apply**: sessions started before a change can be restarted from the page (idle ones now, busy ones after the turn);
+  they come back with the new config on the next message and the conversation continues.
+- **Presets**: list servers in `~/bridge-data/mcp_presets.json` (or `BRIDGE_MCP_PRESETS`) to add them with just a key.
+
 ### The rest of the workbench
 
 | | |
 | --- | --- |
-| ![Terminal tab](docs/images/terminal.png) | **Terminal** — a real shell in the project folder (pty over WebSocket), with an extra key row for phones. |
+| ![Terminal tab](docs/images/terminal.png) | **Terminal** — a real shell in the project folder (pty over WebSocket). It opens as a dock under the conversation (Ctrl+`), resizable and maximisable, with an extra key row for phones. |
 | ![Changed files with diff](docs/images/git-diff.png) | **Changed files** — git status, history and diffs for the session's folder. |
-| ![File browser and viewer](docs/images/files.png) | **Files** — browse, preview, and drop a file into the prompt as an `@` reference. |
+| ![File browser and viewer](docs/images/files.png) | **Files** — browse, preview, and drop a file into the prompt as an `@` reference. HTML files open as the **rendered page** (with the folder's CSS, JS and images, auto-reload on change, phone and tablet widths, and a link for a new tab). |
 | ![Side chat](docs/images/btw.png) | **Side chat** — ask a question about the conversation without interrupting the running turn. It forks the session read-only and leaves no trace in the transcript. |
 | ![Links tab](docs/images/links.png) | **Links** — every URL that appeared in the conversation, in order, with its source (you, the model, a tool). Tokens in query strings are masked. |
 | ![Conversation summary](docs/images/summary.png) | **Flow summary and handoff** — the local model summarises a long session into overview, decisions, rules and open items; pick what to carry over and start a fresh session with that context. |
 | ![Token usage](docs/images/usage.png) | **Token usage** — context size per session, and input/output/cache totals per project and per model, read from Claude Code's own transcripts. |
 | ![Network status](docs/images/network.png) | **Connection status** — round-trip time every 5 s, split into "your side" and "home side" when served through Cloudflare. |
 | ![Review-only mode](docs/images/readonly-review.png) | **Review only** — a read-only mode for both backends: the model can read and search, edit tools are refused. |
+
+**List and layout:** a status bar at the bottom shows latency, per-GPU core and VRAM use, the Claude 5-hour and 7-day
+limits, the local model's tokens today, and how many sessions are working, waiting for you, or done. The dot on each
+session row is its state (working red, needs an answer orange, done green). Titles are rewritten by the local model to
+match the conversation (a title you set yourself is left alone); conversations you have not opened for a few days move
+to an Archive view and come back when you find and open them. In the prompt, `@` also picks another conversation and
+attaches its summary or full text as reference material. The pinned "query" strip above the conversation shows a long
+prompt as the local model's short summary, with a "Full" toggle for the whole text. Clicking the Claude limit shows which
+projects and conversations used the current 5-hour window, ranked by share.
+
+**Working remotely:** the panel's **Dev server** tab relays a dev server running on the Mac (localhost:5173 and the like)
+under a `/l/<key>/` address so it opens on a phone too (lists listening ports; six hours). The Files tab can open files
+outside projects ("whole Mac" root and open-by-path), download a folder as zip, take files and folders by drag and drop,
+and make a no-login **link** to one file (1 hour to 7 days, revocable) for another device. Turn on **app push** in
+settings to get a notification when a session finishes or waits for you, even with the browser closed (on iPhone, from
+the app added to the home screen).
 
 Also: several sessions at once grouped by project, pin / rename / move / search (⌘K), attach files by drag, paste or
 button (images go inline, documents are uploaded and passed by path), streaming output with tool cards and diffs,

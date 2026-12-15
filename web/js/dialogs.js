@@ -1,12 +1,13 @@
 // 대화상자: 프로젝트 추가·설정, 세션 가져오기, 설정, 빠른 전환(⌘K), 프로젝트 고르기
 import { h, icon, api, ago, size, toast, toastErr, modal, menu, confirmDlg, debounce, LS } from './util.js';
 import { S, project, runState } from './state.js';
+import { reviveOpen } from './archive.js';
+import { pushSection } from './push.js';
 import { MODE_OPTS, modelOptions, optionEls, EFFORT_LEVELS } from './composer.js';
 
 let A;
 export function initDialogs(actions) { A = actions; }
 
-const COLORS = ['#5b8def', '#22a06b', '#e2683c', '#a970ff', '#d4a72c', '#1aa3b8', '#e0457b', '#7a869a'];
 const sel = (opts, val, attrs = {}) => h('select.input', attrs, optionEls(opts, val));
 const field = (label, ctrl, hint) => h('label.field', h('span', label), ctrl, hint ? h('small.muted', hint) : null);
 const BACKEND_OPTS = () => [['claude', 'Claude (Anthropic)'], ['qwen', `Qwen4 (${S.where})`]];
@@ -93,11 +94,6 @@ export function projectSettings(p) {
   const d = p.defaults || {};
   const name = h('input.input', { value: p.name });
   const path = h('input.input.mono', { value: p.path });
-  let color = p.color;
-  const sw = h('div', { style: { display: 'flex', gap: '6px' } }, COLORS.map((c) => h('button', {
-    style: { width: '24px', height: '24px', borderRadius: '7px', border: c === color ? '2px solid var(--ink)' : '1px solid var(--line)', background: c, cursor: 'pointer' },
-    onclick: (e) => { color = c; [...sw.children].forEach((b) => { b.style.border = '1px solid var(--line)'; }); e.currentTarget.style.border = '2px solid var(--ink)'; },
-  })));
   const backend = sel(BACKEND_OPTS(), d.backend || '');
   backend.insertBefore(h('option', { value: '', selected: !d.backend }, '전체 설정 따름'), backend.firstChild);
   const model = sel(modelOptions(d.model || ''), d.model || '');
@@ -106,7 +102,7 @@ export function projectSettings(p) {
   const note = h('textarea.input', { rows: 2, placeholder: '메모(나만 봄)' }, p.note || '');
   const save = async () => {
     try {
-      await api(`/api/projects/${p.id}`, { name: name.value.trim() || p.name, path: path.value.trim(), color, note: note.value, defaults: { backend: backend.value, model: model.value, mode: mode.value, effort: effort.value } });
+      await api(`/api/projects/${p.id}`, { name: name.value.trim() || p.name, path: path.value.trim(), note: note.value, defaults: { backend: backend.value, model: model.value, mode: mode.value, effort: effort.value } });
       m.close();
       toast('저장했습니다');
     } catch (e) { toastErr(e); }
@@ -114,7 +110,7 @@ export function projectSettings(p) {
   const m = modal({
     title: '프로젝트 설정',
     body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
-      field('이름', name), field('색', sw), field('폴더', path, '옮겼을 때만 바꾸세요. 기존 세션은 원래 폴더 기록을 씁니다.'),
+      field('이름', name), field('폴더', path, '옮겼을 때만 바꾸세요. 기존 세션은 원래 폴더 기록을 씁니다.'),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, '새 세션 기본값'),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' } },
         field('모델', backend), field('Claude 모델', model), field('권한', mode), field('effort(생각 세기)', effort)),
@@ -185,12 +181,15 @@ export function settings() {
   const effort = sel(EFFORT_ALL, st.default_effort || '');
   const idle = h('input.input', { type: 'number', min: 0, max: 1440, value: st.idle_minutes ?? 30, style: { width: '100px' } });
   const enter = h('input', { type: 'checkbox', checked: st.enter_sends !== false });
+  const saferm = h('input', { type: 'checkbox', checked: st.auto_safe_rm !== false });
+  const autoTitle = h('input', { type: 'checkbox', checked: st.auto_title !== false });
+  const arcDays = h('input.input', { type: 'number', min: 0, max: 365, step: 1, value: st.auto_archive_days ?? 3, style: { width: '100px' } });
   const notif = h('input', { type: 'checkbox', checked: LS.get('notify', true) });
   const cur = h('input.input', { type: 'password', placeholder: '지금 비밀번호', autocomplete: 'current-password' });
   const nw = h('input.input', { type: 'password', placeholder: '새 비밀번호(10자 이상)', autocomplete: 'new-password' });
   const save = async () => {
     try {
-      const r = await api('/api/settings', { default_backend: backend.value, default_model: model.value, default_mode: mode.value, default_effort: effort.value, idle_minutes: Math.max(0, parseInt(idle.value || '0', 10)), enter_sends: enter.checked });
+      const r = await api('/api/settings', { default_backend: backend.value, default_model: model.value, default_mode: mode.value, default_effort: effort.value, idle_minutes: Math.max(0, parseInt(idle.value || '0', 10)), enter_sends: enter.checked, auto_safe_rm: saferm.checked, auto_title: autoTitle.checked, auto_archive_days: Math.max(0, parseFloat(arcDays.value || '0') || 0) });
       S.settings = r.settings;
       LS.set('notify', notif.checked);
       if (notif.checked && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
@@ -215,7 +214,14 @@ export function settings() {
         field('모델', backend), field('Claude 모델', model), field('권한 방식', mode, '모두 허용 = 묻지 않고 실행(지금 CLI 사용 방식과 같음)'), field('effort(생각 세기)', effort)),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, '동작'),
       h('label.check', enter, 'Enter로 보내기 (Shift+Enter 줄바꿈 · 휴대폰에서는 늘 줄바꿈)'),
+      h('label.check', saferm, '「모두 허용」 세션에서 안전한 rm은 묻지 않고 허용', h('span.faint', ' (대상이 /tmp·프로젝트 폴더 안의 고정 경로일 때만. 변수·~·.. 가 섞이면 지금처럼 묻습니다)')),
       h('label.check', notif, '다른 세션이 끝나거나 응답을 기다리면 브라우저 알림', h('span.faint', ` (지금 권한: ${{ granted: '허용', denied: '막힘', default: '아직 묻지 않음', unsupported: '지원 안 함' }[perm]})`)),
+      h('div.sect-h', { style: { padding: '6px 0 0' } }, '앱 푸시(브라우저를 닫아도 알림)'),
+      pushSection(),
+      h('div.sect-h', { style: { padding: '6px 0 0' } }, '대화 목록 정리'),
+      h('label.check', autoTitle, '대화 제목을 내용에 맞춰 자동으로 짓기', h('span.faint', ` (${S.where} Qwen4가 대화가 몇 턴 나아갈 때마다 다시 지음. 직접 정한 제목은 건드리지 않음 — 세션 메뉴에서 자동으로 되돌릴 수 있음)`)),
+      field('오래 안 본 대화 자동 보관(일)', arcDays, '이만큼 열지도 쓰지도 않은 대화를 보관 영역으로 옮깁니다(목록에서만 — 대화 기록 파일은 그대로). 고정한 대화·작업 중·확인 안 한 결과는 빼고. 찾기(⌘K)로 열거나 메시지를 보내면 활성으로 돌아옵니다. 0 = 끄기'),
+      h('div.sect-h', { style: { padding: '6px 0 0' } }, '프로세스'),
       field('쉬는 프로세스 끄기(분)', idle, '마지막 활동 뒤 이만큼 조용하면 Claude Code 프로세스를 내립니다. 대화는 남고, 다음 메시지에서 이어 띄웁니다. 0 = 끄지 않음'),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, '보안'),
       h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, cur, nw, h('button.btn', { onclick: changePw }, '비밀번호 바꾸기')),
@@ -241,7 +247,7 @@ async function logoutAll() {
 // ======================================================================== 빠른 전환(⌘K)
 
 export function switcher() {
-  const inp = h('input', { placeholder: '세션·프로젝트 찾기 — Enter 열기', autocomplete: 'off', spellcheck: false });
+  const inp = h('input', { placeholder: '세션·프로젝트 찾기 — Enter 열기 (보관된 대화는 찾아서 열면 활성으로 돌아옵니다)', autocomplete: 'off', spellcheck: false });
   const list = h('div.list');
   let rows = [], idx = 0;
   const draw = () => {
@@ -249,7 +255,7 @@ export function switcher() {
     const sess = [...S.sessions.values()].filter((s) => !s.archived || f)
       .filter((s) => !f || (s.title || '').toLowerCase().includes(f) || ((project(s.project) || {}).name || '').toLowerCase().includes(f) || (s.summary || '').toLowerCase().includes(f))
       .sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 40);
-    rows = sess.map((s) => ({ t: s.title || '새 세션', p: (project(s.project) || {}).name || '', st: runState(s), fn: () => A.open(s.id), q4: s.backend === 'qwen' }));
+    rows = sess.map((s) => ({ t: s.title || '새 세션', p: ((project(s.project) || {}).name || '') + (s.archived ? ' · 보관됨' : ''), st: runState(s), fn: () => reviveOpen(s.id, A.open), q4: s.backend === 'qwen' }));
     for (const p of S.projects) if (!f || p.name.toLowerCase().includes(f)) rows.push({ t: `새 세션 — ${p.name}`, p: '', ic: 'plus', fn: () => A.newDraft(p.id) });
     idx = 0;
     list.replaceChildren(...rows.map((r, i) => h('div.it' + (i === 0 ? '.on' : ''), { onmousedown: (e) => { e.preventDefault(); pick(i); } },

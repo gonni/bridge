@@ -6,6 +6,7 @@
 """
 import base64
 import glob
+import hashlib
 import json
 import os
 import threading
@@ -51,12 +52,18 @@ def _clip(s, n=TEXT_MAX):
     return s, False
 
 
-def norm_image(src):
+def norm_image(src, sink=None):
+    """sink(dict)를 주면 base64 그림을 본문에 넣지 않고 sink 에 맡긴 뒤 열쇠(ref)만 돌려준다 —
+    기록(history) 응답이 장당 수백 KB 의 base64 로 부풀지 않게. 화면은 /api/sessions/<sid>/img/<ref> 로 따로 받는다."""
     if not isinstance(src, dict):
         return {"type": "image", "omitted": True}
     if src.get("type") == "base64":
         data = src.get("data") or ""
         mt = src.get("media_type") or "image/png"
+        if sink is not None and data:
+            key = hashlib.sha1(data.encode("ascii", "replace")).hexdigest()[:24]
+            sink[key] = (mt, data)
+            return {"type": "image", "ref": key, "media_type": mt, "bytes": len(data) * 3 // 4}
         if len(data) > IMG_INLINE_MAX:
             return {"type": "image", "omitted": True, "media_type": mt, "bytes": len(data) * 3 // 4}
         return {"type": "image", "src": "data:%s;base64,%s" % (mt, data)}
@@ -65,7 +72,7 @@ def norm_image(src):
     return {"type": "image", "omitted": True}
 
 
-def norm_blocks(content):
+def norm_blocks(content, sink=None):
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
     out = []
@@ -93,13 +100,13 @@ def norm_blocks(content):
                         txt, cut = _clip(x.get("text", ""))
                         parts.append({"type": "text", "text": txt})
                     elif x.get("type") == "image":
-                        parts.append(norm_image(x.get("source")))
+                        parts.append(norm_image(x.get("source"), sink))
                     else:
                         parts.append({"type": "text", "text": "[%s]" % x.get("type")})
             out.append({"type": "tool_result", "tool_use_id": b.get("tool_use_id"), "content": parts,
                         "is_error": bool(b.get("is_error"))})
         elif t == "image":
-            out.append(norm_image(b.get("source")))
+            out.append(norm_image(b.get("source"), sink))
         elif t == "document":
             src = b.get("source") or {}
             out.append({"type": "document", "title": b.get("title") or src.get("media_type") or "문서"})
@@ -121,8 +128,9 @@ def classify_user_text(blocks):
     return None
 
 
-def norm_entry(o):
-    """기록 한 줄(또는 스트림의 user/assistant 메시지) → 화면 메시지. 보여 줄 것이 없으면 None."""
+def norm_entry(o, sink=None):
+    """기록 한 줄(또는 스트림의 user/assistant 메시지) → 화면 메시지. 보여 줄 것이 없으면 None.
+    sink: norm_image 참고(기록 읽기 때만 — 실시간 스트림은 그대로 data: 주소)."""
     t = o.get("type")
     if o.get("isSidechain"):
         return None
@@ -130,7 +138,7 @@ def norm_entry(o):
         if o.get("isMeta"):
             return None
         m = o.get("message") or {}
-        blocks = norm_blocks(m.get("content"))
+        blocks = norm_blocks(m.get("content"), sink)
         if not blocks:
             return None
         msg = {
@@ -217,8 +225,9 @@ def _parse(path):
         cur = e.get("parentUuid") or e.get("logicalParentUuid")
     chain.reverse()
     msgs = []
+    imgs = {}
     for u in chain:
-        m = norm_entry(entries[u])
+        m = norm_entry(entries[u], imgs)
         if m:
             msgs.append(m)
     for m in msgs:
@@ -226,7 +235,7 @@ def _parse(path):
             if not any(b["type"] == "tool_result" for b in m["blocks"]):
                 meta["first_prompt"] = next(b["text"] for b in m["blocks"] if b["type"] == "text")[:300]
                 break
-    res = (msgs, meta)
+    res = (msgs, meta, imgs)
     with _lock:
         _parse_cache[path] = (key, res)
         if len(_parse_cache) > 40:
@@ -239,7 +248,7 @@ def history(sid, cwd_hint=None, before=None, limit=250):
     path = find(sid, cwd_hint)
     if not path:
         return {"messages": [], "has_more": False, "start": 0, "found": False}
-    msgs, meta = _parse(path)
+    msgs, meta, _ = _parse(path)
     end = len(msgs) if before is None else max(0, min(int(before), len(msgs)))
     start = max(0, end - limit)
     # 도구 호출과 결과가 쪼개지지 않게: 첫 메시지가 tool_result 뿐이면 한 칸 더 앞에서 시작
@@ -249,11 +258,25 @@ def history(sid, cwd_hint=None, before=None, limit=250):
             "meta": meta, "mtime": os.path.getmtime(path)}
 
 
+def image(sid, key, cwd_hint=None):
+    """기록 속 그림 하나 → (media_type, bytes). 없으면 None. 파싱 결과(캐시)에서 찾는다."""
+    path = find(sid, cwd_hint)
+    if not path:
+        return None
+    hit = _parse(path)[2].get(key)
+    if not hit:
+        return None
+    try:
+        return hit[0], base64.b64decode(hit[1])
+    except (ValueError, TypeError):
+        return None
+
+
 def meta_of(sid, cwd_hint=None):
     path = find(sid, cwd_hint)
     if not path:
         return None
-    _, meta = _parse(path)
+    _, meta, _ = _parse(path)
     d = dict(meta)
     d["mtime"] = os.path.getmtime(path)
     d["size"] = os.path.getsize(path)

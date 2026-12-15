@@ -20,7 +20,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import archive, auth, btw, config, deep, files, kofix, gpu2, links, runner, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, transcript, usage
+from . import archive, auth, btw, config, deep, digest, mcpman, persona, preview, files, kofix, gpu2, links, push, qsum, relay, runner, sessref, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, tidy, transcript, usage, window
 from .runner import HUB, RATE
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -31,6 +31,7 @@ MODES = ("bypassPermissions", "acceptEdits", "default", "plan", "auto", "dontAsk
 CSP_APP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
            "media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; frame-src 'self'; frame-ancestors 'none'; "
            "base-uri 'none'; form-action 'self'; object-src 'none'")
+IMG_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")   # 기록 그림을 그 종류로 내주는 것(그 밖은 내려받기로)
 CSP_FILE = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'"
 
 _build = {"v": None, "t": 0}
@@ -143,11 +144,11 @@ class H(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(b)
 
-    def send_bytes(self, data, ctype, code=200, csp=CSP_APP, extra=None):
+    def send_bytes(self, data, ctype, code=200, csp=CSP_APP, extra=None, cache="no-store"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.sec_headers(csp)
         for k, v in (extra or {}).items():
             self.send_header(k, v)
@@ -155,10 +156,12 @@ class H(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
-    def send_file(self, path, ctype=None, download=False, csp=CSP_FILE, name=None):
+    def send_file(self, path, ctype=None, download=False, csp=CSP_FILE, name=None, as_is=False, extra=None):
         st = os.stat(path)
         ctype = ctype or mimetypes.guess_type(path)[0] or "application/octet-stream"
-        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json", "image/svg+xml"):
+        if as_is:      # 미리 보기(/p/) — 종류를 바꾸지 않고 그대로
+            pass
+        elif ctype.startswith("text/") or ctype in ("application/javascript", "application/json", "image/svg+xml"):
             if ctype == "image/svg+xml" and not download:
                 pass
             elif not download:
@@ -190,7 +193,10 @@ class H(BaseHTTPRequestHandler):
         disp = "attachment" if download else "inline"
         self.send_header("Content-Disposition", "%s; filename*=UTF-8''%s" % (disp, urllib.parse.quote(fn)))
         self.sec_headers(None if ctype == "application/pdf" else csp)
-        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        if not as_is:
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         if self.command == "HEAD":
             return
@@ -228,6 +234,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
+            if self.relay_route():
+                return
             self.route_get()
         except ApiError as e:
             self.send_json({"error": e.msg}, e.code)
@@ -245,9 +253,11 @@ class H(BaseHTTPRequestHandler):
         # 그래서 첨부(흘려 받기)가 아니면 본문을 먼저 다 읽고, 다 읽지 못한 채 답할 때는 연결을 닫는다.
         self._raw = None
         path = urllib.parse.urlparse(self.path).path
-        streamed = path.startswith("/api/upload")
+        streamed = path.startswith("/api/upload") or path == "/api/files/put"
         done = False
         try:
+            if self.relay_route():     # 개발 서버 중계(server/relay.py) — 본문은 중계가 읽는다
+                return
             if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
                 raise ApiError(411, "본문 길이가 필요합니다")
             if not streamed:
@@ -274,6 +284,67 @@ class H(BaseHTTPRequestHandler):
         finally:
             self._raw = None
 
+    def do_OTHER(self):
+        """PUT·DELETE·PATCH·OPTIONS — 개발 서버 중계에만 쓴다"""
+        try:
+            if not self.relay_route():
+                self.send_json({"error": "지원하지 않는 방식입니다"}, 405, close=True)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception:
+            traceback.print_exc()
+            self.close_connection = True
+
+    do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_OTHER
+
+    # ------------------------------------------------------------ 개발 서버 중계
+    RELAY_PATH = re.compile(r"^/l/([A-Za-z0-9_-]{20,})(/.*)?$")
+
+    def relay_route(self):
+        """이 요청이 중계 몫이면 처리하고 True.
+        /l/<열쇠>/… 는 바로. 그 밖의 주소는 중계 페이지가 부른 것(같은 호스트 Referer 가 있음 — Bridge 화면은 Referer 를
+        보내지 않는다)이거나 그 페이지의 웹소켓(중계 쿠키)일 때만."""
+        u = urllib.parse.urlparse(self.path)
+        m = self.RELAY_PATH.match(u.path)
+        if m:
+            key, rest = m.group(1), m.group(2)
+            if rest is None:
+                self.redirect("%s/l/%s/%s" % (self.base(), key, ("?" + u.query) if u.query else ""))
+                return True
+            return self.relay(key, rest + (("?" + u.query) if u.query else ""))
+        ref = self.headers.get("Referer") or ""
+        ws = (self.headers.get("Upgrade") or "").lower() == "websocket" and not u.path.startswith("/api/terms/")
+        if not ref and not ws:
+            return False
+        if ref and urllib.parse.urlparse(ref).netloc != (self.headers.get("Host") or ""):
+            return False
+        key = relay.key_from_referer(ref) or self.cookie(relay.COOKIE)
+        if not key or not relay.target(key):
+            return False
+        path = u.path[len(self.base()):] if self.base() and u.path.startswith(self.base() + "/") else u.path
+        path += ("?" + u.query) if u.query else ""
+        if self.command == "GET" and self.headers.get("Sec-Fetch-Mode") == "navigate":
+            self.redirect("%s/l/%s%s" % (self.base(), key, path))   # 주소창이 /l/<열쇠>/ 아래에 머물게
+            return True
+        return self.relay(key, path)
+
+    def relay(self, key, path):
+        try:
+            relay.proxy(self, key, path, self.base())
+        except relay.Denied as e:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n:
+                self.rfile.read(min(n, self.BODY_MAX))
+            self.send_bytes(str(e).encode("utf-8"), "text/plain; charset=utf-8", 404, csp=None)
+        return True
+
+    def redirect(self, loc):
+        self.send_response(302)
+        self.send_header("Location", loc)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
     # ------------------------------------------------------------ GET
     def route_get(self):
         u = urllib.parse.urlparse(self.path)
@@ -291,20 +362,70 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self.send_json({"ok": True, "version": config.VERSION})
         if path == "/api/ping":   # 화면이 통신 지연을 잰다(5초마다) — 가볍게, 로그인 없이
+            if q.get("v") == "1" and self.authed():
+                push.seen_visible()      # 화면을 보고 있는 탭이 있으면 앱 푸시를 보내지 않는다
             return self.send_json({"t": round(time.time(), 3)})
+        if path == "/sw.js":      # 앱 푸시용 서비스 워커(범위 = Bridge 주소 전체)
+            return self.static("sw.js")
+        if path == "/api/push/pull":   # 서비스 워커가 깨어나 알림 내용을 가져감 — 구독 주소(추측 불가)가 열쇠
+            return self.send_json({"items": push.pull(q.get("ep") or "")})
         if path == "/login":
             return self.magic_login(q.get("magic"))
         if path == "/api/me":
             return self.send_json({"authed": self.authed(), "has_password": auth.has_password(),
                                    "version": config.VERSION, "build": build_id()})
 
+        if path.startswith("/p/"):   # HTML 미리 보기(server/preview.py) — 쿠키가 아니라 주소의 열쇠가 권한
+            return self.preview_file(path[3:])
+
         if not self.authed():
             raise ApiError(401, "로그인이 필요합니다")
 
+        if path == "/api/preview-token":
+            root = self.project_root(q.get("project"), q.get("sid"))
+            if q.get("project") == "fs" or "dir" in q:   # Mac 전체 뿌리에서는 그 파일의 폴더만 열쇠로
+                try:
+                    root = files.resolve(root, q.get("dir") or "")
+                except files.PathError as e:
+                    raise ApiError(400, str(e))
+                if root == "/":
+                    raise ApiError(400, "맨 위 폴더는 열 수 없습니다")
+            return self.send_json({"token": preview.grant(root)})
+        if path == "/api/usage/window":    # 지금 5시간 한도 창에서 많이 쓴 프로젝트·대화(server/window.py)
+            return self.send_json(window.get())
+        if path == "/api/push/key":
+            return self.send_json({"key": push.public_key(), "subs": push.public_list()})
+        if path == "/api/relay/ports":     # 이 Mac에서 듣고 있는 포트(개발 서버 후보)
+            return self.send_json({"items": relay.listening(exclude={config.PORT}), "self": config.PORT})
+        if path == "/api/relay-token":
+            try:
+                port = int(q.get("port") or 0)
+                if port == config.PORT:
+                    raise relay.Denied("Bridge 자신은 중계하지 않습니다")
+                key = relay.grant(port)
+            except (ValueError, relay.Denied) as e:
+                raise ApiError(400, str(e))
+            audit("relay grant port=%d ip=%s" % (port, self.client_ip()))
+            return self.send_json({"token": key, "url": "%s/l/%s/" % (self.base(), key), "ttl": relay.TTL})
+        if path == "/api/filelinks":
+            root = self.project_root(q.get("project"), q.get("sid"))
+            try:
+                p = files.resolve(root, q.get("path", ""))
+            except files.PathError as e:
+                raise ApiError(400, str(e))
+            return self.send_json({"items": preview.file_links(p)})
+        if path == "/api/files/zip":
+            return self.zip_dir(q)
         if path == "/api/state":
             return self.send_json(self.state_payload())
         if path == "/api/archive":
             return self.send_json(archive.listing())
+        if path == "/api/digest":   # 오늘의 진행 현황(server/digest.py) — 만들어 둔 것 + 새 내용 표시, 모델은 부르지 않음
+            return self.send_json(digest.view(q.get("range") or "today"))
+        if path == "/api/persona":  # 업무 페르소나(server/persona.py) — 수치 통계 + 만들어 둔 모델, 모델은 부르지 않음
+            return self.send_json(persona.view())
+        if path == "/api/mcp":      # MCP 서버 관리(server/mcpman.py) — Claude Code 설정 읽기(값은 가림) + 지난 연결 시험 결과
+            return self.send_json(mcpman.listing())
         if path == "/api/events":
             return self.sse(q.get("cid") or "", q.get("since"))
         m = re.match(r"^/api/sessions/([0-9a-f-]{36})/history$", path)
@@ -319,6 +440,14 @@ class H(BaseHTTPRequestHandler):
             if not u:
                 raise ApiError(404, "프로젝트가 없습니다")
             return self.send_json(u)
+        m = re.match(r"^/api/sessions/([0-9a-f-]{36})/img/([0-9a-f]{24})$", path)
+        if m:   # 기록 속 그림(기록 응답에는 열쇠만 — 내용 지문이라 바뀌지 않으므로 브라우저가 오래 캐시)
+            s = store.session(m.group(1))
+            hit = s and transcript.image(m.group(1), m.group(2), s.get("cwd"))
+            if not hit:
+                raise ApiError(404, "그림이 없습니다")
+            mt = hit[0] if hit[0] in IMG_TYPES else "application/octet-stream"
+            return self.send_bytes(hit[1], mt, csp=CSP_FILE, cache="private, max-age=31536000, immutable")
         m = re.match(r"^/api/sessions/([0-9a-f-]{36})/btw$", path)
         if m:   # 곁 대화(btw) 문답
             if not store.session(m.group(1)):
@@ -364,6 +493,11 @@ class H(BaseHTTPRequestHandler):
             try:
                 if q.get("op") == "read":
                     return self.send_json(files.read(root, q.get("path", "")))
+                if q.get("op") == "stat":   # 미리 보기 자동 새로 고침 — 이 파일과 그 폴더 아래에서 가장 최근에 바뀐 시각
+                    p = files.resolve(root, q.get("path", ""))
+                    if not os.path.isfile(p):
+                        raise ApiError(404, "파일이 없습니다")
+                    return self.send_json({"mtime": os.stat(p).st_mtime, "tree": preview.latest_mtime(p)})
                 return self.send_json(files.listdir(root, q.get("path", "")))
             except files.PathError as e:
                 raise ApiError(400, str(e))
@@ -440,12 +574,21 @@ class H(BaseHTTPRequestHandler):
             cid, sid = b.get("cid") or "", b.get("sid")
             HUB.watch[cid] = sid
             HUB.seen[cid] = time.time()
-            if sid and store.session(sid) and store.session(sid).get("unread"):
+            ws = store.session(sid) if sid else None
+            if ws:
+                ws["seen"] = time.time()            # 자동 보관(server/tidy.py)이 보는 「마지막으로 연 때」
+                store.save()
+            if ws and ws.get("unread"):
                 store.update_session(sid, unread=False)
                 runner.get_run(sid).publish_sess()
             return self.send_json({"ok": True, "seq": HUB.seq})
         if path == "/api/settings":
             b = self.body()
+            if "auto_archive_days" in b:
+                try:
+                    b["auto_archive_days"] = max(0, min(365, float(b["auto_archive_days"] or 0)))
+                except (TypeError, ValueError):
+                    b.pop("auto_archive_days")
             return self.send_json({"settings": store.update_settings(**b)})
         if path == "/api/projects":
             return self.create_project(self.body())
@@ -467,14 +610,78 @@ class H(BaseHTTPRequestHandler):
                     if not os.path.isdir(p):
                         raise ApiError(400, "폴더가 없습니다")
                     b["path"] = p
-                store.update_project(pid, **{k: b.get(k) for k in ("name", "color", "collapsed", "defaults", "note", "path")})
+                store.update_project(pid, **{k: b.get(k) for k in ("name", "color", "collapsed", "defaults", "note", "path", "archived")})
+                if "archived" in b:
+                    audit("project %s %s" % ("archive" if b["archived"] else "unarchive", pid))
             HUB.publish({"t": "state"})
             return self.send_json({"ok": True})
+        if path.startswith("/api/mcp/"):   # MCP 서버 관리 — save · remove · probe · probe-all · apply
+            b = self.body()
+            fn = {"/api/mcp/save": mcpman.save, "/api/mcp/remove": mcpman.remove, "/api/mcp/probe": mcpman.probe,
+                  "/api/mcp/probe-all": lambda b: mcpman.probe_all(bool(b.get("only_http"))),
+                  "/api/mcp/apply": lambda b: mcpman.apply_sessions()}.get(path)
+            if not fn:
+                raise ApiError(404, "없는 경로입니다")
+            try:
+                r = fn(b)
+            except mcpman.Err as e:
+                raise ApiError(e.code, e.msg)
+            if path in ("/api/mcp/save", "/api/mcp/remove", "/api/mcp/probe-all", "/api/mcp/apply"):
+                HUB.publish({"t": "mcp"})
+            return self.send_json(r)
+        if path == "/api/persona":  # 업무 페르소나 분석 — Qwen4만(새로 늘어난 글만 읽음, fresh면 처음부터)
+            run, started = persona.start(bool(self.body().get("fresh")))
+            return self.send_json({"running": run, "started": started})
+        if path == "/api/digest":   # 오늘의 진행 현황 새로 고침 — engine: auto(Qwen4 → 안 되면 Claude) · qwen · claude
+            b = self.body()
+            run, started = digest.start(b.get("range") or "today", b.get("engine") or "auto", b.get("sid"), bool(b.get("fresh")))
+            return self.send_json({"running": run, "started": started})
         if path.startswith("/api/tasks/"):   # 업무 지도
             try:
                 return self.send_json(taskapi.post(path, self.body()))
             except taskapi.Err as e:
                 raise ApiError(e.code, e.msg)
+        if path == "/api/qsum":    # 긴 질의를 줄인 글(server/qsum.py, 로컬 모델)
+            text = (self.body().get("text") or "").strip()
+            if not text:
+                raise ApiError(400, "글이 없습니다")
+            hit = qsum.cached(text)
+            if hit or self.body().get("cached_only"):
+                return self.send_json({"summary": hit})
+            try:
+                return self.send_json({"summary": qsum.summarize(text)})
+            except Exception as e:
+                raise ApiError(503, "요약을 만들지 못했습니다(로컬 모델): %s" % e)
+        if path == "/api/push/subscribe":
+            b = self.body()
+            try:
+                sid = push.subscribe(b.get("sub"), b.get("label") or "")
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            audit("push subscribe %s ip=%s" % (sid, self.client_ip()))
+            return self.send_json({"ok": True, "id": sid})
+        if path == "/api/push/unsubscribe":
+            b = self.body()
+            push.unsubscribe(b.get("endpoint"), b.get("id"))
+            return self.send_json({"ok": True})
+        if path == "/api/push/test":
+            n = push.notify("Bridge 시험 알림", "이 기기에서 알림이 보이면 설정이 끝난 것입니다", url="#/", tag="test", force=True)
+            return self.send_json({"ok": True, "sent": n})
+        if path == "/api/files/put":
+            return self.put_file()
+        if path == "/api/filelinks":
+            b = self.body()
+            root = self.project_root(b.get("project"), b.get("sid"))
+            try:
+                p = files.resolve(root, b.get("path", ""))
+                tok, exp = preview.grant_file(p, b.get("ttl") or "1d")
+            except (files.PathError, preview.Denied) as e:
+                raise ApiError(400, str(e))
+            audit("filelink %s ttl=%s ip=%s" % (p, b.get("ttl"), self.client_ip()))
+            return self.send_json({"token": tok, "exp": exp,
+                                   "url": "%s/p/%s/%s" % (self.base(), tok, urllib.parse.quote(os.path.basename(p)))})
+        if path == "/api/filelinks/revoke":
+            return self.send_json({"ok": preview.revoke_file(self.body().get("token") or "")})
         if path == "/api/sessions":
             return self.create_session(self.body())
         if path == "/api/sessions/import":
@@ -539,6 +746,20 @@ class H(BaseHTTPRequestHandler):
         with open(p, "rb") as f:
             data = f.read()
         self.send_bytes(data, ctype)
+
+    def preview_file(self, rest):
+        tok, _, rel = urllib.parse.urlparse(rest).path.partition("/")
+        try:
+            p = preview.resolve(tok, urllib.parse.unquote(rel))
+        except preview.Denied as e:
+            return self.send_bytes(str(e).encode("utf-8"), "text/plain; charset=utf-8", 404, csp=preview.CSP)
+        ct = preview.ctype(p)
+        if urllib.parse.urlparse(self.path).query == "dl=1":
+            return self.send_file(p, download=True)
+        cors = {"Access-Control-Allow-Origin": "*"}     # 이름 없는 출처(sandbox)에서 모듈·fetch 로 같은 폴더 파일을 읽게
+        if ct.startswith("text/html"):
+            return self.send_bytes(preview.html_bytes(p), ct, csp=preview.CSP, extra=cors)
+        return self.send_file(p, ctype=ct, csp=preview.CSP, as_is=True, extra=cors)
 
     # ------------------------------------------------------------ 로그인
     def cookie_header(self, tok, max_age):
@@ -647,6 +868,8 @@ class H(BaseHTTPRequestHandler):
                 if s.get("cwd") and os.path.isdir(s["cwd"]):
                     return s["cwd"]
                 pid = s.get("project")
+        if pid == "fs":     # 프로젝트 밖 파일 — Mac 전체(로그인한 사람은 터미널도 여는 같은 권한)
+            return "/"
         p = store.project(pid) if pid else None
         if pid == "uploads" and sid and UUID_RE.match(sid):
             d = os.path.join(config.DATA, "uploads", sid)
@@ -689,6 +912,9 @@ class H(BaseHTTPRequestHandler):
             raise ApiError(400, "폴더가 없습니다: %s" % (b.get("path") or ""))
         ex = store.project_for_path(p)
         if ex:
+            if ex.get("archived"):          # 보관된 프로젝트의 폴더를 다시 추가 = 꺼내기
+                ex = store.update_project(ex["id"], archived=False)
+                HUB.publish({"t": "state"})
             return self.send_json(ex)
         pr = store.add_project(b.get("name") or "", p, b.get("defaults") or {})
         audit("project add %s %s" % (pr["id"], p))
@@ -794,8 +1020,11 @@ class H(BaseHTTPRequestHandler):
         b = self.body(limit=2 * 1024 * 1024)
         if act == "update":
             upd = {}
-            if "title" in b:
+            if b.get("title_auto"):          # 제목을 다시 자동으로 — 다음 정리 때 모델이 내용에 맞게 짓는다
+                upd["title_by"], upd["title_at"] = "auto", None
+            elif "title" in b:
                 upd["title"] = str(b["title"])[:120]
+                upd["title_by"], upd["title_at"] = ("user", s.get("title_at")) if upd["title"].strip() else ("auto", None)
             if "pinned" in b:
                 upd["pinned"] = bool(b["pinned"])
             if "note" in b:
@@ -803,11 +1032,16 @@ class H(BaseHTTPRequestHandler):
             if "archived" in b and bool(b["archived"]) != bool(s.get("archived")):
                 # 보관 = 대화 기록을 SSD 보관 폴더로 옮김(server/archive.py), 꺼내기 = 원래 자리로
                 try:
-                    if b["archived"]:
+                    if b["archived"] and b.get("light"):      # 목록만 보관 영역으로(기록 파일은 그대로)
+                        if r.state in ("busy", "starting"):
+                            raise archive.ArchiveError("작업 중인 세션은 보관할 수 없습니다")
+                        upd["archived"], upd["auto_archived"] = True, None
+                    elif b["archived"]:
                         archive.archive(sid)
                         audit("session archive %s → %s" % (sid, (store.session(sid).get("archive") or {}).get("path", "(목록만)")))
                     else:
                         archive.restore(sid)
+                        upd["auto_archived"], upd["seen"] = None, time.time()
                         audit("session restore %s" % sid)
                 except archive.ArchiveError as e:
                     raise ApiError(409, str(e))
@@ -826,7 +1060,7 @@ class H(BaseHTTPRequestHandler):
                         if r.state == "idle" and not r.unechoed:
                             r.stop("권한 방식 바뀜 — 다음 메시지에서 새 방식으로 다시 시작")
                         else:
-                            r.relaunch = True
+                            r.relaunch, r.relaunch_why = True, ""
                 except Exception:
                     pass
             if "model" in b and s.get("backend") != "qwen":
@@ -892,9 +1126,15 @@ class H(BaseHTTPRequestHandler):
                     raise ApiError(409, "보관 폴더에서 꺼내지 못했습니다 — " + str(e))
                 s = store.session(sid)
                 r.publish_sess()
-            content = self.build_content(sid, text, atts)
+            elif s.get("archived"):         # 목록만 보관된 대화에 이어 쓰기 — 다시 활성 목록으로
+                store.update_session(sid, archived=False, auto_archived=None)
+            if s.get("project") and (store.project(s["project"]) or {}).get("archived"):   # 보관된 프로젝트의 대화에 이어 쓰면 프로젝트도 꺼낸다
+                store.update_project(s["project"], archived=False)
+                HUB.publish({"t": "state"})
+            refs_block, refs = ("", []) if text.lstrip().startswith("/") else sessref.expand(text, sid)   # @세션(…) → 참고 자료
+            content = self.build_content(sid, text + refs_block, atts)
             if not s.get("title"):
-                store.update_session(sid, title=(text.splitlines()[0] if text else "첨부 파일")[:80])
+                store.update_session(sid, title=(text.splitlines()[0] if text else "첨부 파일")[:80], title_by="auto")
             store.update_session(sid, updated=time.time(), handoff=None)
             if s.get("project"):
                 store.bump_activity(s["project"])
@@ -923,8 +1163,8 @@ class H(BaseHTTPRequestHandler):
                 raise ApiError(409, str(e))
             except Exception as e:
                 raise ApiError(500, "세션 시작 실패: %s" % e)
-            audit("send %s chars=%d atts=%d ip=%s" % (sid, len(text), len(atts), self.client_ip()))
-            return self.send_json({"ok": True})
+            audit("send %s chars=%d atts=%d refs=%d ip=%s" % (sid, len(text), len(atts), len(refs), self.client_ip()))
+            return self.send_json({"ok": True, "refs": refs})
         if act == "interrupt":
             deep.cancel(sid)
             store.update_session(sid, review_due=False)
@@ -1054,6 +1294,108 @@ class H(BaseHTTPRequestHandler):
         return self.send_json({"name": name, "file": os.path.basename(dest), "path": dest, "size": n, "mime": mime,
                                "kind": kind, "url": "/api/uploads/%s/%s" % (sid, urllib.parse.quote(os.path.basename(dest)))})
 
+    # ------------------------------------------------------------ 파일 탭: 폴더 내려받기 · 올리기
+    ZIP_MAX_FILES = 50000
+    ZIP_MAX_BYTES = 4 * 1024 ** 3
+
+    def zip_dir(self, q):
+        """폴더를 zip 으로 — 기본은 .git·node_modules·가상 환경 등(files.SKIP_DIRS)을 뺀다(all=1 이면 모두)"""
+        import zipfile
+        root = self.project_root(q.get("project"), q.get("sid"))
+        try:
+            d = files.resolve(root, q.get("path", ""))
+        except files.PathError as e:
+            raise ApiError(400, str(e))
+        if not os.path.isdir(d):
+            raise ApiError(404, "폴더가 없습니다")
+        if d == "/":
+            raise ApiError(400, "맨 위 폴더는 묶을 수 없습니다")
+        skip = set() if q.get("all") == "1" else files.SKIP_DIRS
+        todo, total = [], 0
+        for dp, dn, fn in os.walk(d):
+            dn[:] = sorted(x for x in dn if x not in skip and not os.path.islink(os.path.join(dp, x)))
+            for f in sorted(fn):
+                if f == ".DS_Store":
+                    continue
+                fp = os.path.join(dp, f)
+                try:
+                    st = os.lstat(fp)
+                except OSError:
+                    continue
+                if not os.path.isfile(fp) or os.path.islink(fp):
+                    continue
+                todo.append(fp)
+                total += st.st_size
+                if len(todo) > self.ZIP_MAX_FILES or total > self.ZIP_MAX_BYTES:
+                    raise ApiError(413, "너무 큽니다(파일 %d개·%s 넘음) — 더 작은 폴더를 고르세요" % (
+                        self.ZIP_MAX_FILES, human(self.ZIP_MAX_BYTES)))
+        name = os.path.basename(d.rstrip("/")) or "folder"
+        tmpdir = os.path.join(config.DATA, "tmp")
+        os.makedirs(tmpdir, exist_ok=True)
+        out = os.path.join(tmpdir, "zip-%s.zip" % secrets.token_hex(6))
+        try:
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=5, allowZip64=True) as z:
+                for fp in todo:
+                    arc = os.path.join(name, os.path.relpath(fp, d))
+                    try:
+                        ext = os.path.splitext(fp)[1].lower()
+                        packed = ext in (".zip", ".gz", ".tgz", ".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov", ".mp3",
+                                         ".glb", ".7z", ".xz", ".bz2", ".woff2", ".pdf")
+                        z.write(fp, arc, compress_type=zipfile.ZIP_STORED if packed else zipfile.ZIP_DEFLATED)
+                    except OSError:
+                        continue
+            audit("zip %s files=%d ip=%s" % (d, len(todo), self.client_ip()))
+            self.send_file(out, ctype="application/zip", download=True, name=name + ".zip")
+        finally:
+            try:
+                os.remove(out)
+            except OSError:
+                pass
+
+    def put_file(self):
+        """파일 탭에 끌어 놓은 파일 하나 — 본문을 흘려 받아 그 폴더(name 에 하위 폴더 포함 가능)에 쓴다.
+        이미 있으면 409(overwrite=1 이면 덮어씀)."""
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
+        n = int(self.headers.get("Content-Length") or 0)
+        if n < 0:
+            raise ApiError(411, "본문 길이가 필요합니다")
+        if n > config.UPLOAD_MAX:
+            raise ApiError(413, "파일이 너무 큽니다(최대 %s)" % human(config.UPLOAD_MAX))
+        root = self.project_root(q.get("project"), q.get("sid"))
+        parts = [x for x in (q.get("name") or "").replace("\\", "/").split("/") if x not in ("", ".")]
+        if not parts or any(x == ".." or "\0" in x for x in parts):
+            raise ApiError(400, "파일 이름이 이상합니다")
+        rel = "/".join([x for x in (q.get("path") or "").split("/") if x] + parts)
+        try:
+            dest = files.resolve(root, rel)
+            files.resolve(root, os.path.dirname(rel))
+        except files.PathError as e:
+            raise ApiError(400, str(e))
+        if os.path.isdir(dest):
+            raise ApiError(409, "같은 이름의 폴더가 있습니다")
+        if os.path.exists(dest) and q.get("overwrite") != "1":
+            raise ApiError(409, "이미 있습니다")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        tmp = dest + ".bridge-part"
+        left = n
+        try:
+            with open(tmp, "wb") as f:
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    left -= len(chunk)
+            if left > 0:
+                raise ApiError(400, "올리기가 중간에 끊겼습니다")
+            os.replace(tmp, dest)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        audit("put %s %d ip=%s" % (dest, n, self.client_ip()))
+        return self.send_json({"ok": True, "path": os.path.relpath(dest, os.path.realpath(root)), "size": n})
+
     def build_content(self, sid, text, atts):
         updir = os.path.realpath(os.path.join(config.DATA, "uploads", sid))
         images, notes = [], []
@@ -1131,6 +1473,16 @@ def main():
     threading.Thread(target=qwenuse.sampler, args=(lambda q: HUB.publish({"t": "qwen", "qwen": q}),), daemon=True).start()
     tasksync.PUBLISH = HUB.publish   # 업무 지도: 대화 → Qwen 자동 배치·동기화
     sumup.PUBLISH = HUB.publish      # 대화 흐름 요약(Qwen) 진행
+    digest.PUBLISH = HUB.publish     # 오늘의 진행 현황 진행
+    threading.Thread(target=digest.warm, daemon=True).start()   # 대화 파일 목록 미리 만들기
+    persona.PUBLISH = HUB.publish    # 업무 페르소나 진행
+    tidy.PUBLISH = HUB.publish       # 제목 자동 짓기 · 오래 안 본 대화 자동 보관
+    tidy.PUBLISH_SESS = lambda sid: HUB.publish({"t": "sess", "sid": sid, "sess": runner.public_session(sid), "quiet": True})
+    tidy.ACTIVE = runner.activity_of
+    threading.Thread(target=tidy.loop, daemon=True).start()
+    threading.Thread(target=window.warm, daemon=True).start()   # 5시간 창 사용처 미리 셈
+    HUB.hooks.append(lambda ev: push.on_event(ev, lambda pid: (store.project(pid) or {}).get("name", "")))   # 앱 푸시
+    threading.Thread(target=persona.warm, daemon=True).start()  # 대화 파일에서 수치 미리 뽑기(모델 없음)
     tasksync.start()   # gpu2 사용률 1시간 기록(시간 띠)   # 모델·effort 고르기 목록(CLI가 알려 줌)
     srv = Server((config.HOST, config.PORT), H)
 

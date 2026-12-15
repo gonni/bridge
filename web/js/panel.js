@@ -1,13 +1,13 @@
-// 오른쪽 판: 곁 대화(btw) · 파일 · 바뀐 파일(git) · 링크(이 대화에 나온 URL) · 터미널 · GPU 서버
-import { h, icon, api, ago, dur, size, toast, toastErr, confirmDlg, modal, lightbox, copyText, LS, $, U, patch } from './util.js';
+// 오른쪽 판: 곁 대화(btw) · 파일(HTML 미리 보기) · 바뀐 파일(git) · 링크(이 대화에 나온 URL) · GPU 서버
+// 터미널은 가운데 아래 도크로 옮겼다(termdock.js)
+import { h, icon, api, ago, dur, size, toast, toastErr, confirmDlg, promptDlg, modal, menu, lightbox, copyText, LS, $, U, patch } from './util.js';
 import { renderMd } from './markdown.js';
 import { unifiedView } from './blocks.js';
 import { S, on, emit, project } from './state.js';
 import { renderTasksTab } from './tasks.js';
 
 let A, panel, tabsEl, bodyEl;
-const P = { tab: null, root: null, dir: '', file: null, wide: LS.get('panelWide', false), termId: null };
-let term = null;     // 붙어 있는 터미널 {id, x, ws, fit, ro}
+const P = { tab: null, root: null, dir: '', file: null, wide: LS.get('panelWide', false) };
 
 const TABS = [
   ['btw', '곁 대화', 'question'],
@@ -15,7 +15,7 @@ const TABS = [
   ['files', '파일', 'folder'],
   ['git', '바뀐 파일', 'git'],
   ['links', '링크', 'web'],
-  ['term', '터미널', 'term'],
+  ['ports', '개발 서버', 'server'],
   ['gpu', 'GPU', 'gpu'],   // 이름은 서버 설정(BRIDGE_GPU_NAME), 설정이 없으면 탭을 숨김
 ];
 
@@ -26,7 +26,7 @@ export function initPanel(actions) {
   bodyEl = h('div.panel-body');
   panel.replaceChildren(
     h('div.panel-head', tabsEl,
-      h('button.icon-btn', { title: '넓게/좁게 (왼쪽 경계선을 끌면 원하는 폭)', onclick: () => { P.wide = !P.wide; LS.set('panelWide', P.wide); applyWidth(); fitTerm(); } }, icon('panel')),
+      h('button.icon-btn', { title: '넓게/좁게 (왼쪽 경계선을 끌면 원하는 폭)', onclick: () => { P.wide = !P.wide; LS.set('panelWide', P.wide); applyWidth(); fitTabs(); } }, icon('panel')),
       h('button.icon-btn', { title: '닫기', onclick: closePanel }, icon('x'))),
     bodyEl, resizer());
   applyWidth();
@@ -37,7 +37,6 @@ export function initPanel(actions) {
   });
   on('cur', () => { if (P.tab === 'links') { P.linksSid = null; renderLinks(); } if (P.tab === 'btw') renderBtw(); });
   on('sev', (ev) => { if (ev.t === 'btw' && P.tab === 'btw' && ev.sid === S.cur) btwEvent(ev); });
-  on('state', () => { if (P.tab === 'term') renderTermTabs(); });
   // 업무 탭: 판이 바뀌거나 이 대화의 Qwen 작업이 끝나면 다시 그림(입력 중이면 미룸)
   const redrawTasks = () => {
     if (P.tab !== 'tasks') return;
@@ -83,12 +82,12 @@ function resizer() {
     try { el.releasePointerCapture(e.pointerId); } catch { }
     const w = Math.round(panel.getBoundingClientRect().width);
     P.wide = false; LS.set('panelWide', false); LS.set('panelW', w);
-    applyWidth(); fitTerm();
+    applyWidth(); fitTabs();
   };
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', end);
-  el.addEventListener('dblclick', () => { LS.set('panelW', 0); P.wide = false; LS.set('panelWide', false); applyWidth(); fitTerm(); });
-  window.addEventListener('resize', () => { if (panel.style.width) applyWidth(); });
+  el.addEventListener('dblclick', () => { LS.set('panelW', 0); P.wide = false; LS.set('panelWide', false); applyWidth(); });
+  window.addEventListener('resize', () => { if (panel.style.width) applyWidth(); fitTabs(); });
   return el;
 }
 
@@ -106,6 +105,7 @@ function rootFor(pid) {
 const qs = (r) => r ? (r.sid ? `sid=${r.sid}` : `project=${r.project}`) + (r.uploads ? '' : '') : '';
 function rootLabel(r) {
   if (!r) return '';
+  if (r.project === 'fs') return 'Mac';
   if (r.sid) {
     const s = S.sessions.get(r.sid);
     const p = s && project(s.project);
@@ -114,21 +114,22 @@ function rootLabel(r) {
   return (project(r.project) || {}).name || '';
 }
 function rootPath(r) {
-  if (!r) return '';
+  if (!r || r.project === 'fs') return '';
   if (r.sid) { const s = S.sessions.get(r.sid); return (s && s.cwd) || (s && (project(s.project) || {}).path) || ''; }
   return (project(r.project) || {}).path || '';
 }
 
 export function openPanel(tab, pid) {
+  if (tab === 'term') { A.showTerm(pid); return; }   // 예전 탭 이름 — 이제 가운데 아래 도크
+  if (!TABS.some(([k]) => k === tab)) tab = 'files';
   panel.hidden = false;
   if (tab !== P.tab || pid) {
-    if (P.tab === 'term' && tab !== 'term') detachTerm();
+    stopPreview();
     P.tab = tab;
     if (tab === 'files' || tab === 'git') {
       const r = rootFor(pid);
       if (JSON.stringify(r) !== JSON.stringify(P.root)) { P.root = r; P.dir = ''; P.file = null; }
     }
-    if (tab === 'term' && pid) P.termProject = pid;
   }
   S.panel = tab;
   LS.set('panel', tab);
@@ -138,7 +139,7 @@ export function openPanel(tab, pid) {
 }
 
 export function closePanel() {
-  detachTerm();
+  stopPreview();
   panel.hidden = true;
   P.tab = null;
   S.panel = null;
@@ -148,17 +149,22 @@ export function closePanel() {
 
 function renderTabs() {
   const appr = S.gpu && (S.gpu.queued || []).filter((j) => j.needs_approval).length;
-  tabsEl.replaceChildren(...TABS.filter(([k]) => k !== 'gpu' || S.gpuOn).map(([k, l, ic]) => [k, k === 'gpu' ? S.gpuName : l, ic]).map(([k, l, ic]) => h('button.tab' + (P.tab === k ? '.on' : ''), { onclick: () => openPanel(k) }, icon(ic), l,
-    k === 'term' && S.terms.filter((t) => !t.exited).length ? h('span.badge', S.terms.filter((t) => !t.exited).length) : null,
+  tabsEl.replaceChildren(...TABS.filter(([k]) => k !== 'gpu' || S.gpuOn).map(([k, l, ic]) => [k, k === 'gpu' ? S.gpuName : l, ic]).map(([k, l, ic]) => h('button.tab' + (P.tab === k ? '.on' : ''), { onclick: () => openPanel(k), title: l }, icon(ic), h('span.tl', l),
     k === 'gpu' && appr ? h('span.badge', { style: { background: 'var(--bad)', color: '#fff' } }, appr) : null)));
+  fitTabs();
+}
+// 탭이 판 폭을 넘치면 지금 탭만 글자를 두고 나머지는 그림만
+function fitTabs() {
+  tabsEl.classList.remove('compact');
+  requestAnimationFrame(() => { if (tabsEl.scrollWidth > tabsEl.clientWidth + 2) tabsEl.classList.add('compact'); });
 }
 
 function render() {
   if (P.tab === 'files') return renderFiles();
   if (P.tab === 'git') return renderGit();
   if (P.tab === 'links') return renderLinks();
+  if (P.tab === 'ports') return renderPorts();
   if (P.tab === 'btw') return renderBtw();
-  if (P.tab === 'term') return renderTerm();
   if (P.tab === 'gpu') return renderGpu();
   if (P.tab === 'tasks') return renderTasksTab(bodyEl);
 }
@@ -334,6 +340,7 @@ function drawLinks() {
         h('div.lk-meta',
           ...e.src.map((s) => h('span.lk-src.' + s, s === e.first_src && e.tool && (s === 'call' || s === 'tool') ? `${SRC[s]} · ${e.tool.replace(/^mcp__/, '')}` : SRC[s])),
           kind ? h('span.lk-src.local', { title: kind[1] }, kind[0]) : null,
+          kind && kind[0] === 'Mac 안' ? h('a.lk-relay', { href: '#', title: '개발 서버 중계로 밖에서 열기(6시간)', onclick: (ev) => { ev.preventDefault(); openLater(relayOf(e.url)); } }, '중계로 열기') : null,
           e.count > 1 ? h('span.faint', `${e.count}번` + (e.last - e.first > 60 ? ` · 마지막 ${ago(e.last)}` : '')) : null)),
       h('button.icon-btn.sm', { title: '주소 복사', onclick: () => copyText(e.url) }, icon('copy'))));
   }
@@ -346,6 +353,90 @@ function drawLinks() {
         linkAll ? `${S.linkDomain}만 보기` : '모든 주소 보기') : null));
 }
 
+// ======================================================================== 개발 서버 중계
+// Mac에서 띄운 개발 서버(localhost:5173 등)를 Bridge 주소(/l/<열쇠>/)로 밖에서 연다(server/relay.py).
+// 같은 출처로 도는 대신 열쇠 주소라 로그인 없이 휴대폰에서도 열린다(6시간). 자기 개발 서버만 열 것.
+P.relay = null;   // {port, url, path}
+const RL = new Map();   // port → {url, t}
+async function relayUrl(port) {
+  const hit = RL.get(port);
+  if (hit && Date.now() - hit.t < 5 * 3600e3) return hit.url;
+  const r = await api(`/api/relay-token?port=${port}`);
+  RL.set(port, { url: r.url, t: Date.now() });
+  return r.url;
+}
+/** 주소를 기다렸다 새 탭으로 — 기다리는 동안 팝업 차단에 걸리지 않게 빈 탭을 먼저 연다 */
+function openLater(promise) {
+  const w = window.open('about:blank', '_blank');
+  if (w) w.opener = null;
+  promise.then((u) => { if (w) w.location.href = u; else window.open(u, '_blank', 'noopener'); })
+    .catch((e) => { if (w) w.close(); toastErr(e); });
+}
+/** localhost 주소 → 중계 주소(같은 경로·검색어) */
+export async function relayOf(u) {
+  const x = new URL(u);
+  const port = parseInt(x.port || (x.protocol === 'https:' ? '443' : '80'), 10);
+  const base = await relayUrl(port);
+  return new URL(base + x.pathname.replace(/^\//, '') + x.search + x.hash, location.origin).href;
+}
+
+async function renderPorts() {
+  if (P.relay) return relayView();
+  const inp = h('input.input', { type: 'number', min: 1, max: 65535, placeholder: '포트 번호(예: 5173)', style: { width: '160px' } });
+  const openPort = (port, path = '') => { P.relay = { port: +port, path }; renderPorts(); };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && inp.value) openPort(inp.value); });
+  const listEl = h('div.flist', h('div.empty-s', h('span.spin'), ' 열린 포트를 찾는 중…'));
+  bodyEl.replaceChildren(
+    h('div.pane-pad.rl-intro',
+      h('div', 'Mac에서 띄운 개발 서버(npm run dev 등)를 이 브라우저·휴대폰에서 열어 봅니다. 주소에 열쇠가 들어 있어 로그인 없이 열리고, 6시간 뒤 닫힙니다.'),
+      h('div', { style: { display: 'flex', gap: '6px', marginTop: '8px' } }, inp, h('button.btn.small.primary', { onclick: () => inp.value && openPort(inp.value) }, '열기'),
+        h('span.grow'), h('button.icon-btn.sm', { title: '새로 고침', onclick: renderPorts }, icon('refresh')))),
+    listEl);
+  let r;
+  try { r = await api('/api/relay/ports'); } catch (e) { listEl.replaceChildren(h('div.empty-s', e.message)); return; }
+  if (P.tab !== 'ports' || P.relay) return;
+  const home = S.home || '';
+  listEl.replaceChildren(...(r.items.length ? r.items.map((it) => h('div.fi.rl-row', { title: `${it.cmd} (pid ${it.pid}) · ${it.host}:${it.port}\n${it.cwd || ''}`, onclick: () => openPort(it.port) },
+    icon('server'), h('span.n', h('b', ':' + it.port), ' ', it.cmd.replace(/\\x20/g, ' ')),
+    h('span.z', (it.cwd || '').replace(home, '~').split('/').slice(-2).join('/')),
+    h('button.icon-btn.sm', { title: '새 탭에서', onclick: (e) => { e.stopPropagation(); openLater(relayUrl(it.port).then((u) => new URL(u, location.origin).href)); } }, icon('ext')),
+    h('button.icon-btn.sm', { title: '주소 복사(다른 기기에서 열기)', onclick: async (e) => { e.stopPropagation(); copyText(new URL(await relayUrl(it.port), location.origin).href); } }, icon('copy'))))
+    : [h('div.empty-s', '듣고 있는 개발 서버를 찾지 못했습니다 — 위에 포트를 직접 넣어도 됩니다')]),
+    h('div.empty-s', { style: { fontSize: '11.5px' } }, '중계 페이지는 Bridge와 같은 주소에서 돕니다 — 그 페이지의 스크립트는 로그인된 이 브라우저에서 Bridge를 부를 수 있으니, 자기가 만든 개발 서버만 여세요.'));
+}
+
+function relayView() {
+  const R = P.relay;
+  const wrap = h('div.pv');
+  const stage = h('div.pv-stage');
+  const st = h('span.faint.pv-st', ':' + R.port);
+  let base = null, frame = null;
+  const load = (path) => {
+    if (!base) return;
+    const src = base + String(path ?? R.path ?? '').replace(/^\//, '');
+    frame = h('iframe.pv-frame', { src });
+    frame.style.width = (PV_W.find((x) => x[0] === LS.get('pvW', 'fit')) || PV_W[0])[3] || '100%';
+    stage.replaceChildren(frame);
+    stage.classList.toggle('dev', LS.get('pvW', 'fit') !== 'fit');
+  };
+  const cur = () => { try { return frame.contentWindow.location.href; } catch { return base; } };
+  const seg = h('div.seg', PV_W.map(([k, l, ic]) => h('button' + (LS.get('pvW', 'fit') === k ? '.on' : ''), {
+    title: `화면 폭: ${l}`, onclick: (e) => { LS.set('pvW', k); [...seg.children].forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); frame && (frame.style.width = PV_W.find((x) => x[0] === k)[3] || '100%'); stage.classList.toggle('dev', k !== 'fit'); },
+  }, icon(ic))));
+  const back = h('button.icon-btn.sm', { title: '포트 목록', onclick: () => { P.relay = null; renderPorts(); } }, icon('chev'));
+  back.firstChild.style.transform = 'rotate(180deg)';
+  wrap.replaceChildren(
+    h('div.pv-bar', back, st, seg,
+      h('button.icon-btn.sm', { title: '다시 불러오기', onclick: () => { try { frame.contentWindow.location.reload(); } catch { load(); } } }, icon('refresh')),
+      h('span.grow'),
+      h('button.icon-btn.sm', { title: '지금 페이지 주소 복사(다른 기기에서 열기)', onclick: () => copyText(new URL(cur(), location.origin).href) }, icon('copy')),
+      h('button.icon-btn.sm', { title: '새 탭에서', onclick: () => window.open(new URL(cur(), location.origin).href, '_blank', 'noopener') }, icon('ext'))),
+    stage);
+  stage.replaceChildren(h('div.empty-s', h('span.spin'), ' 중계 준비 중…'));
+  bodyEl.replaceChildren(wrap);
+  relayUrl(R.port).then((b) => { base = b; load(); }).catch((e) => stage.replaceChildren(h('div.empty-s', e.message)));
+}
+
 // ======================================================================== 파일
 
 function rootPicker() {
@@ -355,6 +446,7 @@ function rootPicker() {
   });
   if (S.cur) sel.appendChild(h('option', { value: 's:' + S.cur, selected: !!(P.root && P.root.sid) }, '이 세션 폴더'));
   for (const p of S.projects) sel.appendChild(h('option', { value: p.id, selected: P.root && P.root.project === p.id }, p.name));
+  sel.appendChild(h('option', { value: 'fs', selected: P.root && P.root.project === 'fs' }, 'Mac 전체 (/)'));
   return sel;
 }
 
@@ -382,12 +474,131 @@ async function renderFiles() {
     }, icon(it.dir ? 'folder' : /\.(png|jpe?g|gif|webp|svg|avif)$/i.test(it.name) ? 'image' : 'file'), h('span.n', it.name), it.dir ? null : h('span.z', size(it.size)), h('span.z', ago(it.mtime)))));
   if (!items.length) list.appendChild(h('div.empty-s', '빈 폴더'));
   if (r.truncated) list.appendChild(h('div.empty-s', '3000개까지만 보입니다'));
+  const zipUrl = (all) => U(`/api/files/zip?${qs(P.root)}&path=${encodeURIComponent(P.dir)}${all ? '&all=1' : ''}`);
+  const pickFiles = (dir) => {
+    const inp = h('input', { type: 'file', multiple: true, style: { display: 'none' } });
+    if (dir) inp.webkitdirectory = true;
+    inp.onchange = () => { putFiles([...inp.files].map((f) => ({ file: f, rel: f.webkitRelativePath || f.name }))); inp.remove(); };
+    document.body.appendChild(inp);
+    inp.click();
+  };
+  const fsRoot = P.root.project === 'fs';
   bodyEl.replaceChildren(
     h('div.pane-pad', { style: { display: 'flex', gap: '6px', alignItems: 'center', padding: '8px 10px 0' } }, rootPicker(), h('span.grow'),
       h('label.check', { style: { fontSize: '12px' } }, h('input', { type: 'checkbox', checked: showHidden, onchange: (e) => { LS.set('showHidden', e.target.checked); renderFiles(); } }), '숨김 파일'),
+      h('button.icon-btn.sm', { title: '경로로 열기 — 프로젝트 밖 파일·폴더도(예: ~/Downloads/a.pdf)', onclick: gotoPath }, icon('search')),
+      h('button.icon-btn.sm', { title: '이 폴더에 올리기(파일을 목록에 끌어 놓아도 됩니다)', onclick: (e) => menu(e, [
+        { head: '이 폴더에 올리기' },
+        { icon: 'file', label: '파일 고르기…', fn: () => pickFiles(false) },
+        { icon: 'folder', label: '폴더째 고르기…', fn: () => pickFiles(true) }]) }, icon('upload')),
+      P.dir || !fsRoot ? h('button.icon-btn.sm', { title: '이 폴더를 zip으로 내려받기', onclick: (e) => menu(e, [
+        { head: `「${P.dir.split('/').pop() || rootLabel(P.root)}」 zip 내려받기` },
+        { icon: 'download', label: '보통(.git·node_modules·가상 환경·빌드 폴더 빼고)', fn: () => { location.href = zipUrl(false); } },
+        { icon: 'download', label: '모두 넣기', fn: () => { location.href = zipUrl(true); } }]) }, icon('download')) : null,
       h('button.icon-btn.sm', { title: '새로 고침', onclick: renderFiles }, icon('refresh'))),
     crumbs(P.dir, (d) => { P.dir = d; renderFiles(); }),
+    UP.el.isConnected || UP.busy ? UP.el : null,
     list);
+  dropTarget(list);
+}
+
+// ---------- 파일 탭: 경로로 열기 · 올리기(끌어 놓기 · 고르기, 폴더째)
+async function gotoPath() {
+  const v = await promptDlg('경로로 열기', '', { ok: '열기', placeholder: '/Users/… · ~/Downloads/a.pdf · 폴더도 됩니다' });
+  if (!v) return;
+  let p = v.trim().replace(/\/+$/, '');
+  if (p.startsWith('~')) p = S.home + p.slice(1);
+  if (!p.startsWith('/')) { openPath(p); return; }
+  try {   // 폴더면 목록으로, 파일이면 보기로
+    await api(`/api/files?project=fs&path=${encodeURIComponent(p.slice(1))}`);
+    const cands = S.projects.map((x) => [{ project: x.id }, x.path]).filter(([, b]) => p === b || p.startsWith(b + '/'));
+    if (cands.length) { P.root = cands[0][0]; P.dir = p.slice(cands[0][1].length + 1); }
+    else { P.root = { project: 'fs' }; P.dir = p.slice(1); }
+    P.file = null;
+    openPanel('files'); renderFiles();
+  } catch { openPath(p); }
+}
+
+const UP = { el: h('div.up-bar'), busy: false };
+function upDraw(text, frac) {
+  UP.el.replaceChildren(h('span', text), h('div.up-track', h('i', { style: { width: Math.round((frac || 0) * 100) + '%' } })));
+}
+function putOne(root, dir, item, ow, onProg) {
+  return new Promise((res) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', U(`/api/files/put?${qs(root)}&path=${encodeURIComponent(dir)}&name=${encodeURIComponent(item.rel)}&overwrite=${ow ? 1 : 0}`));
+    x.setRequestHeader('X-Bridge', '1');
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProg(e.loaded); };
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch { } res({ status: x.status, data: d }); };
+    x.onerror = () => res({ status: 0, data: { error: '연결이 끊겼습니다' } });
+    x.send(item.file);
+  });
+}
+async function putFiles(items) {
+  items = items.filter((it) => it.file && !/(^|\/)\.DS_Store$/.test(it.rel));
+  if (!items.length) return;
+  if (UP.busy) { toast('올리는 중입니다 — 끝난 뒤 다시', { err: true }); return; }
+  const root = P.root, dir = P.dir;
+  const total = items.reduce((a, it) => a + it.file.size, 0) || 1;
+  let done = 0, ok = 0;
+  const fails = [], clash = [];
+  UP.busy = true;
+  const run = async (list, ow) => {
+    for (const it of list) {
+      upDraw(`올리는 중 ${ok + fails.length + clash.length + 1}/${items.length} · ${it.rel}`, done / total);
+      const r = await putOne(root, dir, it, ow, (n) => upDraw(`올리는 중 · ${it.rel}`, (done + n) / total));
+      done += it.file.size;
+      if (r.status === 200) ok++;
+      else if (r.status === 409 && !ow && r.data.error === '이미 있습니다') clash.push(it);
+      else fails.push(`${it.rel}: ${r.data.error || 'HTTP ' + r.status}`);
+    }
+  };
+  if (P.tab === 'files' && !P.file) renderFiles();
+  try {
+    await run(items, false);
+    if (clash.length) {
+      const names = clash.slice(0, 6).map((it) => it.rel).join(', ') + (clash.length > 6 ? ` 외 ${clash.length - 6}개` : '');
+      if (await confirmDlg('이미 있는 파일', `같은 이름의 파일이 ${clash.length}개 있습니다: ${names}\n덮어쓸까요?`, { ok: '덮어쓰기', danger: true })) {
+        const again = clash.splice(0);
+        done -= again.reduce((a, it) => a + it.file.size, 0);
+        await run(again, true);
+      }
+    }
+  } finally {
+    UP.busy = false;
+    UP.el.remove();
+  }
+  if (fails.length) toast(`올리지 못한 파일 ${fails.length}개 — ${fails[0]}`, { err: true });
+  else if (ok) toast(`${ok}개 올렸습니다` + (clash.length ? ` (건너뜀 ${clash.length}개)` : ''));
+  if (P.tab === 'files' && !P.file && JSON.stringify(P.root) === JSON.stringify(root)) renderFiles();
+}
+async function entriesOf(dt) {     // 끌어 놓은 것 → [{file, rel}] (폴더는 안까지)
+  const out = [];
+  const walk = async (en, pre) => {
+    if (en.isFile) { const f = await new Promise((res, rej) => en.file(res, rej)).catch(() => null); if (f) out.push({ file: f, rel: pre + f.name }); return; }
+    if (!en.isDirectory) return;
+    const rd = en.createReader();
+    for (;;) {
+      const batch = await new Promise((res) => rd.readEntries(res, () => res([])));
+      if (!batch.length) break;
+      for (const c of batch) await walk(c, pre + en.name + '/');
+    }
+  };
+  const ents = [...dt.items].filter((i) => i.kind === 'file').map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry());
+  if (ents.length && ents.every(Boolean)) { for (const en of ents) await walk(en, ''); return out; }
+  return [...dt.files].map((f) => ({ file: f, rel: f.name }));
+}
+function dropTarget(el) {
+  const has = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  let n = 0;
+  el.addEventListener('dragenter', (e) => { if (!has(e)) return; e.preventDefault(); e.stopPropagation(); n++; el.classList.add('drop-on'); });
+  el.addEventListener('dragover', (e) => { if (!has(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; });
+  el.addEventListener('dragleave', () => { if (--n <= 0) { n = 0; el.classList.remove('drop-on'); } });
+  el.addEventListener('drop', async (e) => {
+    if (!has(e)) return;
+    e.preventDefault(); e.stopPropagation(); n = 0; el.classList.remove('drop-on');
+    putFiles(await entriesOf(e.dataTransfer));
+  });
 }
 
 function splitLines(html) {
@@ -404,7 +615,72 @@ function splitLines(html) {
   return out;
 }
 
+// ---------- HTML 미리 보기 ----------
+// 원격에서는 Mac의 파일을 브라우저로 바로 열 수 없어서, 서버가 /p/<열쇠>/<경로>로 폴더째 내준다(server/preview.py).
+// 열쇠가 권한이라 새 탭·휴대폰에서도 열리고, 응답은 sandbox라 Bridge 쿠키·API에 닿지 못한다. 상대 경로의 CSS·JS·그림도 그대로 불린다.
+const PV = { timer: null, tokens: new Map() };
+function stopPreview() { clearInterval(PV.timer); PV.timer = null; }
+async function previewBase(root, dir) {
+  const k = qs(root) + (dir != null ? `&dir=${encodeURIComponent(dir)}` : '');
+  const hit = PV.tokens.get(k);
+  if (hit && Date.now() - hit.t < 5 * 3600e3) return hit.url;
+  const r = await api(`/api/preview-token?${k}`);
+  const url = U(`/p/${r.token}/`);
+  PV.tokens.set(k, { url, t: Date.now() });
+  return url;
+}
+const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
+const PV_W = [['fit', '맞춤', 'monitor', ''], ['tablet', '태블릿 820', 'panel', '820px'], ['phone', '휴대폰 390', 'phone', '390px']];
+
+function htmlPreview(path, root) {
+  const wrap = h('div.pv');
+  const frameBox = h('div.pv-stage');
+  const st = h('span.faint.pv-st');
+  let frame = null, base = null, lastTree = null, n = 0;
+  const fsDir = root.project === 'fs' ? path.split('/').slice(0, -1).join('/') : null;   // Mac 전체 뿌리 — 열쇠는 그 파일의 폴더만
+  const url = () => base + encPath(fsDir != null ? path.split('/').pop() : path);
+  const load = () => {
+    if (!base) return;
+    frame = h('iframe.pv-frame', { src: url() + (n ? `?_r=${n}` : ''), sandbox: 'allow-scripts allow-forms allow-modals allow-popups allow-pointer-lock', referrerpolicy: 'no-referrer' });
+    n++;
+    frame.style.width = (PV_W.find((x) => x[0] === LS.get('pvW', 'fit')) || PV_W[0])[3] || '100%';
+    frameBox.replaceChildren(frame);
+    frameBox.classList.toggle('dev', LS.get('pvW', 'fit') !== 'fit');
+    st.textContent = new Date().toLocaleTimeString('ko-KR') + ' 불러옴';
+  };
+  const seg = h('div.seg', PV_W.map(([k, l, ic]) => h('button' + (LS.get('pvW', 'fit') === k ? '.on' : ''), {
+    title: `화면 폭: ${l}`, onclick: (e) => { LS.set('pvW', k); [...seg.children].forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); load(); },
+  }, icon(ic))));
+  const auto = h('input', { type: 'checkbox', checked: LS.get('pvAuto', true), onchange: (e) => LS.set('pvAuto', e.target.checked) });
+  const openBtn = h('a.icon-btn.sm', { target: '_blank', rel: 'noopener', title: '렌더링된 페이지를 새 탭에서 — 주소를 휴대폰 등 다른 기기에 붙여 넣어도 열립니다(6시간 동안)' }, icon('ext'));
+  wrap.replaceChildren(
+    h('div.pv-bar', seg,
+      h('button.icon-btn.sm', { title: '다시 불러오기', onclick: load }, icon('refresh')),
+      h('label.check', { title: '이 폴더의 파일이 바뀌면 저절로 다시 불러옵니다(2초마다 확인)' }, auto, '자동'),
+      st, h('span.grow'),
+      h('button.icon-btn.sm', { title: '페이지 주소 복사', onclick: () => base && copyText(new URL(url(), location.href).href) }, icon('copy')),
+      openBtn),
+    frameBox);
+  frameBox.replaceChildren(h('div.empty-s', h('span.spin'), ' 미리 보기 준비 중…'));
+  previewBase(root, fsDir).then((b) => {
+    if (P.file !== path) return;
+    base = b; openBtn.href = url(); load();
+    stopPreview();
+    PV.timer = setInterval(async () => {
+      if (!wrap.isConnected) return stopPreview();
+      if (document.hidden || !auto.checked) return;
+      try {
+        const r = await api(`/api/files?${qs(root)}&path=${encodeURIComponent(path)}&op=stat`);
+        if (lastTree != null && r.tree !== lastTree) load();
+        lastTree = r.tree;
+      } catch { }
+    }, 2000);
+  }).catch((e) => frameBox.replaceChildren(h('div.empty-s', e.message)));
+  return wrap;
+}
+
 async function renderFileView() {
+  stopPreview();
   const path = P.file;
   const rawUrl = U(`/api/files/raw?${qs(P.root)}&path=${encodeURIComponent(path)}`);
   const back = () => { P.file = null; renderFiles(); };
@@ -414,6 +690,7 @@ async function renderFileView() {
     extra,
     h('button.icon-btn.sm', { title: '입력창에 @경로 넣기', onclick: () => A.insertText('@' + path + ' ') }, h('b', { style: { fontSize: '12px' } }, '@')),
     h('button.icon-btn.sm', { title: '경로 복사', onclick: () => copyText(rootPath(P.root) + '/' + path) }, icon('copy')),
+    h('button.icon-btn.sm', { title: '다른 기기로 보낼 링크(로그인 없이 이 파일만 열림)', onclick: () => shareLink(P.root, path) }, icon('link')),
     h('a.icon-btn.sm', { title: '새 탭에서 열기', href: rawUrl, target: '_blank', rel: 'noopener' }, icon('ext')),
     h('a.icon-btn.sm', { title: '내려받기', href: rawUrl + '&dl=1' }, icon('download')));
   const view = h('div.fview', head(null), h('div.empty-s', h('span.spin'), ' 여는 중…'));
@@ -427,7 +704,9 @@ async function renderFileView() {
   let extra = null;
   if (r.kind === 'text') {
     const isMd = /\.(md|markdown)$/i.test(path);
+    const isHtml = /\.(html?|xhtml)$/i.test(path);
     let mdMode = isMd && LS.get('mdPreview', true);
+    let htMode = isHtml && LS.get('htmlPreview', true);
     const codeEl = () => {
       const pre = h('pre.code-view');
       const txt = r.text;
@@ -441,7 +720,10 @@ async function renderFileView() {
       return pre;
     };
     const box = h('div', { style: { flex: '1', display: 'flex', flexDirection: 'column' } });
-    const draw = () => box.replaceChildren(mdMode ? h('div.pane-pad', renderMd(r.text, { onPath: (p) => A.openPath(p) })) : codeEl());
+    const draw = () => { stopPreview(); box.replaceChildren(htMode ? htmlPreview(path, P.root) : mdMode ? h('div.pane-pad', renderMd(r.text, { onPath: (p) => A.openPath(p) })) : codeEl()); };
+    if (isHtml) extra = h('div.seg',
+      h('button' + (htMode ? '.on' : ''), { title: '렌더링된 페이지', onclick: (e) => { htMode = true; LS.set('htmlPreview', true); e.currentTarget.classList.add('on'); e.currentTarget.nextSibling.classList.remove('on'); draw(); } }, '페이지'),
+      h('button' + (htMode ? '' : '.on'), { title: 'HTML 원문', onclick: (e) => { htMode = false; LS.set('htmlPreview', false); e.currentTarget.classList.add('on'); e.currentTarget.previousSibling.classList.remove('on'); draw(); } }, '원문'));
     if (isMd) extra = h('button.btn.small.ghost', { onclick: (e) => { mdMode = !mdMode; LS.set('mdPreview', mdMode); e.currentTarget.textContent = mdMode ? '원문' : '미리 보기'; draw(); } }, mdMode ? '원문' : '미리 보기');
     draw();
     content = [box, r.truncated ? h('div.empty-s', `앞 1.5MB만 보입니다(전체 ${size(r.size)})`) : null];
@@ -460,6 +742,52 @@ async function renderFileView() {
   view.querySelector('.fview-h .icon-btn svg').style.transform = 'rotate(180deg)';
 }
 
+// ---------- 다른 기기로 파일 링크 — 열쇠 주소(/p/<열쇠>/<이름>), 고른 기간 동안, 서버를 다시 띄워도 유지
+const TTL_OPTS = [['1h', '1시간'], ['6h', '6시간'], ['1d', '하루'], ['7d', '7일']];
+function shareLink(root, path) {
+  const ttl = h('select.input', { style: { width: 'auto' } }, TTL_OPTS.map(([k, l]) => h('option', { value: k, selected: k === LS.get('linkTtl', '1d') }, l)));
+  const out = h('div.fl-out');
+  const listEl = h('div.fl-list');
+  const abs = (u) => new URL(u, location.origin).href;
+  const loadList = async () => {
+    let r;
+    try { r = await api(`/api/filelinks?${qs(root)}&path=${encodeURIComponent(path)}`); } catch (e) { listEl.replaceChildren(h('span.faint', e.message)); return; }
+    listEl.replaceChildren(...(r.items.length ? [h('div.sect-h', { style: { padding: '4px 0 0' } }, `이 파일의 살아 있는 링크 ${r.items.length}개`)] : []),
+      ...r.items.map((it) => h('div.fl-row',
+        h('span.faint', `${new Date(it.created * 1000).toLocaleString('ko-KR')} 만듦 · ${new Date(it.exp * 1000).toLocaleString('ko-KR')}까지`),
+        h('span.grow'),
+        h('button.btn.small.danger', { onclick: async () => { await api('/api/filelinks/revoke', { token: it.token }).catch(toastErr); loadList(); } }, '끊기'))));
+  };
+  const make = async () => {
+    LS.set('linkTtl', ttl.value);
+    try {
+      const r = await api('/api/filelinks', { ...root, path, ttl: ttl.value });
+      const url = abs(r.url);
+      out.replaceChildren(
+        h('input.input', { readOnly: true, value: url, onfocus: (e) => e.target.select() }),
+        h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+          h('button.btn.small.primary', { onclick: () => copyText(url) }, icon('copy'), '주소 복사'),
+          h('button.btn.small', { onclick: () => copyText(url + '?dl=1') }, icon('download'), '내려받기 주소 복사'),
+          navigator.share ? h('button.btn.small', { onclick: () => navigator.share({ title: path.split('/').pop(), url }).catch(() => { }) }, '공유…') : null,
+          h('a.btn.small', { href: url, target: '_blank', rel: 'noopener' }, icon('ext'), '열어 보기')),
+        h('small.muted', `${new Date(r.exp * 1000).toLocaleString('ko-KR')}까지 열립니다.`));
+      copyText(url);
+      loadList();
+    } catch (e) { toastErr(e); }
+  };
+  const m = modal({
+    title: '다른 기기로 보낼 링크',
+    body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+      h('div', h('b', path.split('/').pop()), h('span.faint', ' · ' + (rootPath(root) ? rootPath(root) + '/' : '/') + path)),
+      h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } }, h('span', '열리는 기간'), ttl,
+        h('button.btn.primary', { onclick: make }, icon('link'), '링크 만들기')),
+      out, listEl,
+      h('small.muted', '로그인 없이 이 파일 하나만 열립니다(같은 폴더의 다른 파일은 안 됨). 링크를 아는 누구나 열 수 있으니 필요한 곳에만 보내고, 다 쓰면 「끊기」를 누르세요. HTML은 미리 보기처럼 격리해서 그립니다.')),
+    foot: [h('button.btn', { onclick: () => m.close() }, '닫기')],
+  });
+  loadList();
+}
+
 /** 대화 속 경로를 눌렀을 때 */
 export function openPath(raw) {
   let p = String(raw).trim().replace(/:\d+(:\d+)?$/, '');
@@ -474,7 +802,8 @@ export function openPath(raw) {
   if (p.startsWith('/')) {
     for (const [r, base] of cands) if (p === base || p.startsWith(base + '/')) { root = r; relp = p.slice(base.length + 1); break; }
   } else if (cands.length) { root = cands[0][0]; relp = p.replace(/^\.\//, ''); }
-  if (!root) { toast('프로젝트 밖 파일이라 열 수 없습니다: ' + p, { err: true }); return; }
+  if (!root && p.startsWith('/')) { root = { project: 'fs' }; relp = p.replace(/^\/+/, ''); }   // 프로젝트 밖 — Mac 전체 뿌리로
+  if (!root) { toast('열 수 없는 경로입니다: ' + p, { err: true }); return; }
   P.root = root;
   P.file = relp || null;
   P.dir = relp ? relp.split('/').slice(0, -1).join('/') : '';
@@ -524,141 +853,6 @@ async function renderDiff() {
     if (P.gitFile !== f) return;
     bodyEl.replaceChildren(h('div.fview', head, d.diff ? h('div', { style: { padding: '8px' } }, unifiedView(d.diff)) : h('div.empty-s', '차이가 없습니다')));
   } catch (e) { bodyEl.replaceChildren(h('div.fview', head, h('div.empty-s', e.message))); }
-}
-
-// ======================================================================== 터미널
-
-let termTabsEl, termBox, keysEl;
-let ctrlOn = false;
-
-function renderTerm() {
-  termTabsEl = h('div.term-tabs');
-  termBox = h('div.term-box');
-  keysEl = h('div.term-keys', termKeys());
-  bodyEl.replaceChildren(h('div.term-wrap', termTabsEl, termBox, keysEl));
-  renderTermTabs();
-  const alive = S.terms.filter((t) => !t.exited);
-  const want = (P.termId && alive.find((t) => t.id === P.termId)) || (P.termProject && alive.find((t) => t.project === P.termProject)) || alive[0];
-  if (P.termProject && !alive.find((t) => t.project === P.termProject)) { const pid = P.termProject; P.termProject = null; newTerm(pid); return; }
-  P.termProject = null;
-  if (want) attachTerm(want.id);
-  else termBox.replaceChildren(h('div.empty-s', { style: { color: '#aaa' } }, '열린 터미널이 없습니다. + 를 눌러 프로젝트 폴더에서 셸을 여세요.'));
-}
-
-function renderTermTabs() {
-  if (!termTabsEl || P.tab !== 'term') return;
-  termTabsEl.replaceChildren(
-    ...S.terms.map((t) => h('span.term-tab' + (t.id === P.termId ? '.on' : '') + (t.exited ? '.dead' : ''), { onclick: () => { if (!t.exited) attachTerm(t.id); }, title: t.cwd },
-      t.title, h('button.icon-btn.sm', { title: '닫기', onclick: (e) => { e.stopPropagation(); closeTerm(t); } }, icon('x')))),
-    h('button.icon-btn.sm', { title: '새 터미널', onclick: (e) => A.pickProject(e, (pid) => newTerm(pid), S.cur ? (S.sessions.get(S.cur) || {}).project : null) }, icon('plus')));
-  renderTabs();
-}
-
-export async function newTerm(pid) {
-  try {
-    const t = await api('/api/terms', { project: pid });
-    S.terms = [...S.terms.filter((x) => x.id !== t.id), t];
-    P.termId = t.id;
-    if (P.tab !== 'term') { openPanel('term'); return; }
-    renderTermTabs();
-    attachTerm(t.id);
-  } catch (e) { toastErr(e); }
-}
-
-async function closeTerm(t) {
-  if (!t.exited && !await confirmDlg('터미널 닫기', `「${t.title}」 셸을 끝냅니다. 돌고 있는 명령도 함께 멈춥니다.`, { ok: '닫기', danger: true })) return;
-  await api(`/api/terms/${t.id}/close`, {}).catch(() => { });
-  S.terms = S.terms.filter((x) => x.id !== t.id);
-  if (P.termId === t.id) { detachTerm(); P.termId = null; }
-  renderTerm();
-}
-
-function detachTerm() {
-  if (!term) return;
-  try { term.ro.disconnect(); } catch { }
-  clearInterval(term.ka); clearTimeout(term.re);
-  try { term.ws.close(); } catch { }
-  try { term.x.dispose(); } catch { }
-  term = null;
-}
-
-const termRetry = {};
-function attachTerm(id) {
-  detachTerm();
-  P.termId = id;
-  renderTermTabs();
-  termBox.replaceChildren();
-  const dark = true;
-  const x = new window.Terminal({
-    fontFamily: '"SF Mono", Menlo, "JetBrains Mono", monospace', fontSize: innerWidth < 860 ? 12 : 13, cursorBlink: true, scrollback: 8000,
-    allowProposedApi: true, macOptionIsMeta: true,
-    theme: dark ? { background: '#111214', foreground: '#e6e6e6', cursor: '#7088ff', selectionBackground: '#3a4a8a' } : undefined,
-  });
-  const fit = new window.FitAddon.FitAddon();
-  x.loadAddon(fit);
-  try { x.loadAddon(new window.WebLinksAddon.WebLinksAddon()); } catch { }
-  x.open(termBox);
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${U(`/api/terms/${id}/ws`)}`);
-  ws.binaryType = 'arraybuffer';
-  const t = { id, x, ws, fit };
-  term = t;
-  const sendSize = () => { if (ws.readyState === 1) ws.send(JSON.stringify({ r: [x.cols, x.rows] })); };
-  ws.onopen = () => { termRetry[id] = 0; try { fit.fit(); } catch { } sendSize(); x.focus(); };
-  // 유지 신호(12-12): 출력 없는 긴 명령(git add 등) 동안 Cloudflare가 쉬는 웹소켓을 100초에 끊었다 — 25초마다 빈 메시지(서버는 무시)
-  t.ka = setInterval(() => { if (ws.readyState === 1) ws.send('{"p":1}'); }, 25000);
-  ws.onmessage = (e) => {
-    if (typeof e.data === 'string') {
-      try {
-        const o = JSON.parse(e.data);
-        if (o.t === 'exit') {
-          x.write(`\r\n\x1b[90m[셸이 끝났습니다 (${o.code})]\x1b[0m\r\n`);
-          const it = S.terms.find((q) => q.id === id);
-          if (it) it.exited = { code: o.code };
-          renderTermTabs();
-        }
-      } catch { }
-      return;
-    }
-    x.write(new Uint8Array(e.data));
-  };
-  ws.onclose = () => {
-    clearInterval(t.ka);
-    if (term !== t) return;
-    const it = S.terms.find((q) => q.id === id);
-    const n = termRetry[id] = (termRetry[id] || 0) + 1;
-    // 셸이 살아 있으면 스스로 다시 붙는다(최근 출력 300KB를 다시 받음) — 연달아 5번 실패하면 멈춤
-    if (it && !it.exited && n <= 5) {
-      x.write(`\r\n\x1b[90m[연결이 끊겼습니다 — ${n * 2}초 뒤 다시 붙습니다]\x1b[0m\r\n`);
-      t.re = setTimeout(() => { if (term === t) attachTerm(id); }, n * 2000);
-    } else {
-      x.write('\r\n\x1b[90m[연결이 끊겼습니다 — 탭을 다시 누르면 이어 붙습니다]\x1b[0m\r\n');
-    }
-  };
-  x.onData((d) => {
-    if (ctrlOn && d.length === 1) {
-      const c = d.toUpperCase().charCodeAt(0);
-      if (c >= 64 && c <= 95) d = String.fromCharCode(c - 64);
-      ctrlOn = false;
-      keysEl && keysEl.querySelector('[data-k=ctrl]') && keysEl.querySelector('[data-k=ctrl]').classList.remove('on');
-    }
-    if (ws.readyState === 1) ws.send(JSON.stringify({ i: d }));
-  });
-  x.onResize(sendSize);
-  t.ro = new ResizeObserver(() => { try { fit.fit(); } catch { } });
-  t.ro.observe(termBox);
-}
-
-function fitTerm() { if (term) setTimeout(() => { try { term.fit.fit(); } catch { } }, 220); }
-
-function termKeys() {
-  const send = (s) => { if (term && term.ws.readyState === 1) { term.ws.send(JSON.stringify({ i: s })); term.x.focus(); } };
-  const K = [['Esc', '\x1b'], ['Tab', '\t'], ['Ctrl', null, 'ctrl'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'], ['^C', '\x03'], ['^D', '\x04'], ['^L', '\x0c'], ['|', '|'], ['~', '~'], ['/', '/'], ['-', '-']];
-  return K.map(([l, s, k]) => h('button', {
-    dataset: k ? { k } : {}, onmousedown: (e) => e.preventDefault(), onclick: (e) => {
-      if (k === 'ctrl') { ctrlOn = !ctrlOn; e.currentTarget.classList.toggle('on', ctrlOn); if (term) term.x.focus(); return; }
-      send(s);
-    },
-  }, l));
 }
 
 // ======================================================================== gpu2

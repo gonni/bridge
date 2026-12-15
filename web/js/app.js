@@ -4,7 +4,13 @@ import { S, on, emit, loadState, connect, runState, project } from './state.js';
 import { initSidebar, renderList } from './sidebar.js';
 import { initChat, openSession, openDraft, showHome, showPage, focusComposer } from './chat.js';
 import { initTasks, showTasksPage, T as TK } from './tasks.js';
-import { initPanel, openPanel, closePanel, openPath, newTerm, panelOpen, panelTab, askBtw } from './panel.js';
+import { initDigest, showDigestPage } from './digest.js';
+import { initPersona, showPersonaPage } from './persona.js';
+import { initMcp, showMcpPage } from './mcp.js';
+import { initPanel, openPanel, closePanel, openPath, panelOpen, panelTab, askBtw } from './panel.js';
+import { initTermDock, showTerm, toggleTerm } from './termdock.js';
+import { initStatusBar } from './statusbar.js';
+import { initPush } from './push.js';
 import { initDialogs, newProject, projectSettings, importSessions, settings, switcher, pickProject } from './dialogs.js';
 import { initNet } from './net.js';
 
@@ -19,7 +25,9 @@ const actions = {
   settings: () => settings(),
   projectSettings: (p) => projectSettings(p),
   openPanel: (tab, pid) => { openPanel(tab, pid); if (tab === 'gpu') refreshGpu(true); },
-  openTerminal: (pid) => newTerm(pid),
+  openTerminal: (pid) => showTerm(pid),   // 가운데 아래 터미널 도크(그 프로젝트의 셸, 없으면 새로)
+  showTerm: (pid) => showTerm(pid),
+  toggleTerm: () => toggleTerm(),
   openPath: (p) => openPath(p),
   pickProject: (e, cb, prefer) => pickProject(e, cb, prefer),
   toggleSide: () => $('#app').classList.toggle('side-open'),
@@ -42,6 +50,9 @@ const actions = {
   refreshGpu: (force) => refreshGpu(force),
   reload: () => loadState(),
   showPage: (o) => showPage(o),
+  openDigest: () => go('#/today'),   // 오늘의 진행 현황
+  openPersona: () => go('#/persona'),   // 업무 페르소나
+  openMcp: () => go('#/mcp'),   // MCP 서버 관리
   // 업무 지도: view = 들어가 볼 노드(null = 전체), keepSel = 고른 노드 유지, selId = 고를 노드
   openTasks: (view, keepSel, selId) => {
     if (selId) TK.sel = { type: 'node', id: selId };
@@ -64,6 +75,9 @@ function route() {
     else { toast('없는 세션입니다', { err: true }); history.replaceState(null, '', '#/'); showHome(); }
   } else if ((m = hsh.match(/^#\/new\/(p[0-9a-f]+)$/))) openDraft(m[1]);
   else if ((m = hsh.match(/^#\/tasks(?:\/(.+))?$/))) showTasksPage(m[1] ? decodeURIComponent(m[1]) : null);
+  else if (hsh === '#/today') showDigestPage();
+  else if (hsh === '#/persona') showPersonaPage();
+  else if (hsh === '#/mcp') showMcpPage();
   else showHome();
   $('#app').classList.remove('side-open');
   LS.set('last', hsh);
@@ -124,15 +138,21 @@ async function start() {
   initSidebar(actions);
   initChat(actions);
   initPanel(actions);
+  initTermDock(actions);
+  initStatusBar(actions);
+  initPush();
   initTasks(actions);
+  initDigest(actions);
+  initPersona(actions);
+  initMcp(actions);
   $('#side-scrim').addEventListener('click', () => $('#app').classList.remove('side-open'));
   connect();
-  initNet();   // 통신 지연 재기(사이드바·머리줄 표시)
+  initNet();   // 통신 지연 재기(아래 상태 표시줄)
   addEventListener('hashchange', route);
   if (!location.hash && LS.get('last') && LS.get('last') !== '#/') history.replaceState(null, '', LS.get('last'));
   route();
   const lastPanel = LS.get('panel', null);
-  if (lastPanel && !narrow()) actions.openPanel(lastPanel);
+  if (lastPanel && lastPanel !== 'term' && !narrow()) actions.openPanel(lastPanel);
   refreshGpu();
   gpuLoop();
   on('sess', onSessEvent);

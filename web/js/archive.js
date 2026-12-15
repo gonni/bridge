@@ -6,7 +6,7 @@ export async function openArchive(open) {
   const list = h('div.arc-list', h('p.faint', '불러오는 중…'));
   const q = h('input.input', { placeholder: '제목·메모·프로젝트로 찾기', oninput: () => draw() });
   const head = h('div.arc-head');
-  const m = modal({ title: '보관함', body: h('div.u-dlg', head, q, list), cls: 'lg' });
+  const m = modal({ title: 'SSD 보관함', body: h('div.u-dlg', head, q, list), cls: 'lg' });
   let data;
   const load = async () => {
     try { data = await api('/api/archive'); } catch (e) { toastErr(e); m.close(); return; }
@@ -26,7 +26,7 @@ export async function openArchive(open) {
     const groups = new Map();
     for (const x of shown) { const k = pname(x); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
     list.replaceChildren(...[...groups].map(([name, xs]) => h('div.arc-g',
-      h('div.arc-gh', h('span.sw', { style: { background: (project(xs[0].project) || {}).color || 'var(--line-2)' } }), name, h('span.faint', xs.length)),
+      h('div.arc-gh', icon('folder'), name, h('span.faint', xs.length)),
       ...xs.map(row))));
   };
   const row = (x) => h('div.arc-row',
@@ -59,4 +59,13 @@ export async function archiveSession(sid, confirmDlg) {
     const r = await api(`/api/sessions/${sid}`, { archived: true });
     toast(r && r.archive ? '보관했습니다 — ' + size(r.archive.bytes || 0) + ' SSD로 옮김' : '보관했습니다');
   } catch (e) { toastErr(e); }
+}
+
+/** 찾기·빠른 전환에서 고른 대화 열기 — 목록에서만 보관된 것이면 활성 목록으로 되돌린 뒤 연다(SSD로 옮긴 것은 보관 폴더에서 그대로 읽음) */
+export async function reviveOpen(sid, open) {
+  const s = S.sessions.get(sid);
+  if (s && s.archived && !s.archive) {
+    try { await api(`/api/sessions/${sid}`, { archived: false }); toast('보관 영역에서 꺼냈습니다'); } catch (e) { toastErr(e); }
+  }
+  open(sid);
 }

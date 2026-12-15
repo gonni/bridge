@@ -1,6 +1,6 @@
-// 입력창: 글·첨부(끌어 놓기·붙여 넣기·고르기)·/명령과 @파일 자동 완성·모델/권한 고르기
-import { h, icon, api, size, toast, toastErr, debounce, isTouch, LS, U } from './util.js';
-import { S } from './state.js';
+// 입력창: 글·첨부(끌어 놓기·붙여 넣기·고르기)·/명령과 @파일·@대화 자동 완성·모델/권한 고르기
+import { h, icon, api, size, agoShort, toast, toastErr, debounce, isTouch, LS, U } from './util.js';
+import { S, project } from './state.js';
 
 // 모델·effort 목록은 CLI가 initialize 응답으로 알려 주는 것 그대로(서버가 받아 /api/state의 models로 준다).
 // 이름·판 번호(Opus 5.5 등)·설명·모델마다 되는 effort 단계가 들어 있다. 아직 못 받았을 때만 아래 예비 목록.
@@ -117,7 +117,7 @@ export class Composer {
     this.ctx = {};
     this.store = new Map();     // 세션별 쓰던 글·첨부
     this.ta = h('textarea', {
-      rows: 1, placeholder: '메시지를 입력하세요 — 파일은 끌어 놓거나 붙여 넣기  ( / 명령 · @ 파일 )',
+      rows: 1, placeholder: '메시지를 입력하세요 — 파일은 끌어 놓거나 붙여 넣기  ( / 명령 · @ 파일·대화 )',
       oninput: () => { this.autosize(); this.saveText(); this.acCheck(); this.updateSend(); },
       onkeydown: (e) => this.onKey(e),
       onpaste: (e) => this.onPaste(e),
@@ -298,7 +298,7 @@ export class Composer {
   onKey(e) {
     if (!this.acEl.hidden && this.acItems && this.acItems.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); this.acMove(e.key === 'ArrowDown' ? 1 : -1); return; }
-      if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing) { e.preventDefault(); this.acPick(this.acIdx); return; }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing) { e.preventDefault(); this.acPick(this.acIdx, e.altKey); return; }
       if (e.key === 'Escape') { e.preventDefault(); this.acClose(); return; }
     }
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
@@ -316,7 +316,7 @@ export class Composer {
     const before = v.slice(0, pos);
     let m;
     if ((m = before.match(/^\/([^\s]*)$/))) return this.acSlash(m[1]);
-    if ((m = before.match(/(?:^|\s)@([^\s@]*)$/))) return this.acAt(m[1]);
+    if ((m = before.match(/(?:^|\s)@([^\s@]*)$/))) { this.acSess(m[1]); return this.acAt(m[1]); }
     this.acClose();
   }
   acSlash(q) {
@@ -330,6 +330,36 @@ export class Composer {
     this.acShow(list.map((c) => ({ label: '/' + c.name, desc: (c.hint ? c.hint + ' — ' : '') + (c.description || ''), insert: () => this.replaceBefore(/^\/[^\s]*$/, '/' + c.name + ' ') })),
       cmds.length ? '맞는 명령 없음' : '명령 목록은 세션을 한 번 시작하면 채워집니다');
   }
+  // @ 뒤 글자로 다른 대화 찾기(제목) — 고르면 `@세션(제목 · id앞8자)`가 들어가고, 보낼 때 서버가 그 대화의 요약(또는 전체)을
+  // 참고 자료로 붙인다(server/sessref.py). 파일 찾기 결과는 조금 뒤 아래에 이어 붙는다.
+  sessItems(q) {
+    const ql = q.toLowerCase();
+    const cur = this.ctx.sid;
+    const hit = [...S.sessions.values()].filter((x) => x.id !== cur && x.started !== false && (x.title || '').trim()
+      && (!ql || (x.title || '').toLowerCase().includes(ql) || ((project(x.project) || {}).name || '').toLowerCase().includes(ql) || x.id.startsWith(ql)));
+    const here = this.ctx.project || (S.sessions.get(cur) || {}).project;
+    hit.sort((a, b) => ((b.project === here) - (a.project === here)) * (ql ? 0 : 1) || (b.updated || 0) - (a.updated || 0));
+    return hit.slice(0, ql ? 6 : 4).map((x) => {
+      const mark = (full) => `@세션${full ? '전체' : ''}(${(x.title || '').replace(/[()\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)} · ${x.id.slice(0, 8)}) `;
+      return {
+        sess: true, label: x.title, desc: `${(project(x.project) || {}).name || ''} · ${agoShort(x.updated)}${x.archived ? ' · 보관됨' : ''}`,
+        insert: (full) => { this.replaceBefore(/@[^\s@]*$/, mark(full)); if (!full) this.warmSummary(x.id); },
+      };
+    });
+  }
+  acSess(q) {
+    this._sess = this.sessItems(q);
+    if (this._sess.length) this.acShow(this._sess, '');
+  }
+  /** 요약 참조: 아직 요약이 없는 대화면 지금 만들기 시작한다(보낼 때까지 안 끝나면 서버가 첫 요청 + 끝부분 발췌를 붙임) */
+  async warmSummary(sid) {
+    try {
+      const r = await api(`/api/sessions/${sid}/summary`);
+      if (r.result || r.running) return;
+      await api(`/api/sessions/${sid}/summary`, {});
+      toast('참조할 대화의 요약을 만들기 시작했습니다 — 끝나기 전에 보내면 발췌가 대신 붙습니다', { ms: 4500 });
+    } catch { }
+  }
   acAt = debounce(async (q) => {
     const c = this.ctx;
     const qs = c.sid ? `sid=${c.sid}` : c.project ? `project=${c.project}` : null;
@@ -338,8 +368,12 @@ export class Composer {
       const r = await api(`/api/search-files?${qs}&q=${encodeURIComponent(q)}`);
       // 그 사이 글이 바뀌었으면 버린다
       const before = this.ta.value.slice(0, this.ta.selectionStart);
-      if (!before.match(/(?:^|\s)@([^\s@]*)$/)) return;
-      this.acShow((r.items || []).map((p) => ({ label: p.split('/').pop(), desc: p, insert: () => this.replaceBefore(/@[^\s@]*$/, '@' + p + ' ') })), '맞는 파일 없음');
+      const m = before.match(/(?:^|\s)@([^\s@]*)$/);
+      if (!m || m[1] !== q) return;
+      const keep = this.acItems && !this.acEl.hidden ? this.acIdx : 0;
+      const sess = this.sessItems(q);
+      this.acShow([...sess, ...(r.items || []).map((p) => ({ label: p.split('/').pop(), desc: p, insert: () => this.replaceBefore(/@[^\s@]*$/, '@' + p + ' ') }))], '맞는 파일·대화 없음');
+      if (keep && keep < sess.length) this.acMove(keep);
     } catch { }
   }, 120);
   replaceBefore(re, text) {
@@ -357,18 +391,25 @@ export class Composer {
     this.acIdx = 0;
     this.acEl.hidden = false;
     if (!items.length) { this.acEl.replaceChildren(h('div.it', h('span', emptyText))); this.acItems = []; return; }
-    this.acEl.replaceChildren(...items.map((it, i) => h('div.it' + (i === 0 ? '.on' : ''), { onmousedown: (e) => { e.preventDefault(); this.acPick(i); } }, h('b', it.label), h('span', it.desc || ''))));
+    const firstFile = items.findIndex((it) => !it.sess);
+    this.acEl.replaceChildren(...items.map((it, i) => [
+      it.sess && i === 0 ? h('div.ac-h', '다른 대화 참조', h('span', 'Enter 요약 · ⌥Enter 전체')) : null,
+      !it.sess && i === firstFile && firstFile > 0 ? h('div.ac-h', '파일') : null,
+      h('div.it' + (it.sess ? '.ac-sess' : '') + (i === 0 ? '.on' : ''), { onmousedown: (e) => { e.preventDefault(); this.acPick(i, e.altKey); } },
+        it.sess ? icon('chat') : null, h('b', it.label), h('span', it.desc || ''),
+        it.sess ? h('button.ac-full', { title: '요약이 아니라 대화 글 전체를 붙입니다(길면 끝부분 8만 자 + 기록 파일 경로)', onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); this.acPick(i, true); } }, '전체') : null)]));
   }
   acMove(d) {
     const n = this.acItems.length;
     this.acIdx = (this.acIdx + d + n) % n;
-    [...this.acEl.children].forEach((c, i) => c.classList.toggle('on', i === this.acIdx));
-    this.acEl.children[this.acIdx].scrollIntoView({ block: 'nearest' });
+    const els = [...this.acEl.querySelectorAll('.it')];
+    els.forEach((c, i) => c.classList.toggle('on', i === this.acIdx));
+    els[this.acIdx].scrollIntoView({ block: 'nearest' });
   }
-  acPick(i) {
+  acPick(i, alt) {
     const it = this.acItems && this.acItems[i];
     this.acClose();
-    if (it) it.insert();
+    if (it) it.insert(!!alt);
   }
   acClose() { this.acEl.hidden = true; this.acItems = null; }
 }

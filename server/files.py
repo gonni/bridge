@@ -29,7 +29,7 @@ class PathError(Exception):
 def resolve(root, rel):
     root_r = os.path.realpath(root)
     p = os.path.realpath(os.path.join(root_r, (rel or "").lstrip("/")))
-    if p != root_r and not p.startswith(root_r + os.sep):
+    if p != root_r and not p.startswith(root_r.rstrip(os.sep) + os.sep):   # 뿌리가 「/」(Mac 전체)여도
         raise PathError("프로젝트 밖 경로입니다")
     return p
 

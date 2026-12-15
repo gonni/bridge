@@ -37,7 +37,7 @@ async function tick() {
   try {
     const wantEdge = edgeMode !== false && !isLocal();
     const [a, b] = await Promise.all([
-      timed(U('/api/ping')),
+      timed(U('/api/ping' + (document.hidden ? '' : '?v=1'))),   // v=1 = 화면을 보고 있음(그동안 앱 푸시를 보내지 않음)
       wantEdge ? timed('/cdn-cgi/trace', (t) => t.includes('colo=')) : Promise.resolve(null),
     ]);
     if (wantEdge && edgeMode === null && b.status) edgeMode = b.ok;   // 답은 왔는데 Cloudflare가 아니면 그만 잰다

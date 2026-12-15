@@ -5,7 +5,6 @@ import { toolCard, partialTool, thinkingEl, setCwd, rel, lineDiff, diffView } fr
 import { S, on, emit, watch, runState, project } from './state.js';
 import { Composer, dropZone, modeLabel, modelShort, modelLabel, CONTINUE_TEXT } from './composer.js';
 import { sessMenu, markCurrent } from './sidebar.js';
-import { netBadge } from './net.js';
 import { ctxMeter, sessionUsage } from './usage.js';
 import { openSummary } from './sumup.js';
 import { sessionChip } from './tasks.js';
@@ -13,7 +12,6 @@ import { sessionChip } from './tasks.js';
 let A;
 let main, headEl, statusEl, bodyEl, queueEl, composer;
 let V = null;   // 지금 보는 화면 {sid|draft|home, …}
-let netHead = null;   // 좁은 화면(사이드바가 숨을 때) 머리줄의 통신 상태 — 하나를 다시 붙여 쓴다
 
 export function initChat(actions) {
   A = actions;
@@ -108,13 +106,42 @@ function updatePin() {
   const txt = (el.querySelector('.bubble')?.textContent || '').trim() || (el.querySelector('.imgs') ? '(그림)' : '(첨부)');
   const when = el.querySelector('.meta')?.textContent || '';
   const go = (k) => { const t = us[k]; if (t) V.convo.scrollTop += t.getBoundingClientRect().top - top - 10; };
-  V.qpin.replaceChildren(h('div.qpin-card',
+  const long = txt.length > 140 || txt.split('\n').filter((l) => l.trim()).length > 2;
+  const mode = long ? LS.get('qpinMode', 'sum') : 'raw';
+  const setMode = (m) => { LS.set('qpinMode', m); V.pinIdx = -1; updatePin(); };
+  V.qpin.replaceChildren(h('div.qpin-card' + (mode === 'full' ? '.full' : ''),
     h('span.qpin-n', { title: '이 응답을 부른 질의' }, `질의 ${i + 1}/${us.length}`),
-    h('div.qpin-q', { title: '눌러서 그 질의로', onclick: () => go(i) }, txt),
+    qpinBody(txt, mode, () => go(i)),
+    long ? h('div.seg.qpin-seg',
+      h('button' + (mode === 'sum' ? '.on' : ''), { title: '로컬 모델이 줄인 요점', onclick: () => setMode('sum') }, '요약'),
+      h('button' + (mode === 'full' ? '.on' : ''), { title: '질의 전체(길면 안에서 스크롤)', onclick: () => setMode('full') }, '전체')) : null,
     when ? h('span.qpin-t', when) : null,
     h('button.icon-btn.sm', { title: '앞 질의', disabled: i <= 0 ? true : null, onclick: () => go(i - 1) }, icon('chev')),
     h('button.icon-btn.sm', { title: '다음 질의', disabled: i >= us.length - 1 ? true : null, onclick: () => go(i + 1) }, icon('chev'))));
   V.qpin.hidden = false;
+}
+
+// 긴 질의: 「요약」 = 로컬 모델이 줄인 요점(서버 /api/qsum, 같은 글은 저장해 둔 것), 「전체」 = 원문 전부
+const QS = new Map();   // 원문 → {sum} | {err, t} | {busy}
+const cleanQ = (t) => t.split('\n').map((l) => l.trim()).filter((l) => l && !/^[-=_*]{3,}$/.test(l)).join(' · ').replace(/\s+/g, ' ');
+function qpinBody(txt, mode, onGo) {
+  const q = (kids, cls = '') => h('div.qpin-q' + cls, { title: '눌러서 그 질의로', onclick: onGo }, kids);
+  if (mode === 'raw') return q(txt);
+  if (mode === 'full') return q(txt, '.full');
+  const hit = QS.get(txt);
+  if (hit && hit.sum) {
+    const s = hit.sum;
+    return q([s.title ? h('b.qpin-st', s.title) : null, s.points && s.points.length ? h('ul.qpin-pts', s.points.map((p) => h('li', p))) : null], '.sum');
+  }
+  const prev = cleanQ(txt);
+  if (!hit || (hit.err && Date.now() - hit.t > 60000)) {
+    QS.set(txt, { busy: true });
+    api('/api/qsum', { text: txt }).then((r) => { QS.set(txt, r.summary ? { sum: r.summary } : { err: '빈 답', t: Date.now() }); })
+      .catch((e) => QS.set(txt, { err: e.message, t: Date.now() }))
+      .finally(() => { if (V) { V.pinIdx = -1; updatePin(); } });
+  }
+  const st = QS.get(txt);
+  return q([h('span.qpin-prev', prev), st && st.err ? h('span.qpin-note', ' (요약 못 함 — 「전체」로 보기)') : h('span.qpin-note', h('span.spin'), ' 요약 중')], '.sum');
 }
 
 function scrollBottom(force) {
@@ -148,6 +175,8 @@ export function showHome() {
       qa('plus', '새 세션', S.projects.length ? '프로젝트를 골라 대화를 시작' : '먼저 프로젝트 폴더를 추가하세요', (e) => S.projects.length ? A.pickProject(e) : A.newProject()),
       qa('folder', '프로젝트 추가', 'Mac의 작업 폴더를 묶음으로 등록', () => A.newProject()),
       qa('inbox', '기존 세션 가져오기', '데스크톱 앱·터미널에서 하던 대화 이어 하기', () => A.importSessions()),
+      qa('list', '오늘의 진행 현황', '세션마다 어디까지 왔고 내가 무엇을 정해야 하는지', () => A.openDigest()),
+      qa('plug', 'MCP 서버', '세션에 붙는 바깥 도구 — 등록·연결 시험·도구 목록', () => A.openMcp()),
       qa('map', '업무 지도', '업무 그래프 · 대화 연결 · Qwen 자동 동기화', () => A.openTasks(null)),
       qa('gpu', `${S.gpuName} 작업 줄`, 'GPU 상태와 줄 선 작업 보기', () => A.openPanel('gpu')),
       qa('term', '터미널', '프로젝트 폴더에서 셸 열기', (e) => S.projects.length ? A.pickProject(e, (pid) => A.openTerminal(pid)) : A.newProject())),
@@ -219,6 +248,7 @@ export async function openSession(sid) {
   }
   if (V !== v) return;
   v.loading = false;
+  linkImgs(sid, hist.messages);
   if (hist.session) { v.sess = hist.session; S.sessions.set(sid, hist.session); }
   if (v.sess.cwd) setCwd(v.sess.cwd);
   const live = hist.live;
@@ -260,6 +290,16 @@ export async function openSession(sid) {
   composer.focus();
 }
 
+// 기록 응답의 그림은 열쇠(ref)만 온다(server/transcript.py norm_image) → 따로 받는 주소로. 브라우저가 캐시한다.
+function linkImgs(sid, msgs) {
+  const fix = (b) => { if (b && b.type === 'image' && b.ref && !b.src) b.src = U(`/api/sessions/${sid}/img/${b.ref}`); };
+  for (const m of msgs || []) for (const b of m.blocks || []) {
+    fix(b);
+    if (b.type === 'tool_result') for (const c of b.content || []) fix(c);
+  }
+  return msgs;
+}
+
 function moreBtn() {
   return h('button.btn.small.more-hist', { onclick: loadMore }, icon('clock'), '이전 대화 더 보기');
 }
@@ -271,6 +311,7 @@ async function loadMore() {
   try {
     const hist = await api(`/api/sessions/${v.sid}/history?before=${v.start}`);
     if (V !== v) return;
+    linkImgs(v.sid, hist.messages);
     const tmp = h('div');
     for (const m of hist.messages || []) applyMsg(m, tmp, true);
     const btn = v.inner.querySelector('.more-hist');
@@ -311,6 +352,7 @@ function apply1(ev) {
     }
     case 'perm': addAsk(ev.req); break;
     case 'perm_done': doneAsk(ev.rid, ev.behavior); break;
+    case 'perm_auto': if (!old) V.inner.appendChild(h('div.msg-note.info', { title: 'CLI의 안전 확인을 Bridge가 대신 허용했습니다(설정에서 끌 수 있음)' }, icon('shield'), '자동 허용 · ' + (ev.why || ''))); break;
     case 'result': if (!old) addResult(ev); break;
     case 'note': if (!old) V.inner.appendChild(h('div.msg-note.' + (ev.level === 'error' ? 'error' : 'warn'), icon('alert'), ev.text)); break;
     case 'init': V.init = ev.init || {}; renderHead(); syncComposer(); break;
@@ -398,7 +440,7 @@ function asstBlock(b) {
     V.cards.set(b.id, c);
     return c.el;
   }
-  if (b.type === 'image') return b.src ? h('img', { src: b.src, style: { maxWidth: '100%', borderRadius: '8px', cursor: 'zoom-in' }, onclick: () => lightbox(b.src) }) : null;
+  if (b.type === 'image') return b.src ? h('img', { src: b.src, loading: 'lazy', style: { maxWidth: '100%', borderRadius: '8px', cursor: 'zoom-in' }, onclick: () => lightbox(b.src) }) : null;
   return null;
 }
 
@@ -473,7 +515,16 @@ function userEl(m) {
   if (ro) raw = raw.slice(ro[0].length);
   const dm = raw.match(/\n*<bridge-drafts>([\s\S]*?)<\/bridge-drafts>\s*$/);
   if (dm) { drafts = dm[1].trim(); raw = raw.slice(0, dm.index); }
-  const { text, files } = splitAttachments(raw);
+  const sp = splitAttachments(raw);
+  const files = sp.files;
+  // 다른 대화 참조(@세션…): 서버가 글 뒤에 붙인 참고 자료 묶음은 떼고 딱지로만 보여 준다
+  let text = sp.text;
+  const refs = [];
+  const rm = text.match(/\n*<bridge-session-refs>([\s\S]*?)<\/bridge-session-refs>\s*$/);
+  if (rm) {
+    text = text.slice(0, rm.index);
+    for (const x of rm[1].matchAll(/<ref sid="([0-9a-f-]{36})" title="([^"]*)" mode="(\w+)"/g)) refs.push({ sid: x[1], title: x[2], mode: x[3] });
+  }
   const imgs = m.blocks.filter((b) => b.type === 'image');
   const docs = m.blocks.filter((b) => b.type === 'document');
   const showFiles = files.filter((f) => !/^image\//.test(f.mime) || !imgs.length);
@@ -482,9 +533,13 @@ function userEl(m) {
     ho ? h('details.thinking.handoff-note', h('summary', icon('ext'), `이전 대화에서 이어옴 — 「${ho[2]}」`),
       S.sessions.has(ho[1]) ? h('button.btn.small', { style: { margin: '6px 0' }, onclick: () => A.open(ho[1]) }, '원래 대화 열기') : null,
       renderMd(ho[3].trim(), mdCtx)) : null,
-    imgs.length ? h('div.imgs', imgs.map((b) => b.src ? h('img', { src: b.src, onclick: () => lightbox(b.src) }) : h('span.chip', '그림(큼)'))) : null,
+    imgs.length ? h('div.imgs', imgs.map((b) => b.src ? h('img', { src: b.src, loading: 'lazy', onclick: () => lightbox(b.src) }) : h('span.chip', '그림(큼)'))) : null,
     text.trim() ? h('div.bubble', text.trim()) : null,
     showFiles.length || docs.length ? attChips(showFiles, docs) : null,
+    refs.length ? h('div.ref-chips', refs.map((r) => h('button.ref-chip' + (r.mode === 'error' ? '.err' : ''), {
+      title: (r.mode === 'full' ? '이 대화의 글 전체를 참고 자료로 붙여 보냄' : r.mode === 'error' ? '참고 자료를 읽지 못했습니다' : '이 대화의 요약을 참고 자료로 붙여 보냄') + '\n누르면 그 대화를 엽니다',
+      onclick: () => (S.sessions.has(r.sid) ? A.open(r.sid) : toast('목록에 없는 대화입니다', { err: true })),
+    }, icon('chat'), h('span.n', r.title || r.sid.slice(0, 8)), h('span.m', r.mode === 'full' ? '전체' : r.mode === 'error' ? '실패' : '요약')))) : null,
     ro ? (ro[1] ? h('div.ro-chip.off', { title: '「검토만」을 풀고 보낸 첫 메시지 — 이제 파일을 고칠 수 있다고 알림' }, icon('edit'), '검토만 풀림')
       : h('div.ro-chip', { title: '「검토만」(읽기 전용) 방식으로 보냄 — 파일을 고치지 않고 검토 의견만' }, icon('read'), '검토만')) : null,
     drafts ? h('details.thinking.deep-drafts', h('summary', icon('sparkle'), `울트라 — 갈래 초안 ${(drafts.match(/^## 초안 /gm) || []).length}개`), renderMd(drafts, mdCtx)) : null,
@@ -619,6 +674,7 @@ function toolAsk(q) {
     h('h4', icon('shield'), `권한 요청 · ${q.tool.startsWith('mcp__') ? q.tool.replace(/^mcp__(.+?)__/, '$1 · ') : q.tool}`),
     q.description && q.description !== inp.file_path && rel(q.description) !== rel(inp.file_path) ? h('div.desc', q.description) : null,
     q.blocked_path ? h('div.desc', icon('alert'), ' 작업 폴더 밖 경로: ', h('span.mono', q.blocked_path)) : null,
+    q.reason_type === 'safetyCheck' ? h('div.desc', icon('alert'), ' 「모두 허용」에서도 CLI가 묻는 안전 확인', q.auto_why ? ` · 자동 허용하지 않은 까닭: ${q.auto_why}` : '') : null,
     detail,
     h('div.acts',
       h('button.btn.primary', { onclick: () => respond(q, { behavior: 'allow' }, card) }, icon('check'), '허용'),
@@ -697,27 +753,27 @@ function planCard(q) {
 
 // ======================================================================== 머리·상태 줄
 
+const ST_LABEL = { busy: '처리 중', ask: '응답 필요', error: '오류', unread: '완료 — 아직 확인 안 함', idle: '쉼(프로세스 켜짐)', stopped: '꺼짐' };
+
 function renderHead() {
   const menuBtn = h('button.icon-btn.menu-btn', { title: '목록', onclick: () => A.toggleSide() }, icon('menu'));
-  if (!netHead) netHead = netBadge('only-sm');
-  const tools = (pid) => h('div.tools', netHead,
+  const tools = (pid) => h('div.tools',
     h('button.icon-btn', { title: '파일', onclick: () => A.openPanel('files', pid) }, icon('folder')),
     h('button.icon-btn', { title: '바뀐 파일(git)', onclick: () => A.openPanel('git', pid) }, icon('git')),
-    h('button.icon-btn', { title: '터미널', onclick: () => A.openPanel('term', pid) }, icon('term')),
-    h('button.icon-btn.hide-sm', { title: S.gpuName, hidden: !S.gpuOn, onclick: () => A.openPanel('gpu') }, icon('gpu')));
+    h('button.icon-btn', { title: '터미널 — 아래에 열기/닫기 (Ctrl+`)', onclick: () => A.toggleTerm(pid) }, icon('term')));
   if (V && V.page) {
     headEl.replaceChildren(menuBtn, h('div.ttl', h('div.t', { style: { cursor: 'default' } }, V.title), V.crumbs ? h('div.s', V.crumbs) : null), V.tools || null);
     return;
   }
   if (!V || V.home) {
     headEl.replaceChildren(menuBtn, h('div.ttl', h('div.t', { style: { cursor: 'default' } }, 'Bridge'), h('div.s', h('span.ell', `프로젝트 ${S.projects.length}개 · 세션 ${S.sessions.size}개`))),
-      h('div.tools', netHead, h('button.icon-btn', { title: S.gpuName, hidden: !S.gpuOn, onclick: () => A.openPanel('gpu') }, icon('gpu'))));
+      h('div.tools', h('button.icon-btn', { title: '터미널 — 아래에 열기/닫기 (Ctrl+`)', onclick: () => A.toggleTerm() }, icon('term'))));
     return;
   }
   if (V.draft) {
     const p = project(V.pid) || {};
     headEl.replaceChildren(menuBtn,
-      h('div.ttl', h('div.t', { style: { cursor: 'default' } }, '새 세션'), h('div.s', h('span.dot', { style: { background: p.color } }), h('span.ell', p.name || ''))),
+      h('div.ttl', h('div.t', { style: { cursor: 'default' } }, '새 세션'), h('div.s', icon('folder'), h('span.ell', p.name || ''))),
       tools(V.pid));
     return;
   }
@@ -725,7 +781,8 @@ function renderHead() {
   const p = project(s.project) || {};
   const r = s.run || {};
   const model = s.backend === 'qwen' ? 'qwen4-35b-a3b' : (r.model_now || V.init.model ? modelShort(r.model_now || V.init.model) : modelLabel(s.model || ''));
-  const sub = [h('span.dot', { style: { background: p.color } }), h('span', p.name || '')];
+  const st = runState(s);
+  const sub = [h('span.st-dot.' + st, { title: ST_LABEL[st] || st }), h('span', p.name || '')];
   if (s.backend === 'qwen') sub.push(h('span.chip.q4', 'Qwen4'));
   sub.push(h('span.faint', model));
   if (s.worktree) sub.push(h('span.chip', { title: s.cwd }, icon('git'), s.worktree));
@@ -733,12 +790,12 @@ function renderHead() {
   const tk = sessionChip(s.id);
   if (tk) sub.push(tk);
   if (s.archive) sub.push(h('span.chip.arch', { title: `SSD 보관 폴더에서 읽는 중 — ${s.archive.path}\n메시지를 보내면 원래 자리로 꺼내 이어 씁니다`, onclick: () => sessionUsage(s.id) }, icon('archive'), '보관됨'));
-  else if (s.archived) sub.push(h('span.chip.arch', { title: '보관함에 있는 세션' }, icon('archive'), '보관됨'));
+  else if (s.archived) sub.push(h('span.chip.arch', { title: '보관 영역에 있는 대화 — 누르면 활성 목록으로 꺼냅니다(메시지를 보내도 저절로 돌아옵니다)', onclick: () => api(`/api/sessions/${s.id}`, { archived: false }).then(() => toast('활성 목록으로 꺼냈습니다')).catch(toastErr) }, icon('archive'), '보관됨 · 꺼내기'));
   if (s.note) sub.push(h('span.chip.note', { title: '메모\n' + s.note, onclick: () => sessionUsage(s.id) }, icon('edit'), '메모'));
   if (s.cost) sub.push(h('span.faint', { title: 'Bridge에서 쓴 비용(추정, 구독이면 실제 청구 아님)' }, '$' + s.cost.toFixed(2)));
   headEl.replaceChildren(menuBtn,
     h('div.ttl',
-      h('div.t', { title: '이름 바꾸기', onclick: rename }, s.title || '새 세션'),
+      h('div.t', { title: s.title_by === 'user' ? '이름 바꾸기 — 직접 정한 제목이라 자동으로 바뀌지 않습니다' : '이름 바꾸기 — 지금은 대화 내용에 맞춰 자동으로 짓습니다(직접 정하면 고정)', onclick: rename }, s.title || '새 세션'),
       h('div.s', { title: s.cwd || '' }, sub)),
     tools(s.project),
     h('button.icon-btn', { title: '대화 흐름 요약 (Qwen) · 맥락 이어 새 세션', onclick: () => openSummary(s.id) }, icon('list')),
@@ -922,6 +979,13 @@ function checkQueue() {
   const r = (V.sess && V.sess.run) || {};
   if ((r.state === 'error' || r.state === 'stopped') && V.queued.length) {
     for (const el of V.queued) { const m = el.querySelector('.meta'); if (m) m.textContent = '전달되지 않았을 수 있습니다 — 다시 보내 주세요'; }
+  } else if (r.state === 'busy' && V.queued.length) {
+    // 무엇을 기다리는지: 턴 도중 보낸 글은 지금 도구가 끝나는 대로 끼워 넣어지고, 압축 중이면 압축이 끝나야 전달된다
+    const a = r.activity || '';
+    const t = /^대화 압축 중/.test(a) ? `보냄 · ${a} — 끝나면 전달됩니다`
+      : a && a !== '요청 보냄' ? `보냄 · 지금 하는 일(${a.length > 60 ? a.slice(0, 60) + '…' : a})이 끝나는 대로 전달됩니다`
+      : '보냄 · 차례를 기다리는 중';
+    for (const el of V.queued) { const m = el.querySelector('.meta'); if (m && !/^울트라/.test(m.textContent)) m.textContent = t; }
   }
   if (r.state === 'idle' && !r.queued) { const l = queueEl.querySelector('.qlabel'); if (l) l.remove(); }
 }

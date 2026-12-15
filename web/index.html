@@ -16,6 +16,10 @@
 <link rel="stylesheet" href="__BASE__/static/vendor/xterm.css?v=__V__">
 <link rel="stylesheet" href="__BASE__/static/css/app.css?v=__V__">
 <link rel="stylesheet" href="__BASE__/static/css/tasks.css?v=__V__">
+<link rel="stylesheet" href="__BASE__/static/css/digest.css?v=__V__">
+<link rel="stylesheet" href="__BASE__/static/css/persona.css?v=__V__">
+<link rel="stylesheet" href="__BASE__/static/css/mcp.css?v=__V__">
+<link rel="stylesheet" href="__BASE__/static/css/shell.css?v=__V__">
 <script src="__BASE__/static/vendor/marked.min.js?v=__V__"></script>
 <script src="__BASE__/static/vendor/purify.min.js?v=__V__"></script>
 <script src="__BASE__/static/vendor/highlight.min.js?v=__V__"></script>
@@ -44,8 +48,12 @@
 <div id="app" class="app" hidden>
   <aside id="side" class="side"></aside>
   <div class="side-scrim" id="side-scrim"></div>
-  <main id="main" class="main"></main>
+  <div id="center" class="center">
+    <main id="main" class="main"></main>
+    <section id="termdock" class="termdock" hidden></section>
+  </div>
   <section id="panel" class="panel" hidden></section>
+  <footer id="statusbar" class="sbar"></footer>
 </div>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div id="modal-root"></div>

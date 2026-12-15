@@ -79,6 +79,13 @@ Modes map to the CLI's permission modes, plus one Bridge adds:
 - **Review only** starts the CLI with `--permission-mode dontAsk`, `--disallowedTools Edit Write MultiEdit
   NotebookEdit` and an appended read-only instruction, and tags each message. Switching in or out restarts the idle
   process, because the deny list only applies at launch.
+- **Safe-rm auto-allow** (allow-all sessions only). Even with permissions bypassed, the CLI still asks when a
+  `bash -c '…'` script runs `rm` and it cannot verify the script (`decision_reason_type: safetyCheck`; allow rules
+  cannot turn this off). Bridge answers that one request itself when `server/saferm.py` finds every `rm` target to be
+  a literal path inside `/tmp` or the project folder — no variables, `$( )`, `~`, `..`, braces, top-level wildcards,
+  `.git`, or symlinks leading outside; relative targets are refused when the command has an unknown `cd`, `source` or
+  `eval`. Anything it cannot prove is asked as before, and the card shows why. Each auto-allow is written to
+  `logs/audit.log` and shown as a one-line note in the chat. Turn it off in Settings.
 
 ## Side chat, deep and ultra
 
@@ -101,6 +108,118 @@ is never hit in parallel: placing new conversations, syncing after turns (deboun
 drafting graphs, and translating prompt-bar instructions. Model output is applied operation by operation on a copy
 first; invalid operations are dropped rather than failing the batch.
 
+## Today's progress
+
+`server/digest.py`. The point is to read as little as possible.
+
+- **Transcript index** (`digest/index.json`): per file, only where each human message starts and when, plus the time
+  and end offset of the last message. Growing files are read from where we stopped, so "did it move in this range?"
+  and "is there anything new since the last analysis?" are answered without a model.
+- **Session state** (`digest/sessions/<id>.json`): the model's structured state (topic, goal, status, now, decisions,
+  next, issues) and a read-up-to offset. A refresh sends "previous state + the conversation since then" only. Finished
+  items come back as *newly* finished and are appended with a timestamp, so rephrasings don't pile up. A session seen
+  for the first time gets the in-range conversation plus a short lead-in (recent earlier prompts, the tail of the last
+  reply before the range, the flow summary if one exists). Widening the range past what was read re-reads that session.
+- **Overview** (`digest/overall.json`): ranks the sessions from their states alone; skipped when its input hash is unchanged.
+- Engine: `auto` tries the local model (checks `/v1/models` within 4 s) and falls back to Claude. Claude is called
+  through the Messages API first, over stdlib HTTP (auth = the `BRIDGE_ANTHROPIC_KEY` key file, else
+  `ant auth print-credentials --access-token`; structured-output JSON schema, cached system prompt,
+  `fallbacks: "default"`). On failure the rest of the run goes to `claude -p --tools "" --setting-sources ""
+  --no-session-persistence` (subscription, ~600 tokens of overhead) and the reason is recorded. Credit, auth and
+  permission failures are remembered for 30 minutes; overload and network failures only affect the current run.
+  Low credit arrives as a 400 `invalid_request_error`, not a 402. The refresh triggered by opening the page
+  uses `qwen` only, so Claude is never billed behind your back. Up to four sessions are analysed in parallel.
+- Live badges (open permission/question cards, working, stopped) are attached from the running sessions when served.
+
+
+## Work persona
+
+`server/persona.py`, data in `persona/{sessions/<id>.json, model.json}`. Inference is local-model only (no Claude
+fallback) and runs in three stages.
+
+- **Extraction (no model):** from the new part of each transcript: position, time, length and shape of every human
+  message (question, quoting, attachment, list …), the time from the assistant going quiet to the next message,
+  question cards (`AskUserQuestion`: options, which one was marked recommended, the pick, time to answer), interrupts
+  and tool rejections. Assistant lines are not parsed in full — only timestamp and model are taken. Automatic notices
+  (`<task-notification>` etc.) and conversations launched by programs (`sdk-*`, unless they are Bridge sessions) are
+  left out; messages copied into a resumed session are attributed to the session that had them first (same time and
+  length). Transcripts are deleted after about 30 days, so what is extracted is kept in the session record.
+- **Per-session observation:** each human message is numbered and sent with the tail of the preceding reply and any
+  question cards in between. The model returns an act per message, decisions (situation, pick, alternatives, stated
+  reason, the general criterion), corrections (what the assistant did, what was wanted, kind, rule), standing rules,
+  scores on eight trait axes (−2…+2, omitted without evidence), style notes and a session summary. A read-up-to index
+  per session means only new messages are sent, with the earlier part as a summary.
+- **Clustering:** observations not yet clustered are sent 70 at a time as "principles so far + new observations" and
+  come back assigned to a principle (new principles and reworded statements included). Above 30 principles the
+  overlapping ones are merged. Evidence counts, session counts and date ranges are computed by code, not by the model.
+  Finally numbers, traits, principles, examples and weekly summaries produce the portrait, the decision flow and the
+  automation candidates (skipped when the input hash is unchanged).
+- The statistics shown (`stats`) are recomputed from the session records on every view. Analysis only runs from the
+  "분석" button; six sessions are read in parallel.
+
+## MCP servers
+
+The source of truth is Claude Code's config (`~/.claude.json` user/local scope, `<project>/.mcp.json`); sessions start
+without `--strict-mcp-config` and inherit it. `mcpman.py` reads the files directly but writes through
+`claude mcp add-json <name> -` (config on stdin) and `claude mcp remove`, because running sessions write the same file.
+The CLI refuses stdin input when it sees the in-session markers (`CLAUDE*`), so it is called with the cleaned login
+environment. On edit, the page's keep marker (`__bridge_keep__`) restores the stored secret; a failed save puts the old
+config back. Connection tests are made by the server itself: Streamable HTTP (JSON or SSE replies, `Mcp-Session-Id` and
+`MCP-Protocol-Version` carried over) and stdio (non-JSON noise skipped, timeout, stderr tail in the error); `${VAR}` and
+`${VAR:-default}` expand with the same environment sessions get. The time of the last change marks earlier Claude Code
+processes as stale; applying stops idle ones and the rest after their turn (`relaunch`).
+
+## List upkeep, conversation references, HTML preview
+
+- **Automatic titles** (`server/tidy.py`): only sessions whose `title_by` is `auto` are retitled by the local model — once
+  after the first turn, then when four more turns have accumulated and 15 minutes have passed. Renaming in the UI sets
+  `user` and the title is left alone. If the model is down the pass backs off for 10 minutes.
+- **Automatic archive**: a conversation neither opened (`seen`) nor updated for `auto_archive_days` just gets `archived`
+  set. The transcript file is not moved (moving to another disk is a separate action in the session menu). Pinned,
+  running, alive and unread sessions are skipped. Opening it from search or ⌘K, or sending a message, brings it back;
+  opening it from the Archive view only reads it.
+- **Conversation references** (`server/sessref.py`): `@세션(title · first 8 of id)` and `@세션전체(…)` markers in the prompt
+  are expanded on send into a `<bridge-session-refs>` block appended to the text: the stored summary (or the first
+  request plus a tail excerpt), or the full text up to 80,000 characters, plus the transcript path. The UI strips the
+  block and shows a chip; summaries, titles and the progress digest skip it when they read transcripts.
+- **HTML preview** (`server/preview.py`): the UI gets a key for a folder and opens `/p/<key>/<path>` in an iframe or a
+  new tab. The key, not the login cookie, is the permission (unguessable, read-only for that folder, six hours, gone on
+  restart), and responses carry `sandbox` without allow-same-origin so page scripts cannot reach Bridge's cookie or
+  API. Dot files are never served.
+
+## Remote work: dev-server relay, file links, app push, query summaries, 5-hour usage
+
+- **Dev-server relay** (`server/relay.py`): `/api/relay-token?port=N` returns a key and `/l/<key>/<path>` is proxied to
+  `127.0.0.1:N` (any method; bodies without a length are re-chunked; WebSocket upgrades are piped through). The key is the
+  permission (unguessable, six hours, extended on use, memory only). Pages that request absolute paths (`/src/main.ts`)
+  hit Bridge's own URL space, so relayed responses carry `Referrer-Policy: same-origin` and those requests are recognised
+  by their Referer (`/l/<key>/…`) — Bridge's own UI never sends a Referer (no-referrer), so nothing collides. A Referer
+  without a key (a font requested by CSS loaded from an absolute path) falls back to the `bridge_relay` cookie, and a
+  top-level navigation is redirected under `/l/<key>/`. Upstream localhost `Location` headers are rewritten, cookies whose
+  names start with `bridge` are not passed either way, and `X-Frame-Options` is dropped. It runs **same-origin** (a
+  sandbox would drop the Referer and break the app's cookies and storage) — scripts on that page can call Bridge's API in
+  a logged-in browser, so relay only your own dev servers. The port list comes from `lsof` (ports ≥ 1024 listening on
+  loopback or all addresses, system processes skipped).
+- **Single-file links** (`server/preview.py` `grant_file`): `/p/<key>/<file name>` (`?dl=1` to download). Other files in
+  the folder do not open; the link lasts the chosen time (1 h, 6 h, 1 day, 7 days) and is kept in `DATA/filelinks.json`
+  (0600) so it survives a restart. HTML is sandboxed as in the preview.
+- **Files outside projects**: `project=fs` in the file API is the root `/` (the whole Mac — the same reach a logged-in
+  user already has through the terminal). From this root an HTML preview key covers only the file's folder.
+- **Folder zip and uploads**: `GET /api/files/zip` (skips `files.SKIP_DIRS` unless `all=1`; 50,000 files / 4 GB cap; built
+  in `DATA/tmp`, sent, deleted) and `POST /api/files/put?path=&name=` (streamed to `.bridge-part`, then renamed; `name` may
+  include subfolders; 409 if it exists unless `overwrite=1`).
+- **App push** (`server/push.py`, `web/sw.js`): standard Web Push with a VAPID ES256 signature done in the standard
+  library (P-256). The push is **empty** — it only wakes the device, and the service worker fetches the text from
+  `/api/push/pull?ep=<endpoint>`, so conversation titles never pass through the push service and no payload encryption is
+  needed. Sent on session `done` / `ask` / `error`, skipped while a tab is visible (ping `v=1`, 40 s). Subscriptions that
+  return 404/410 are dropped. Keys and subscriptions live in `DATA/push/` (0600).
+- **Query summaries** (`server/qsum.py`): a long prompt is reduced by the local model to a title plus 1–6 points, cached by
+  content hash in `DATA/qsum.json` (2,000 entries).
+- **5-hour usage** (`server/window.py`): the window starts at `five_hour.resetsAt − 5 h`. Transcripts (main and subagent)
+  changed since then are read from the window start, found by binary search, and only appended bytes are read later.
+  Weight = (input + cache write × 1.25 + cache read × 0.1 + output × 5) × model factor (Haiku 0.2, Sonnet 0.6); non-Claude
+  models are skipped. It is an estimate for ranking and share, refreshed every two minutes.
+
 ## GPU panel
 
 The browser may be anywhere, so the server polls the GPU box's two APIs itself (2-second cache), merges them into one
@@ -118,6 +237,12 @@ server/
   store.py       state.json (projects, sessions, settings)   auth.py   password, tokens, one-time links
   files.py  term.py  links.py  archive.py               files/git, pty terminal, URL list, archiving
   btw.py  deep.py  sumup.py  kofix.py                   side chat, deep/ultra, flow summary, Korean clean-up
+  digest.py                                             today's progress (per-session state, decisions, next steps)
+  persona.py                                            work persona (extraction, per-session observation, principles, portrait)
+  saferm.py                                             decides whether an rm the CLI asks about is safe to auto-allow
+  tidy.py  sessref.py  preview.py                       auto titles and archive, conversation references, HTML preview, file links
+  relay.py  push.py  qsum.py  window.py                 dev-server relay, app push, query summaries, 5-hour usage
+  mcpman.py                                             MCP servers: read Claude Code config, edit via the CLI, connection test
   tasks.py  tasksync.py  taskapi.py  taskconv.py        task map board, automation, API, transcript reader
   gpu2.py  qwenuse.py                                   GPU box client, local-model daily usage
   config.py                                             settings

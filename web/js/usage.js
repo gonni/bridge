@@ -1,6 +1,6 @@
 // 토큰 사용량 창: 세션(맥락 크기 + 입출력 합계) · 프로젝트(세션별 + 폴더 전체 합계).
 // 숫자는 서버가 Claude Code 대화 기록(jsonl)의 응답별 usage를 더한 것(server/usage.py).
-import { h, api, modal, ago, tok, toastErr, size } from './util.js';
+import { h, icon, api, modal, ago, tok, toastErr, size } from './util.js';
 import { S } from './state.js';
 
 const comma = (n) => (n || 0).toLocaleString('ko-KR');
@@ -120,7 +120,7 @@ export async function projectUsage(pid, open) {
   const p = S.projects.find((x) => x.id === pid) || {};
   const body = h('div.u-dlg', h('p.faint', '대화 기록을 세는 중… (처음에는 큰 기록이면 몇 초 걸립니다)'));
   const memo = memoBox(p.note, (v) => api(`/api/projects/${pid}`, { note: v }).then((r) => { p.note = v; return r; }), '이 프로젝트에 남길 메모 — 목표, 규칙, 할 일, 주소…');
-  const m = modal({ title: '프로젝트', body: h('div.u-dlg', h('div.u-head', h('span.sw', { style: { background: p.color } }), h('b', p.name || ''), h('span.faint.mono', p.path || '')), memo, body), cls: 'lg' });
+  const m = modal({ title: '프로젝트', body: h('div.u-dlg', h('div.u-head', icon('folder'), h('b', p.name || ''), h('span.faint.mono', p.path || '')), memo, body), cls: 'lg' });
   let u;
   try { u = await api(`/api/projects/${pid}/usage`); } catch (e) { toastErr(e); m.close(); return; }
   const rows = u.sessions.map((r) => h('tr.click', { onclick: () => { m.close(); open && open(r.id); }, title: '이 세션 열기' },

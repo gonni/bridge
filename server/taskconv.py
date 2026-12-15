@@ -18,7 +18,7 @@ _lock = threading.Lock()
 
 # 임시 폴더에서 돈 세션(시험·스크래치)은 기본 목록에서 뺀다
 TEMP_PAT = re.compile(r"^-(private-|var-folders|Users-[^-]+-Library-Application-Support-Claude-scratch)|^ssh-")
-TAG_PAT = re.compile(r"<(system-reminder|command-[a-z-]+|local-command-[a-z-]+|session-mentions|ide_[a-z_]+)>.*?</\1>", re.S)
+TAG_PAT = re.compile(r"<(system-reminder|command-[a-z-]+|local-command-[a-z-]+|session-mentions|bridge-session-refs|ide_[a-z_]+)>.*?</\1>", re.S)
 
 
 def set_cache_file(path):

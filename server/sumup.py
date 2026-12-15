@@ -110,6 +110,17 @@ def _clean_hanja(data):
     return len(mp)
 
 
+def clean_user(t):
+    """사람 글에서 Bridge가 붙인 꼬리표를 떼어 낸다. Bridge가 자동으로 보낸 글(심층 검토 요청)이면 None."""
+    if t.lstrip().startswith("<bridge-review>"):
+        return None
+    t = BRIDGE_TAGS.sub("", t)
+    t = re.sub(r"\n*<bridge-drafts>.*?</bridge-drafts>\s*$", "", t, flags=re.S)
+    t = re.sub(r"\n*<bridge-session-refs>.*?</bridge-session-refs>", "", t, flags=re.S)   # 다른 대화 참조 자료(server/sessref.py)
+    t = re.sub(r"<bridge-handoff[^>]*>.*?</bridge-handoff>", "[이전 대화에서 넘겨받은 맥락]", t, flags=re.S)
+    return t.strip()
+
+
 def turns_of(sid):
     """대화 기록 전체 → [{n, t, q, a}] (사람 글 하나 = 턴 하나, 그 뒤 도우미 글은 a로 모음)"""
     path = taskconv.find(sid)
@@ -129,12 +140,10 @@ def turns_of(sid):
                 continue
             t = taskconv._user_text(d)
             if t is not None:
-                if t.lstrip().startswith("<bridge-review>"):
-                    continue   # 심층: Bridge가 자동으로 보낸 검토 요청
-                t = BRIDGE_TAGS.sub("", t)
-                t = re.sub(r"\n*<bridge-drafts>.*?</bridge-drafts>\s*$", "", t, flags=re.S)
-                t = re.sub(r"<bridge-handoff[^>]*>.*?</bridge-handoff>", "[이전 대화에서 넘겨받은 맥락]", t, flags=re.S)
-                turns.append({"n": len(turns) + 1, "t": _local(d.get("timestamp")), "q": t.strip(), "a": []})
+                t = clean_user(t)
+                if t is None:
+                    continue
+                turns.append({"n": len(turns) + 1, "t": _local(d.get("timestamp")), "q": t, "a": []})
                 continue
             a = taskconv._assistant_text(d)
             if a and turns:
