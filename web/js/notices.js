@@ -2,7 +2,7 @@
 //   ① 가운데 머리줄 바로 아래에 긴 막대로 띄운다([x]로 닫기, 10초 뒤 저절로 닫힘 — 마우스를 올려 두면 기다림)
 //   ② 기록에 남긴다(브라우저 localStorage, 최근 50개) — 머리줄의 종 단추를 누르면 기록을 보고, 누르면 그 세션으로.
 // 입력창 위에 뜨는 짧은 알림(util.toast)은 그대로 다른 용도(저장됨·오류 등)에 쓴다.
-import { h, icon, ago, LS } from './util.js';
+import { h, icon, ago, LS, setBarSink } from './util.js';
 import { t, L } from './i18n.js';
 
 const KEY = 'notices';
@@ -14,15 +14,15 @@ const ICON = { done: 'check', ask: 'bell', error: 'alert' };
 
 let area = null;                // 머리줄과 본문 사이 막대 자리(chat.js 가 붙인다)
 let bellEl = null, badgeEl = null, pop = null;
-let openFn = () => { }, decideFn = null;
+let openFn = () => { };
 
 const list = () => LS.get(KEY, []);
 const unread = () => { const seen = LS.get(SEEN, 0); return list().filter((n) => n.ts > seen).length; };
 
-/** chat.js: 막대 자리 · 세션 열기 함수 · 결정 도우미 열기 함수(기록 창의 항목마다 단추) */
-export function initNotices({ open, decide }) {
+/** chat.js: 막대 자리 · 세션 열기 함수 */
+export function initNotices({ open }) {
   openFn = open || openFn;
-  decideFn = decide || null;
+  setBarSink(barOnly);              // util.toast(…, { bar: true }) 도 이 막대로(업무 지도·진행 현황 같은 배경 작업 알림)
   area = h('div.notice-area');
   return area;
 }
@@ -45,17 +45,22 @@ function syncBadge() {
   bellEl.title = n ? t('알림 기록 — 새 알림 {0}개', n) : t('알림 기록');
 }
 
-/** 알림 하나: {text, kind: 'done'|'ask'|'error', sid, title} */
-export function notice({ text, kind = 'done', sid = null, title = '' }) {
+/** util.toast(msg, { bar: true, err, action }) → 막대 + 기록(기록에는 글만 — 단추 동작은 막대에서만) */
+function barOnly(msg, opts = {}) {
+  notice({ text: typeof msg === 'string' ? msg : (msg && msg.textContent) || '', kind: opts.err ? 'error' : 'info', action: opts.action || null });
+}
+
+/** 알림 하나: {text, kind: 'done'|'ask'|'error'|'info', sid, title, action: {label, fn}} */
+export function notice({ text, kind = 'done', sid = null, title = '', action = null }) {
   const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), text, kind, sid, title };
   const all = [item, ...list()].slice(0, MAX);
   LS.set(KEY, all);
   syncBadge();
   if (pop) renderPop();
-  showBar(item);
+  showBar(item, action);
 }
 
-function showBar(item) {
+function showBar(item, action) {
   if (!area) return;
   let timer = null;
   const close = () => { clearTimeout(timer); el.classList.add('out'); setTimeout(() => el.remove(), 180); };
@@ -63,7 +68,8 @@ function showBar(item) {
   const el = h('div.notice.' + item.kind, { role: 'status', onmouseenter: () => clearTimeout(timer), onmouseleave: arm },
     icon(ICON[item.kind] || 'info'),
     h('span.nt', item.text),
-    item.sid ? h('button.btn.small', { onclick: () => { openFn(item.sid); close(); } }, t('열기')) : null,
+    action ? h('button.btn.small', { onclick: () => { action.fn(); close(); } }, action.label)
+      : item.sid ? h('button.btn.small', { onclick: () => { openFn(item.sid); close(); } }, t('열기')) : null,
     h('button.icon-btn.sm.nx', { title: t('닫기'), onclick: close }, icon('x')));
   area.prepend(el);
   [...area.children].slice(ON_SCREEN).forEach((x) => x.remove());
@@ -101,12 +107,7 @@ function renderPop() {
       ? h('div.nb-list', items.map((n) => h('div.nb-item.' + n.kind, {
         title: n.sid ? t('누르면 그 세션을 엽니다') : '',
         onclick: () => { if (n.sid) { closePop(); openFn(n.sid); } },
-      }, icon(ICON[n.kind] || 'info'), h('div.grow', h('div.nt', n.text),
-        h('div.nb-meta', h('small.faint', ago(n.ts / 1000)),
-          n.sid && decideFn && n.kind !== 'error' ? h('button.btn.small.nb-dc', {
-            title: t('이 세션의 마지막 답에서 내가 정할 것을 객관식으로 — 고른 것만 그 세션에 보냅니다'),
-            onclick: (e) => { e.stopPropagation(); closePop(); decideFn(n.sid); },
-          }, icon('checks'), t('결정 도우미')) : null))))
+      }, icon(ICON[n.kind] || 'info'), h('div.grow', h('div.nt', n.text), h('small.faint', ago(n.ts / 1000)))))
       )
       : h('p.nb-empty', L('아직 알림이 없습니다', 'No notifications yet')));
 }

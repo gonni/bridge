@@ -49,12 +49,12 @@ async function load() {
 }
 
 function onEvent(ev) {
-  if (ev.state === 'done') { D.run = null; D.err = null; load(); if (D.active && ev.note) toast(ev.note, { ms: 6000 }); return; }
+  if (ev.state === 'done') { D.run = null; D.err = null; load(); if (D.active && ev.note) toast(ev.note, { bar: true }); return; }
   if (ev.state === 'error') {
     D.run = null;
     D.err = ev;
     load();
-    if (!D.active) toast(t('진행 현황 분석 실패: {0}', ev.error || ''), { err: true });
+    if (!D.active) toast(t('진행 현황 분석 실패: {0}', ev.error || ''), { err: true, bar: true });
     return;
   }
   D.run = { ...(D.run || {}), ...ev };

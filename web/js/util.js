@@ -232,7 +232,11 @@ export const isTouch = () => matchMedia('(hover: none)').matches;
 export const narrow = () => matchMedia('(max-width: 860px)').matches;
 
 // ---------- 알림 ----------
+// opts.bar: 배경 작업 알림(업무 지도·진행 현황 등) — 머리줄 아래 막대로(notices.js 가 setBarSink 로 받는 곳을 정함)
+let barSink = null;
+export function setBarSink(fn) { barSink = fn; }
 export function toast(msg, opts = {}) {
+  if (opts.bar && barSink) { barSink(msg, opts); return; }
   const el = h('div.toast' + (opts.err ? '.err' : ''), msg);
   if (opts.action) el.appendChild(h('a.ta', { onclick: () => { opts.action.fn(); el.remove(); } }, opts.action.label));
   document.getElementById('toasts').appendChild(el);

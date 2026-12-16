@@ -169,7 +169,7 @@ async function start() {
   on('setup', () => refreshGpu(true));      // 환경 설정이 바뀌면 GPU 칸도 새 설정으로 다시 읽는다
   on('conn', (ok) => { document.body.classList.toggle('offline', !ok); });
   keys();
-  if (!S.hasPassword) toast(t('아직 비밀번호가 없습니다 — 설정에서 정해 두세요'), { action: { label: t('설정'), fn: settings }, ms: 9000 });
+  if (!S.hasPassword) toast(t('아직 비밀번호가 없습니다 — 설정에서 정해 두세요'), { action: { label: t('설정'), fn: settings }, bar: true });
 }
 
 // ======================================================================== gpu2 상태(주기적으로)

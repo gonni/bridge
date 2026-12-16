@@ -150,8 +150,8 @@ function upload(sid, file, onProg) {
 }
 
 export class Composer {
-  constructor({ onSend, onStop, onOpt }) {
-    this.onSend = onSend; this.onStop = onStop; this.onOpt = onOpt;
+  constructor({ onSend, onStop, onOpt, onDecide }) {
+    this.onSend = onSend; this.onStop = onStop; this.onOpt = onOpt; this.onDecide = onDecide;
     this.atts = [];
     this.key = null;
     this.ctx = {};
@@ -169,11 +169,14 @@ export class Composer {
     this.ctxEl = h('span.faint', { style: { fontSize: '11.5px', marginRight: '4px' } });
     this.sendBtn = h('button.send-btn', { title: t('보내기 (Enter)'), onclick: () => this.send() }, icon('send'));
     this.stopBtn = h('button.stop-btn', { title: t('중단 (Esc)'), hidden: true, onclick: () => this.onStop() }, icon('stop'));
+    // 결정 도우미 — 마지막 답에서 정할 것을 객관식으로(decide.js). 답이 있는 세션에서만 보인다
+    this.decideBtn = h('button.btn.small.ghost.decide-btn', { hidden: true, title: t('결정 도우미 — 마지막 답에서 내가 정할 것을 객관식으로 (/decide)'), onclick: () => this.onDecide && this.onDecide() },
+      icon('checks'), h('span.lbl', t('결정 도우미')));
     this.acEl = h('div.ac', { hidden: true });
     this.box = h('div.composer', this.acEl, this.attsEl, this.ta,
       h('div.bar',
         h('button.icon-btn', { title: t('파일 첨부'), onclick: () => this.fileInp.click() }, icon('clip')),
-        this.pillsEl, h('span.sp'), this.ctxEl, this.stopBtn, this.sendBtn),
+        this.pillsEl, h('span.sp'), this.ctxEl, this.decideBtn, this.stopBtn, this.sendBtn),
       this.fileInp);
     this.noteEl = h('div.composer-note', { hidden: true });
     this.el = h('div.composer-wrap', this.noteEl, this.box);
@@ -196,6 +199,7 @@ export class Composer {
     }
     this.renderPills();
     this.updateSend();
+    this.decideBtn.hidden = !(ctx && ctx.sid && this.onDecide);   // 새 세션 초안에서는 숨김(답이 아직 없으면 창이 그렇게 알린다)
   }
   stash() { if (this.key) this.store.set(this.key, { text: this.ta.value, atts: this.atts }); }
   saveText() { if (this.key) { if (this.ta.value) LS.set('draft.' + this.key, this.ta.value); else LS.del('draft.' + this.key); } }

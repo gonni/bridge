@@ -70,7 +70,7 @@ function onJob(j) {
   const txt = j.state === 'ready' ? t('업무 지도 · 「{0}」 변경안 {1}건 — 검토 대기', title, j.n_ops)
     : j.state === 'applied' ? t('업무 지도 · 「{0}」 {1} {2}건 반영', title, KIND_KO[j.kind], j.n_applied || 0)
       : j.state === 'error' ? t('업무 지도 · {0} 실패: {1}', KIND_KO[j.kind], j.error || '') : t('업무 지도 · {0}', j.summary || '');
-  toast(txt, { ms: 7000, err: j.state === 'error', action: j.node ? { label: t('보기'), fn: () => j.state === 'ready' || j.state === 'error' ? openJob(j.id) : A.openTasks(T.board.nodes[j.node]?.parent ?? null, false, j.node) } : null });
+  toast(txt, { bar: true, err: j.state === 'error', action: j.node ? { label: t('보기'), fn: () => j.state === 'ready' || j.state === 'error' ? openJob(j.id) : A.openTasks(T.board.nodes[j.node]?.parent ?? null, false, j.node) } : null });
 }
 
 // ======================================================================== 트리 도우미
