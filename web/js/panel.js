@@ -790,25 +790,60 @@ function shareLink(root, path) {
 }
 
 /** 대화 속 경로를 눌렀을 때 */
-export function openPath(raw) {
+export async function openPath(raw) {
   let p = String(raw).trim().replace(/:\d+(:\d+)?$/, '');
   if (p.startsWith('~/')) p = S.home + p.slice(1);
   const s = S.cur ? S.sessions.get(S.cur) : null;
   const up = p.match(/\/bridge-data\/uploads\/([0-9a-f-]{36})\/([^/]+)$/);
   if (up) { window.open(U(`/api/uploads/${up[1]}/${encodeURIComponent(up[2])}`), '_blank', 'noopener'); return; }
-  let root = null, relp = null;
+  const proj = s ? project(s.project) : null;
+  // 상대경로: 세션 작업 폴더가 프로젝트의 하위 폴더일 수 있다(예: cwd = 프로젝트/docs/보고서) — 답에 쓰인 「docs/…」는 대개 프로젝트 기준.
+  //   「./ ../」로 시작하면 작업 폴더 기준이 분명하니 절대경로로 바꾸고, 아니면 프로젝트 → 작업 폴더 순으로 실제로 있는 쪽을 고른다
+  if (!p.startsWith('/') && /^\.\.?\//.test(p) && s && s.cwd) p = normPath(s.cwd + '/' + p);
+  if (!p.startsWith('/')) {
+    const relp = p.replace(/^\.\//, '').replace(/\/+$/, '');
+    const tries = [];
+    if (proj && proj.path) tries.push({ project: proj.id });
+    if (s && s.cwd && (!proj || s.cwd !== proj.path)) tries.push({ sid: s.id });
+    if (!tries.length && S.projects[0]) tries.push({ project: S.projects[0].id });
+    if (!tries.length) { toast(t('열 수 없는 경로입니다: ') + p, { err: true }); return; }
+    const hit = await firstExisting(tries, relp);
+    showAt(hit ? hit.root : tries[0], relp, hit ? hit.dir : false);
+    return;
+  }
   const cands = [];
   if (s && s.cwd) cands.push([{ sid: s.id }, s.cwd]);
+  if (proj && proj.path) cands.push([{ project: proj.id }, proj.path]);
   for (const pr of S.projects) cands.push([{ project: pr.id }, pr.path]);
-  if (p.startsWith('/')) {
-    for (const [r, base] of cands) if (p === base || p.startsWith(base + '/')) { root = r; relp = p.slice(base.length + 1); break; }
-  } else if (cands.length) { root = cands[0][0]; relp = p.replace(/^\.\//, ''); }
-  if (!root && p.startsWith('/')) { root = { project: 'fs' }; relp = p.replace(/^\/+/, ''); }   // 프로젝트 밖 — Mac 전체 뿌리로
-  if (!root) { toast(t('열 수 없는 경로입니다: ') + p, { err: true }); return; }
+  let root = null, relp = null;
+  for (const [r, base] of cands) if (p === base || p.startsWith(base + '/')) { root = r; relp = p.slice(base.length + 1); break; }
+  if (!root) { root = { project: 'fs' }; relp = p.replace(/^\/+/, ''); }   // 프로젝트 밖 — Mac 전체 뿌리로
+  showAt(root, relp, false);
+}
+
+function showAt(root, relp, isDir) {
   P.root = root;
-  P.file = relp || null;
-  P.dir = relp ? relp.split('/').slice(0, -1).join('/') : '';
+  P.file = relp && !isDir ? relp : null;
+  P.dir = !relp ? '' : isDir ? relp : relp.split('/').slice(0, -1).join('/');
   openPanel('files');
+}
+
+/** 뿌리 후보마다 그 경로가 있는지(파일 → 폴더 순) — 처음 있는 곳 {root, dir} 또는 null */
+async function firstExisting(roots, relp) {
+  for (const r of roots) {
+    try { await api(`/api/files?${qs(r)}&op=stat&path=${encodeURIComponent(relp)}`); return { root: r, dir: false }; } catch { }
+    try { await api(`/api/files?${qs(r)}&path=${encodeURIComponent(relp)}`); return { root: r, dir: true }; } catch { }
+  }
+  return null;
+}
+
+function normPath(p) {
+  const out = [];
+  for (const seg of p.split('/')) {
+    if (seg === '..') out.pop();
+    else if (seg && seg !== '.') out.push(seg);
+  }
+  return '/' + out.join('/');
 }
 
 // ======================================================================== git
