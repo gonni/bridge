@@ -14,6 +14,7 @@ import { initStatusBar } from './statusbar.js';
 import { initPush } from './push.js';
 import { initDialogs, newProject, projectSettings, importSessions, settings, switcher, pickProject } from './dialogs.js';
 import { initNet } from './net.js';
+import { notice } from './notices.js';
 import { t } from './i18n.js';
 
 const actions = {
@@ -201,7 +202,7 @@ function onSessEvent({ sid, sess, why, quiet, prev }) {
   const title = sess.title || t('세션');
   const text = why === 'done' ? t('끝났습니다') : why === 'ask' ? t('응답을 기다립니다') : why === 'error' ? t('오류로 멈췄습니다') : null;
   if (!text) return;
-  if (sid !== S.cur) toast(t('「{0}」 {1}', title, text), { action: { label: t('열기'), fn: () => actions.open(sid) }, ms: 6000, err: why === 'error' });
+  if (sid !== S.cur) notice({ text: t('「{0}」 {1}', title, text), kind: why, sid, title });   // 머리줄 아래 막대 + 종 단추 기록(notices.js)
   if (document.hidden && LS.get('notify', true) && 'Notification' in window && Notification.permission === 'granted') {
     try {
       const n = new Notification(`${title} — ${text}`, { body: sess.summary || (project(sess.project) || {}).name || '', tag: sid, icon: U('/favicon.svg') });

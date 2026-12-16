@@ -620,7 +620,9 @@ body.resizing-x iframe { pointer-events: none; }
 .tl-row .lane i.failed { background: var(--bad); }
 .tl-row .lane i.cancelled { background: var(--faint); }
 .tl-axis { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--faint); margin: 4px 0 0 50px; }
-.events { padding: 0 12px 16px; font-family: var(--mono); font-size: 11px; color: var(--ink-2); display: flex; flex-direction: column; gap: 2px; }
+.sect-h.fold { cursor: pointer; user-select: none; }
+.sect-h.fold:hover { color: var(--ink-2); }
+.sect-h.fold svg { width: 12px; height: 12px; }
 .empty-s { padding: 10px 12px; color: var(--mute); font-size: 12.5px; }
 
 /* ---------- 대화상자·메뉴·알림 ---------- */
@@ -973,7 +975,7 @@ p.setup-sub { font-size: 12.5px; line-height: 1.55; margin-bottom: 0; }
 .setup-check svg { flex: none; width: 15px; height: 15px; margin-top: 2px; }
 .setup-found { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .setup-found .chip { cursor: pointer; border: 0; font: inherit; font-size: 12px; }
-.setup-open { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; }
+.setup-open { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; height: auto; white-space: normal; }   /* .btn 의 높이 32px·한 줄 고정을 풀어 제목·설명 두 줄이 겹치지 않게 */
 .setup-open > span { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .setup-open small { font-weight: 400; font-size: 12px; }
 
@@ -1006,3 +1008,32 @@ p.setup-sub { font-size: 12.5px; line-height: 1.55; margin-bottom: 0; }
 .dc-preview { margin: 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px; font: inherit; font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .dc-preview.none { color: var(--mute); }
 .dc-foot { margin: 0; font-size: 11.5px; }
+
+/* ---------- 알림 막대·기록(notices.js) — 머리줄 바로 아래 긴 막대, 종 단추 아래 기록 창 ---------- */
+.notice-area { display: flex; flex-direction: column; }
+.notice-area:empty { display: none; }
+.notice { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 13px; border-bottom: 1px solid var(--line); background: var(--accent-soft); color: var(--ink); animation: pop .15s ease-out; transition: opacity .18s; }
+.notice.out { opacity: 0; }
+.notice > svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.notice.done > svg { color: var(--ok); }
+.notice.error { background: var(--bad-soft); }
+.notice.error > svg { color: var(--bad); }
+.notice .nt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice .nx { flex: none; }
+.nb-bell { position: relative; }
+.nb-badge { position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--bad); color: #fff; font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center; pointer-events: none; }
+.nb-pop { position: fixed; z-index: 120; width: min(360px, calc(100vw - 16px)); max-height: min(480px, 70vh); display: flex; flex-direction: column; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 11px; box-shadow: var(--shadow-lg); animation: pop .1s ease-out; }
+.nb-h { display: flex; align-items: center; gap: 8px; padding: 8px 10px 6px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.nb-h .faint { flex: 1; font-size: 11.5px; }
+.nb-list { overflow-y: auto; padding: 4px; }
+.nb-item { display: flex; gap: 9px; align-items: flex-start; padding: 7px 8px; border-radius: 7px; font-size: 12.5px; cursor: pointer; }
+.nb-item:hover { background: var(--bg-hover); }
+.nb-item > svg { width: 15px; height: 15px; flex: none; margin-top: 1px; color: var(--accent); }
+.nb-item.done > svg { color: var(--ok); }
+.nb-item.error > svg { color: var(--bad); }
+.nb-item .nt { word-break: break-word; }
+.nb-item small { font-size: 11px; }
+.nb-empty { padding: 16px 12px; margin: 0; color: var(--mute); font-size: 12.5px; text-align: center; }
+/* 결정 도우미 단추 — 머리줄에서 글자와 함께(좁은 화면에서는 아이콘만) */
+.head .decide-btn { margin: 0 2px; }
+@media (max-width: 860px) { .head .decide-btn .lbl { display: none; } .head .decide-btn { padding: 0 6px; } }

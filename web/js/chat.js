@@ -8,6 +8,7 @@ import { sessMenu, markCurrent } from './sidebar.js';
 import { ctxMeter, sessionUsage } from './usage.js';
 import { openSummary } from './sumup.js';
 import { openDecide } from './decide.js';
+import { initNotices, bell } from './notices.js';
 import { sessionChip } from './tasks.js';
 import { t, tn, L } from './i18n.js';
 
@@ -23,7 +24,8 @@ export function initChat(actions) {
   bodyEl = h('div.convo-wrap');
   queueEl = h('div.queue-area');
   composer = new Composer({ onSend: send, onStop: stop, onOpt: setOpt });
-  main.replaceChildren(headEl, statusEl, bodyEl, queueEl, composer.el);
+  const noticeEl = initNotices({ open: (sid) => A.open(sid) });     // 다른 세션 알림 막대 — 머리줄 바로 아래(notices.js)
+  main.replaceChildren(headEl, noticeEl, statusEl, bodyEl, queueEl, composer.el);
   dropZone(main, (files) => { if (V && (V.sid || V.draft)) composer.addFiles(files); else toast(t('먼저 세션을 열거나 새로 만드세요'), { err: true }); });
   // 화면 밖에 떨어뜨려도 브라우저가 파일을 열지 않게
   addEventListener('dragover', (e) => e.preventDefault());
@@ -773,20 +775,20 @@ function renderHead() {
     h('button.icon-btn', { title: t('바뀐 파일(git)'), onclick: () => A.openPanel('git', pid) }, icon('git')),
     h('button.icon-btn', { title: t('터미널 — 아래에 열기/닫기 (Ctrl+`)'), onclick: () => A.toggleTerm(pid) }, icon('term')));
   if (V && V.page) {
-    headEl.replaceChildren(menuBtn, h('div.ttl', h('div.t', { style: { cursor: 'default' } }, V.title), V.crumbs ? h('div.s', V.crumbs) : null), V.tools || null);
+    headEl.replaceChildren(menuBtn, h('div.ttl', h('div.t', { style: { cursor: 'default' } }, V.title), V.crumbs ? h('div.s', V.crumbs) : null), V.tools || null, bell());
     return;
   }
   if (!V || V.home) {
     const countLine = tn(S.projects.length, '프로젝트 {0}개', '{0} project', '{0} projects') + ' · ' + tn(S.sessions.size, '세션 {0}개', '{0} session', '{0} sessions');
     headEl.replaceChildren(menuBtn, h('div.ttl', h('div.t', { style: { cursor: 'default' } }, 'Bridge'), h('div.s', h('span.ell', countLine))),
-      h('div.tools', h('button.icon-btn', { title: t('터미널 — 아래에 열기/닫기 (Ctrl+`)'), onclick: () => A.toggleTerm() }, icon('term'))));
+      h('div.tools', h('button.icon-btn', { title: t('터미널 — 아래에 열기/닫기 (Ctrl+`)'), onclick: () => A.toggleTerm() }, icon('term'))), bell());
     return;
   }
   if (V.draft) {
     const p = project(V.pid) || {};
     headEl.replaceChildren(menuBtn,
       h('div.ttl', h('div.t', { style: { cursor: 'default' } }, t('새 세션')), h('div.s', icon('folder'), h('span.ell', p.name || ''))),
-      tools(V.pid));
+      tools(V.pid), bell());
     return;
   }
   const s = V.sess;
@@ -814,8 +816,9 @@ function renderHead() {
       h('div.t', { title: s.title_by === 'user' ? t('이름 바꾸기 — 직접 정한 제목이라 자동으로 바뀌지 않습니다') : t('이름 바꾸기 — 지금은 대화 내용에 맞춰 자동으로 짓습니다(직접 정하면 고정)'), onclick: rename }, s.title || t('새 세션')),
       h('div.s', { title: s.cwd || '' }, sub)),
     tools(s.project),
-    h('button.icon-btn', { title: t('결정 도우미 — 마지막 답에서 내가 정할 것을 객관식으로 (/decide)'), onclick: () => decide() }, icon('checks')),
+    h('button.btn.small.decide-btn', { title: t('결정 도우미 — 마지막 답에서 내가 정할 것을 객관식으로 (/decide)'), onclick: () => decide() }, icon('checks'), h('span.lbl', t('결정 도우미'))),
     h('button.icon-btn', { title: t('대화 흐름 요약 (Qwen) · 맥락 이어 새 세션'), onclick: () => openSummary(s.id) }, icon('list')),
+    bell(),
     h('span.sep'),
     h('button.icon-btn', { title: t('세션 메뉴'), onclick: (e) => sessMenu(e, s.id) }, icon('more')));
 }

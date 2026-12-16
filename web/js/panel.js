@@ -952,13 +952,11 @@ function renderGpu() {
 
   // 최근 끝난 작업
   const recent = (g.recent || []).slice(0, 12);
-  if (recent.length) {
-    kids.push(h('div.sect-h', t('최근 끝난 작업')));
-    kids.push(h('div.jobs', recent.map((j) => jobEl(j, 'done'))));
-  }
-  if ((g.events || []).length) {
-    kids.push(h('div.sect-h', t('기록')));
-    kids.push(h('div.events', g.events.slice().reverse().map((e) => h('div', e))));
+  if (recent.length) {          // 머리를 누르면 접고 펼침(접힌 상태는 브라우저에 기억)
+    const open = LS.get('gpu.recentOpen', true);
+    kids.push(h('div.sect-h.fold', { title: open ? t('접기') : t('펼치기'), onclick: () => { LS.set('gpu.recentOpen', !open); renderGpu(); } },
+      icon(open ? 'down' : 'chev'), t('최근 끝난 작업'), h('span.chip', recent.length)));
+    if (open) kids.push(h('div.jobs', recent.map((j) => jobEl(j, 'done'))));
   }
   // 이미 gpu2 화면이면 같은 부분은 그대로 둔다 — 통째로 바꾸면 마우스 올린 버튼이 4초마다 깜빡임(다른 탭에서 넘어올 때만 통째로)
   if (bodyEl.firstElementChild && bodyEl.firstElementChild.classList.contains('g-verdict')) patch(bodyEl, kids);
