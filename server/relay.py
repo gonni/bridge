@@ -20,6 +20,8 @@ import threading
 import time
 import urllib.parse
 
+from . import i18n
+
 TTL = 6 * 3600
 COOKIE = "bridge_relay"
 _tokens = {}
@@ -156,7 +158,7 @@ def proxy(h, key, path, base):
         conn.request(h.command, path, body=body, headers=hdr)
         r = conn.getresponse()
     except (ConnectionRefusedError, socket.timeout, OSError) as e:
-        msg = ("localhost:%d 에 닿지 않습니다 — 개발 서버가 꺼졌거나 다른 포트입니다(%s)" % (port, e)).encode()
+        msg = i18n.tr("localhost:%d 에 닿지 않습니다 — 개발 서버가 꺼졌거나 다른 포트입니다(%s)" % (port, e)).encode()
         h.send_response(502)
         h.send_header("Content-Type", "text/plain; charset=utf-8")
         h.send_header("Content-Length", str(len(msg)))

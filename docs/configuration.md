@@ -26,6 +26,8 @@ All settings are environment variables named `BRIDGE_*`. They are looked up in t
 | `BRIDGE_LINK_DOMAIN` | *(empty)* | Links tab shows only this domain (and subdomains) by default; empty = all URLs |
 | `BRIDGE_PATH_STRIP` | *(empty)* | Path prefix dropped when showing folders in the task map (e.g. `/Volumes/Work/`) |
 | `BRIDGE_ENV_FILE` | *(unset)* | Read settings from this file instead of `bridge.env` |
+| `BRIDGE_LANG` | `ko` | Default interface language (`ko` or `en`) until one is picked in Settings. Also sets the language of server messages and of text the local model writes for the UI |
+| `BRIDGE_USAGE_KNOWN_ONLY` | *(unset)* | `1` = demo / screen-sharing mode: the 5-hour usage breakdown and the Dev server list only show Bridge project folders |
 
 Only used by `deploy_mac.sh`:
 
@@ -91,7 +93,7 @@ for new sessions, project order (manual or by activity), idle timeout before a q
 (default 30 minutes), safe-rm auto-allow for allow-all sessions (on by default — see architecture, Permission modes),
 automatic titles (`auto_title`, on by default), days before an unopened conversation is archived
 (`auto_archive_days`, default 3, 0 = off), app push (switched per device; subscriptions in `push/` — https only, and
-on iPhone/iPad only from the app added to the home screen),
+on iPhone/iPad only from the app added to the home screen), interface language (`lang`: `ko` or `en`; overrides `BRIDGE_LANG`),
 and per-project defaults. Task-map automation switches (auto-place, auto-sync, apply
 immediately, minimum interval) are in the task map's ✦ menu.
 

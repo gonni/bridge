@@ -15,7 +15,7 @@ self.addEventListener('push', (e) => {
   e.waitUntil((async () => {
     let items = [];
     try { items = await pull(); } catch { }
-    if (!items.length) items = [{ title: 'Bridge', body: '새 알림이 있습니다', url: '#/', tag: 'bridge' }];
+    if (!items.length) items = [{ title: 'Bridge', body: /^ko/i.test(navigator.language || '') ? '새 알림이 있습니다' : 'New notification', url: '#/', tag: 'bridge' }];
     for (const it of items.slice(-4)) {
       await self.registration.showNotification(it.title || 'Bridge', {
         body: it.body || '', tag: it.tag || it.id, renotify: true,

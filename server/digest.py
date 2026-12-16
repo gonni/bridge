@@ -29,7 +29,7 @@ import traceback
 import urllib.error
 import urllib.request
 
-from . import config, kofix, store, sumup, taskconv, tasksync
+from . import config, i18n, kofix, store, sumup, taskconv, tasksync
 
 DIR = os.path.join(config.DATA, "digest")
 SESS_DIR = os.path.join(DIR, "sessions")
@@ -541,7 +541,7 @@ def _ask_claude(system, prompt, acc, eng):
         if ok:
             schema = SCHEMA_OVERALL if system == SYSTEM_OVERALL else SCHEMA_FOLD
             try:
-                return _ask_api(system, prompt, acc, schema), "claude-api"
+                return _ask_api(system + i18n.llm_rule(), prompt + i18n.user_rule(), acc, schema), "claude-api"
             except ApiFail as e:
                 why = str(e)
                 if e.hold:
@@ -549,7 +549,7 @@ def _ask_claude(system, prompt, acc, eng):
                         _api_off.update(until=time.time() + API_HOLD, why=why)
         eng.api_off = True    # 이번 실행의 나머지는 구독으로
         eng.api_note = "Claude API를 쓰지 못해 구독(claude -p)으로 분석했습니다 — " + why
-    return _ask_cli(system, prompt, acc), "claude"
+    return _ask_cli(system + i18n.llm_rule(), prompt + i18n.user_rule(), acc), "claude"
 
 
 class _Engine:

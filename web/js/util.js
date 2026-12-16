@@ -1,4 +1,5 @@
 // 공용 도구: DOM 만들기, 아이콘, API 호출, 알림·대화상자·메뉴, 형식 맞추기
+import { t, L, LOCALE } from './i18n.js';
 
 // 조건부 자식(null·false·배열)을 그대로 넘겨도 되게 — 'null' 글자가 찍히지 않도록
 for (const m of ['replaceChildren', 'append', 'prepend']) {
@@ -177,38 +178,38 @@ export async function api(path, body, opts = {}) {
 }
 
 // ---------- 형식 ----------
-export function ago(t) {
-  if (!t) return '';
-  const s = (Date.now() / 1000) - (typeof t === 'string' ? Date.parse(t) / 1000 : t);
-  if (s < 45) return '방금';
-  if (s < 3600) return Math.round(s / 60) + '분 전';
-  if (s < 86400) return Math.round(s / 3600) + '시간 전';
-  if (s < 86400 * 7) return Math.round(s / 86400) + '일 전';
-  const d = new Date((typeof t === 'string' ? Date.parse(t) : t * 1000));
+export function ago(ts) {
+  if (!ts) return '';
+  const s = (Date.now() / 1000) - (typeof ts === 'string' ? Date.parse(ts) / 1000 : ts);
+  if (s < 45) return t('방금');
+  if (s < 3600) return t('{0}분 전', Math.round(s / 60));
+  if (s < 86400) return t('{0}시간 전', Math.round(s / 3600));
+  if (s < 86400 * 7) return t('{0}일 전', Math.round(s / 86400));
+  const d = new Date((typeof ts === 'string' ? Date.parse(ts) : ts * 1000));
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 /** 목록용 짧은 표기: 방금 · 5분 · 3시간 · 2일 · 12/3 */
-export function agoShort(t) {
-  if (!t) return '';
-  const ms = typeof t === 'string' ? Date.parse(t) : t * 1000;
+export function agoShort(ts) {
+  if (!ts) return '';
+  const ms = typeof ts === 'string' ? Date.parse(ts) : ts * 1000;
   const s = (Date.now() - ms) / 1000;
-  if (s < 45) return '방금';
-  if (s < 3600) return Math.round(s / 60) + '분';
-  if (s < 86400) return Math.round(s / 3600) + '시간';
-  if (s < 86400 * 7) return Math.round(s / 86400) + '일';
+  if (s < 45) return L('방금', 'now');
+  if (s < 3600) return Math.round(s / 60) + L('분', 'm');
+  if (s < 86400) return Math.round(s / 3600) + L('시간', 'h');
+  if (s < 86400 * 7) return Math.round(s / 86400) + L('일', 'd');
   const d = new Date(ms);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
-export function clock(t) {
-  const d = new Date(typeof t === 'string' ? Date.parse(t) : t * 1000);
-  return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+export function clock(ts) {
+  const d = new Date(typeof ts === 'string' ? Date.parse(ts) : ts * 1000);
+  return d.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
 }
 export function dur(s) {
   if (s == null) return '';
   s = Math.max(0, Math.round(s));
-  if (s < 60) return s + '초';
-  if (s < 3600) return Math.floor(s / 60) + '분 ' + (s % 60 ? (s % 60) + '초' : '');
-  return Math.floor(s / 3600) + '시간 ' + Math.floor((s % 3600) / 60) + '분';
+  if (s < 60) return t('{0}초', s);
+  if (s < 3600) return t('{0}분 ', Math.floor(s / 60)) + (s % 60 ? t('{0}초', s % 60) : '');
+  return t('{0}시간 {1}분', Math.floor(s / 3600), Math.floor((s % 3600) / 60));
 }
 export function size(n) {
   if (n == null) return '';
@@ -244,7 +245,7 @@ export function modal({ title, body, foot, cls = '', onClose, dismiss = true }) 
   const close = () => { scrim.remove(); document.removeEventListener('keydown', onKey); onClose && onClose(); };
   const onKey = (e) => { if (e.key === 'Escape' && dismiss) { e.stopPropagation(); close(); } };
   const box = h('div.modal' + (cls ? '.' + cls : ''),
-    title ? h('div.modal-h', h('h3', title), h('button.icon-btn', { onclick: close, title: '닫기' }, icon('x'))) : null,
+    title ? h('div.modal-h', h('h3', title), h('button.icon-btn', { onclick: close, title: t('닫기') }, icon('x'))) : null,
     h('div.modal-b', body),
     foot ? h('div.modal-f', foot) : null);
   const scrim = h('div.scrim', { onmousedown: (e) => { if (e.target === scrim && dismiss) close(); } }, box);
@@ -253,23 +254,23 @@ export function modal({ title, body, foot, cls = '', onClose, dismiss = true }) 
   setTimeout(() => { const f = box.querySelector('[autofocus], input, textarea, select'); f && f.focus(); }, 30);
   return { close, box };
 }
-export function confirmDlg(title, text, { ok = '확인', danger = false } = {}) {
+export function confirmDlg(title, text, { ok = L('확인', 'OK'), danger = false } = {}) {
   return new Promise((res) => {
     let done = false;
     const m = modal({
       title, body: h('p', { style: { margin: '0', whiteSpace: 'pre-wrap' } }, text),
-      foot: [h('button.btn', { onclick: () => { done = true; m.close(); res(false); } }, '취소'),
+      foot: [h('button.btn', { onclick: () => { done = true; m.close(); res(false); } }, L('취소', 'Cancel')),
         h('button.btn' + (danger ? '.danger.solid' : '.primary'), { onclick: () => { done = true; m.close(); res(true); } }, ok)],
       onClose: () => { if (!done) res(false); },
     });
   });
 }
-export function promptDlg(title, value = '', { ok = '확인', placeholder = '' } = {}) {
+export function promptDlg(title, value = '', { ok = L('확인', 'OK'), placeholder = '' } = {}) {
   return new Promise((res) => {
     let done = false;
     const inp = h('input.input', { value, placeholder, autofocus: true, onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) go(); } });
     const go = () => { done = true; m.close(); res(inp.value); };
-    const m = modal({ title, body: inp, foot: [h('button.btn', { onclick: () => { done = true; m.close(); res(null); } }, '취소'), h('button.btn.primary', { onclick: go }, ok)], onClose: () => { if (!done) res(null); } });
+    const m = modal({ title, body: inp, foot: [h('button.btn', { onclick: () => { done = true; m.close(); res(null); } }, L('취소', 'Cancel')), h('button.btn.primary', { onclick: go }, ok)], onClose: () => { if (!done) res(null); } });
     setTimeout(() => inp.select(), 40);
   });
 }
@@ -310,9 +311,9 @@ export function lightbox(src) {
   document.body.appendChild(el);
 }
 
-export async function copyText(t) {
-  try { await navigator.clipboard.writeText(t); toast('복사했습니다'); }
-  catch { const ta = h('textarea', { style: { position: 'fixed', opacity: '0' } }); ta.value = t; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('복사했습니다'); }
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast(t('복사했습니다')); }
+  catch { const ta = h('textarea', { style: { position: 'fixed', opacity: '0' } }); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast(t('복사했습니다')); }
 }
 
 export function shq(s) { return /^[A-Za-z0-9_\/.:@%+=,-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'"; }

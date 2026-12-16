@@ -27,7 +27,8 @@ DEFAULT_SETTINGS = {
     "project_sort": "manual",    # 사이드바 프로젝트 순서: manual(직접 끌어 정함) | activity(최근 활동 많은 순)
     "auto_title": True,          # 사용자가 직접 정하지 않은 대화 제목을 로컬 모델이 내용에 맞게 다시 짓는다(server/tidy.py)
     "auto_archive_days": 3,      # 이만큼(일) 열지도 쓰지도 않은 대화를 보관 영역으로 옮긴다(목록만, 0 = 끔)
-    "auto_safe_rm": True,        # 「모두 허용」 세션: CLI가 안전 확인으로 묻는 rm 중 /tmp·프로젝트 폴더 안 고정 경로만 Bridge가 대신 허용
+    "auto_safe_rm": True,
+    "lang": config.LANG,         # 화면 언어 ko | en — 로컬 모델이 쓰는 제목·요약 등도 이 언어로(server/i18n.py)        # 「모두 허용」 세션: CLI가 안전 확인으로 묻는 rm 중 /tmp·프로젝트 폴더 안 고정 경로만 Bridge가 대신 허용
 }
 
 

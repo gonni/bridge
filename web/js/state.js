@@ -1,5 +1,6 @@
 // 화면 상태 + 실시간 사건(SSE) 연결
 import { api, uuid, LS, U } from './util.js';
+import { t } from './i18n.js';
 
 export const S = {
   projects: [],
@@ -52,7 +53,7 @@ export async function loadState() {
   S.archiveRoot = st.archive_root || '';
   S.gpuOn = !st.gpu || st.gpu.on !== false;   // 예전 서버(칸 없음)는 켠 것으로
   S.gpuName = (st.gpu && st.gpu.name) || 'GPU';
-  S.where = st.gpu && st.gpu.on ? S.gpuName : '로컬';   // 로컬 모델이 도는 곳 이름(「Qwen4 (gpu-box)」)
+  S.where = st.gpu && st.gpu.on ? S.gpuName : t('로컬');   // 로컬 모델이 도는 곳 이름(「Qwen4 (gpu-box)」)
   S.models = st.models || [];
   S.ctxWin = st.ctx_windows || {};
   if (!S.lastSeq) S.lastSeq = st.seq;

@@ -8,7 +8,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from . import config
+from . import config, i18n
 
 _cache = {"t": 0, "data": None}
 _lock = threading.Lock()
@@ -101,6 +101,7 @@ def status(force=False):
     with _lock:
         res["hist"] = list(HIST)
     res["verdict"] = verdict(res)
+    res["verdict"]["text"] = i18n.tr(res["verdict"]["text"])
     with _lock:
         _cache.update(t=time.time(), data=res)
     return res

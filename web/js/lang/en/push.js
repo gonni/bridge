@@ -1,0 +1,22 @@
+// push.js 의 화면 문자열(한국어 원문 → 영어)
+export default {
+  '기기': 'Device',
+  'iPhone·iPad 는 Safari 「공유 → 홈 화면에 추가」로 연 Bridge 에서 켤 수 있습니다': 'On iPhone/iPad, turn this on in Bridge opened via Safari "Share → Add to Home Screen"',
+  '이 브라우저는 앱 푸시를 지원하지 않습니다': 'This browser does not support app push',
+  '알림 권한이 허용되지 않았습니다(브라우저 사이트 설정에서 바꿀 수 있음)': 'Notification permission was not granted (you can change it in the browser\'s site settings)',
+  '확인 중…': 'Checking…',
+  'iPhone·iPad: Safari 에서 「공유 → 홈 화면에 추가」로 Bridge 를 앱처럼 연 뒤 여기서 켜세요(iOS 16.4 이상).': 'iPhone/iPad: in Safari, use "Share → Add to Home Screen" to open Bridge as an app, then turn this on here (iOS 16.4 or later).',
+  '이 브라우저(또는 http 주소)에서는 앱 푸시를 쓸 수 없습니다.': 'App push is not available in this browser (or over an http address).',
+  '이 기기: 켜짐': 'This device: on',
+  '이 기기: 꺼짐': 'This device: off',
+  '이 기기의 앱 푸시를 껐습니다': 'App push turned off for this device',
+  '앱 푸시를 켰습니다 — 시험 알림을 보내 보세요': 'App push turned on — try sending a test notification',
+  '이 기기 끄기': 'Turn off on this device',
+  '이 기기 켜기': 'Turn on for this device',
+  '시험 알림': 'Test notification',
+  '마지막 전달 {0}': 'last delivered {0}',
+  '이 기기 구독 지우기': 'Remove this device\'s subscription',
+  '세션이 끝나거나 응답을 기다리거나 오류로 멈추면 알립니다. Bridge 화면을 보고 있는 동안에는 보내지 않습니다. 알림 내용(대화 제목)은 푸시 서버를 거치지 않고 기기가 Bridge 에서 직접 가져갑니다.': 'You\'re notified when a session finishes, waits for your reply, or stops on an error. Nothing is sent while you\'re looking at Bridge. Notification content (conversation titles) never passes through the push server — the device fetches it straight from Bridge.',
+  '시험 알림을 {0}개 기기로 보냈습니다': 'Sent a test notification to {0} devices',
+  '실패 {0}번': '{0} failures',
+};

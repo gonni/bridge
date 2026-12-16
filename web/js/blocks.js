@@ -1,6 +1,7 @@
 // 도구 호출 카드·차이(diff) 보기·생각 블록
 import { h, icon, lightbox, size } from './util.js';
 import { renderMd } from './markdown.js';
+import { t, L } from './i18n.js';
 
 let CWD = '';
 export function setCwd(c) { CWD = c || ''; }
@@ -78,12 +79,12 @@ function resultImages(res) {
 }
 function imgEl(c) {
   if (c.src) return h('img', { src: c.src, loading: 'lazy', onclick: () => lightbox(c.src), style: { cursor: 'zoom-in' } });
-  return h('div.muted', '[그림' + (c.bytes ? ' ' + size(c.bytes) : '') + ' — 너무 커서 생략]');
+  return h('div.muted', c.bytes ? t('[그림 {0} — 너무 커서 생략]', size(c.bytes)) : t('[그림 — 너무 커서 생략]'));
 }
 function pre(text, cls = '') {
   const lines = (text || '').split('\n');
-  const t = lines.length > 400 ? lines.slice(0, 400).join('\n') + `\n…(${lines.length - 400}줄 더)` : text;
-  return h('pre' + cls, t);
+  const out = lines.length > 400 ? lines.slice(0, 400).join('\n') + '\n' + t('…({0}줄 더)', lines.length - 400) : text;
+  return h('pre' + cls, out);
 }
 
 // ---------- 도구 정의 ----------
@@ -92,38 +93,38 @@ function mcpName(n) {
   return m ? `${m[1]} · ${m[2]}` : n;
 }
 const T = {
-  Bash: { ic: 'bash', nm: '명령', dt: (i) => i.description ? i.description : i.command, plain: (i) => !!i.description },
-  BashOutput: { ic: 'bash', nm: '명령 출력', dt: (i) => i.bash_id || '' },
-  KillShell: { ic: 'bash', nm: '명령 멈춤', dt: (i) => i.shell_id || '' },
-  Read: { ic: 'read', nm: '읽기', dt: (i) => rel(i.file_path) + (i.offset ? ` :${i.offset}` : '') },
-  Edit: { ic: 'edit', nm: '고치기', dt: (i) => rel(i.file_path) },
-  MultiEdit: { ic: 'edit', nm: '고치기', dt: (i) => rel(i.file_path) },
-  Write: { ic: 'file', nm: '쓰기', dt: (i) => rel(i.file_path) },
-  NotebookEdit: { ic: 'edit', nm: '노트북', dt: (i) => rel(i.notebook_path) },
-  Grep: { ic: 'search', nm: '찾기', dt: (i) => i.pattern + (i.path ? '  ' + rel(i.path) : '') },
-  Glob: { ic: 'search', nm: '파일 찾기', dt: (i) => i.pattern },
-  LS: { ic: 'folder', nm: '목록', dt: (i) => rel(i.path) },
-  WebSearch: { ic: 'web', nm: '웹 검색', dt: (i) => i.query, plain: () => true },
-  WebFetch: { ic: 'web', nm: '웹 읽기', dt: (i) => i.url },
-  Task: { ic: 'bot', nm: '하위 에이전트', dt: (i) => i.description || '', plain: () => true },
-  Agent: { ic: 'bot', nm: '하위 에이전트', dt: (i) => i.description || '', plain: () => true },
-  TodoWrite: { ic: 'list', nm: '할 일', dt: (i) => { const t = i.todos || []; return `${t.filter((x) => x.status === 'completed').length}/${t.length} 완료`; }, plain: () => true },
-  AskUserQuestion: { ic: 'question', nm: '질문', dt: (i) => ((i.questions || [])[0] || {}).question || '', plain: () => true },
-  ExitPlanMode: { ic: 'plan', nm: '계획 제출', dt: () => '', plain: () => true },
-  EnterPlanMode: { ic: 'plan', nm: '계획 모드', dt: () => '', plain: () => true },
-  Skill: { ic: 'sparkle', nm: '스킬', dt: (i) => i.skill || i.name || '' },
-  ToolSearch: { ic: 'search', nm: '도구 찾기', dt: (i) => i.query || '' },
-  Monitor: { ic: 'clock', nm: '지켜보기', dt: (i) => i.description || i.command || '', plain: (i) => !!i.description },
+  Bash: { ic: 'bash', nm: t('명령'), dt: (i) => i.description ? i.description : i.command, plain: (i) => !!i.description },
+  BashOutput: { ic: 'bash', nm: t('명령 출력'), dt: (i) => i.bash_id || '' },
+  KillShell: { ic: 'bash', nm: t('명령 멈춤'), dt: (i) => i.shell_id || '' },
+  Read: { ic: 'read', nm: L('읽기', 'Read'), dt: (i) => rel(i.file_path) + (i.offset ? ` :${i.offset}` : '') },
+  Edit: { ic: 'edit', nm: t('고치기'), dt: (i) => rel(i.file_path) },
+  MultiEdit: { ic: 'edit', nm: t('고치기'), dt: (i) => rel(i.file_path) },
+  Write: { ic: 'file', nm: t('쓰기'), dt: (i) => rel(i.file_path) },
+  NotebookEdit: { ic: 'edit', nm: t('노트북'), dt: (i) => rel(i.notebook_path) },
+  Grep: { ic: 'search', nm: t('찾기'), dt: (i) => i.pattern + (i.path ? '  ' + rel(i.path) : '') },
+  Glob: { ic: 'search', nm: t('파일 찾기'), dt: (i) => i.pattern },
+  LS: { ic: 'folder', nm: t('목록'), dt: (i) => rel(i.path) },
+  WebSearch: { ic: 'web', nm: t('웹 검색'), dt: (i) => i.query, plain: () => true },
+  WebFetch: { ic: 'web', nm: t('웹 읽기'), dt: (i) => i.url },
+  Task: { ic: 'bot', nm: t('하위 에이전트'), dt: (i) => i.description || '', plain: () => true },
+  Agent: { ic: 'bot', nm: t('하위 에이전트'), dt: (i) => i.description || '', plain: () => true },
+  TodoWrite: { ic: 'list', nm: t('할 일'), dt: (i) => { const td = i.todos || []; return t('{0}/{1} 완료', td.filter((x) => x.status === 'completed').length, td.length); }, plain: () => true },
+  AskUserQuestion: { ic: 'question', nm: t('질문'), dt: (i) => ((i.questions || [])[0] || {}).question || '', plain: () => true },
+  ExitPlanMode: { ic: 'plan', nm: t('계획 제출'), dt: () => '', plain: () => true },
+  EnterPlanMode: { ic: 'plan', nm: t('계획 모드'), dt: () => '', plain: () => true },
+  Skill: { ic: 'sparkle', nm: t('스킬'), dt: (i) => i.skill || i.name || '' },
+  ToolSearch: { ic: 'search', nm: t('도구 찾기'), dt: (i) => i.query || '' },
+  Monitor: { ic: 'clock', nm: t('지켜보기'), dt: (i) => i.description || i.command || '', plain: (i) => !!i.description },
 };
 function def(name) {
   if (T[name]) return T[name];
   if (name && name.startsWith('mcp__')) return { ic: 'plug', nm: mcpName(name), dt: (i) => { const v = Object.values(i || {}).find((x) => typeof x === 'string'); return v || ''; } };
-  return { ic: 'zap', nm: name || '도구', dt: (i) => { const v = Object.values(i || {}).find((x) => typeof x === 'string'); return v || ''; } };
+  return { ic: 'zap', nm: name || t('도구'), dt: (i) => { const v = Object.values(i || {}).find((x) => typeof x === 'string'); return v || ''; } };
 }
 
 export function todoList(todos) {
-  return h('div.todo', (todos || []).map((t) => h('div.it.' + (t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'doing' : 'todo'),
-    h('span.bx', t.status === 'completed' ? icon('check') : null), h('span', t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content))));
+  return h('div.todo', (todos || []).map((td) => h('div.it.' + (td.status === 'completed' ? 'done' : td.status === 'in_progress' ? 'doing' : 'todo'),
+    h('span.bx', td.status === 'completed' ? icon('check') : null), h('span', td.status === 'in_progress' && td.activeForm ? td.activeForm : td.content))));
 }
 
 /** 도구 카드. 반환: {el, setResult(res), addSub(block)} */
@@ -167,7 +168,7 @@ export function toolCard(b, ctx = {}) {
   } else if (name === 'AskUserQuestion') {
     for (const q of inp.questions || []) body.appendChild(h('div', h('b', q.question), h('div.muted', (q.options || []).map((o) => o.label).join(' · '))));
   } else if (name === 'Task' || name === 'Agent') {
-    body.appendChild(h('div.lbl', '지시'));
+    body.appendChild(h('div.lbl', L('지시', 'Instructions')));
     body.appendChild(renderMd(inp.prompt || '', ctx));
     subs = h('div.sub-steps');
     el.insertBefore(subs, body);
@@ -197,24 +198,24 @@ export function toolCard(b, ctx = {}) {
     if (name === 'TodoWrite' || name === 'ExitPlanMode' && !isErr) return;
     if (name === 'Edit' || name === 'MultiEdit' || name === 'Write') { if (isErr) body.appendChild(pre(txt)); return; }
     if (name === 'Task' || name === 'Agent') {
-      body.appendChild(h('div.lbl', '결과'));
+      body.appendChild(h('div.lbl', t('결과')));
       body.appendChild(renderMd(txt, ctx));
       if (subs) subs.hidden = true;
       return;
     }
     if (name === 'AskUserQuestion') {
-      body.appendChild(h('div.lbl', '답'));
+      body.appendChild(h('div.lbl', t('답')));
       const pairs = [...txt.matchAll(/"([^"]+)"="([^"]*)"/g)];
       body.appendChild(pairs.length ? h('div', pairs.map((m) => h('div', h('span.muted', m[1] + ' → '), h('b', m[2])))) : h('div', txt));
       if (!isErr && pairs.length) statEl.replaceWith(statEl = h('span.stat', pairs.map((m) => m[2]).join(', ')));
       return;
     }
     if (txt) {
-      if (name !== 'Bash') body.appendChild(h('div.lbl', '결과'));
+      if (name !== 'Bash') body.appendChild(h('div.lbl', t('결과')));
       body.appendChild(pre(txt));
     }
     for (const c of imgs) body.appendChild(imgEl(c));
-    if (!txt && !imgs.length && name === 'Bash') body.appendChild(h('div.muted', '(출력 없음)'));
+    if (!txt && !imgs.length && name === 'Bash') body.appendChild(h('div.muted', t('(출력 없음)')));
   }
 
   function addSub(sb) {
@@ -235,14 +236,14 @@ export function toolCard(b, ctx = {}) {
 /** 스트리밍 중 아직 입력이 다 안 온 도구 자리 */
 export function partialTool(name) {
   const d = def(name);
-  const n = h('span.dt.plain', '준비 중…');
+  const n = h('span.dt.plain', t('준비 중…'));
   const el = h('div.tool.partial', h('div.tool-h', h('span.ic', icon(d.ic)), h('span.nm', d.nm), n, h('span.res', h('span.spin'))));
-  return { el, setN: (k) => { n.textContent = `입력 만드는 중… ${size(k)}`; } };
+  return { el, setN: (k) => { n.textContent = t('입력 만드는 중… {0}', size(k)); } };
 }
 
 export function thinkingEl(text, live) {
   const tx = h('div.tx', text || '');
-  const lbl = h('span', live ? '생각 중…' : '생각');
+  const lbl = h('span', live ? t('생각 중…') : t('생각'));
   const el = h('details.thinking', h('summary', icon('brain'), lbl), tx);
-  return { el, add: (t) => { tx.textContent += t; }, setLabel: (t) => { lbl.textContent = t; } };
+  return { el, add: (s) => { tx.textContent += s; }, setLabel: (s) => { lbl.textContent = s; } };
 }

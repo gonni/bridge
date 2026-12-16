@@ -220,6 +220,23 @@ processes as stale; applying stops idle ones and the rest after their turn (`rel
   Weight = (input + cache write × 1.25 + cache read × 0.1 + output × 5) × model factor (Haiku 0.2, Sonnet 0.6); non-Claude
   models are skipped. It is an estimate for ranking and share, refreshed every two minutes.
 
+## Interface language
+
+- **Browser.** Korean is the source text. `web/js/i18n.js` exports `t(ko, …args)` (looks the Korean string up in the
+  English dictionary, `{0}` placeholders), `tn(n, ko, one, many)` for plurals and `L(ko, en)` for short words whose English
+  depends on context. Dictionaries live per module in `web/js/lang/en/<module>.js` and are merged by `lang/en/index.js`.
+  The language comes from `<html data-lang>`, which the server fills in from the `lang` setting; changing it reloads the page.
+- **Server.** `server/i18n.py`: `tr()` translates error and notification text through `server/i18n_en.py` (`{}` matches any
+  fragment, fragments are translated recursively, results are memoised). It is applied to JSON `error` fields, SSE event
+  text, session activity and exit reasons, the GPU verdict and the persona chart labels. Things the browser compares carry
+  a language-neutral `why` code instead of relying on the text.
+- **Local model.** In English mode every local-model call gets a language rule appended to both the system prompt and the
+  user message, so titles, summaries, task-map edits and progress reports come back in English. Prompts themselves stay in
+  Korean.
+- `tools/i18n_check.mjs` flags Korean literals that are not wrapped, missing dictionary keys, placeholder mismatches and
+  Hangul left in English values. Lines that must stay Korean (text sent to the model, patterns that parse server text)
+  carry `// i18n-ok`.
+
 ## GPU panel
 
 The browser may be anywhere, so the server polls the GPU box's two APIs itself (2-second cache), merges them into one
@@ -245,9 +262,10 @@ server/
   mcpman.py                                             MCP servers: read Claude Code config, edit via the CLI, connection test
   tasks.py  tasksync.py  taskapi.py  taskconv.py        task map board, automation, API, transcript reader
   gpu2.py  qwenuse.py                                   GPU box client, local-model daily usage
+  i18n.py  i18n_en.py                                   interface language, server-message dictionary
   config.py                                             settings
 web/             index.html, js/ (ES modules), css/, vendor/ (xterm, marked, highlight.js, DOMPurify)
 bin/             bridge (admin CLI), tb (task map CLI)
-tools/           mock_gpu.py
+tools/           mock_gpu.py (`--lang en` for English job text), i18n_check.mjs
 tests/           end-to-end tests that start their own server
 ```

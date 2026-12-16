@@ -76,6 +76,8 @@ LINK_DOMAIN = os.environ.get("BRIDGE_LINK_DOMAIN", "").strip().lower()
 PATH_STRIP = os.environ.get("BRIDGE_PATH_STRIP", "")
 # 로그인 창의 숨은 사용자 이름 칸(비밀번호 관리자가 항목을 구분하는 값)
 LOGIN_NAME = os.environ.get("BRIDGE_LOGIN_NAME", "bridge")
+USAGE_KNOWN_ONLY = os.environ.get("BRIDGE_USAGE_KNOWN_ONLY") == "1"   # 시연·공유 화면용: 5시간 사용처·개발 서버 목록에 Bridge 프로젝트 폴더만
+LANG = "en" if os.environ.get("BRIDGE_LANG", "ko").lower().startswith("en") else "ko"   # 화면·로컬 모델 글의 기본 언어(설정에서 바꿈)
 
 # launchd로 돌 때만 plist가 넣어 준다(시험 서버는 비어 있음). Bridge 세션·웹 터미널 안에서 deploy_mac.sh restart 를 부르면
 # 바로 재시작하지 않고(그 턴이 자기 서버와 함께 죽는다) 이 파일만 남기고, 돌고 있는 턴이 없을 때 서버가 launchd로 다시 뜬다.

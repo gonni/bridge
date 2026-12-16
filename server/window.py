@@ -184,6 +184,7 @@ def compute(now=None):
                 s["cwd"] = c["cwd"]
         for k in [k for k in _files if k not in live]:
             _files.pop(k)
+    drop = []
     for s in sess.values():
         bs = store.session(s["sid"])
         p = None
@@ -191,6 +192,9 @@ def compute(now=None):
             p = store.project(bs["project"])
         if not p:
             p = by_folder.get(s["folder"])
+        if not p and config.USAGE_KNOWN_ONLY:   # Bridge 프로젝트 밖 대화는 빼고(합계에서도)
+            drop.append(s["sid"])
+            continue
         s["known"] = bool(bs)
         s["title"] = (bs or {}).get("title") or ""
         s["archived"] = bool((bs or {}).get("archived"))
@@ -203,6 +207,8 @@ def compute(now=None):
                                    "w": 0.0, "n": 0})
         pr["w"] += s["w"]
         pr["n"] += 1
+    for sid in drop:
+        total -= sess.pop(sid)["w"]
     util = ((runner.RATE.get("five_hour") or {}).get("utilization"))
     for d in list(sess.values()) + list(proj.values()):
         d["pct"] = round(100.0 * d["w"] / total, 1) if total else 0

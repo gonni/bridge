@@ -9,10 +9,18 @@
 //     - [대기] 하위 단계 {#b1}
 //   - [대기] 새로 적은 줄은 새 노드 ← 빌드 준비, 기획 정리
 // {#id}를 지우면 새 노드가 되고, 줄을 지우면 그 노드(와 하위)가 지워진다. 「← 앞 단계」는 같은 단계의 제목이나 #id.
+//
+// 화면 언어: 브라우저에서만 i18n.js를 부른다(node 시험에는 document가 없어 한국어 그대로).
+// Markdown의 상태 칸은 되읽는 형식이라 영어 화면에서는 상태 코드(todo·doing·blocked·done·drop)를 그대로 적는다 —
+// ALIAS가 한국어·영어 표기를 모두 받으므로 어느 언어로 쓴 텍스트든 되읽힌다.
+const I18N = typeof document !== 'undefined' ? await import('./i18n.js') : null;
+const t = I18N ? I18N.t : (s, ...a) => (a.length ? s.replace(/\{(\d+)\}/g, (m, i) => (a[i] !== undefined ? String(a[i]) : m)) : s);
+const EN_FMT = !!(I18N && I18N.EN_UI);
 
-export const STK = { todo: '대기', doing: '진행', blocked: '막힘', done: '완료', drop: '보류' };
-const ALIAS = { 대기: 'todo', 진행: 'doing', 막힘: 'blocked', 완료: 'done', 보류: 'drop', 취소: 'drop', 중단: 'drop',
-  대기중: 'todo', 진행중: 'doing', 끝: 'done', ' ': 'todo', '': 'todo', x: 'done', X: 'done',
+export const STK = { todo: '대기', doing: '진행', blocked: '막힘', done: '완료', drop: '보류' };   // i18n-ok — 텍스트 형식의 상태 표기(되읽음)
+const stWord = (s) => { const k = STK[s] ? s : 'todo'; return EN_FMT ? k : STK[k]; };
+const ALIAS = { 대기: 'todo', 진행: 'doing', 막힘: 'blocked', 완료: 'done', 보류: 'drop', 취소: 'drop', 중단: 'drop',   // i18n-ok — 읽는 쪽 표기
+  대기중: 'todo', 진행중: 'doing', 끝: 'done', ' ': 'todo', '': 'todo', x: 'done', X: 'done',   // i18n-ok
   todo: 'todo', doing: 'doing', blocked: 'blocked', done: 'done', drop: 'drop' };
 export const normStatus = (s) => (s == null ? null : ALIAS[String(s).trim()] ?? ALIAS[String(s).trim().toLowerCase()] ?? undefined);
 
@@ -34,14 +42,14 @@ function predLabel(board, id) {
 
 export function toMarkdown(board, rootId) {
   const r = board.nodes[rootId];
-  const out = [`# ${r.title} [${STK[shown(board, rootId)] || '대기'}] {#${r.id}}`];
+  const out = [`# ${r.title} [${stWord(shown(board, rootId))}] {#${r.id}}`];
   for (const l of (r.detail || '').split('\n').filter((x) => x.trim())) out.push('> ' + l);
   out.push('');
   const walk = (pid, depth) => {
     for (const n of kidsOf(board, pid)) {
       const pre = '  '.repeat(depth);
       const ps = predsOf(board, n.id).map((p) => predLabel(board, p));
-      out.push(`${pre}- [${STK[shown(board, n.id)] || '대기'}] ${n.title} {#${n.id}}${ps.length ? ' ← ' + ps.join(', ') : ''}`);
+      out.push(`${pre}- [${stWord(shown(board, n.id))}] ${n.title} {#${n.id}}${ps.length ? ' ← ' + ps.join(', ') : ''}`);
       for (const l of (n.detail || '').split('\n').filter((x) => x.trim())) out.push(`${pre}  > ${l}`);
       walk(n.id, depth + 1);
     }
@@ -65,7 +73,7 @@ export function toJSON(board, rootId) {
 // ---------------------------------------------------------------- 텍스트 → 나무
 
 class TextError extends Error {}
-const fail = (line, msg) => { throw new TextError(line ? `${line}번째 줄: ${msg}` : msg); };
+const fail = (line, msg) => { throw new TextError(line ? t('{0}번째 줄: {1}', line, msg) : msg); };
 
 function parseHead(s, line) {
   // 「[상태] 제목 {#id} ← 앞, 앞」 — 상태·id는 앞뒤 어디에 있어도 받는다
@@ -78,13 +86,13 @@ function parseHead(s, line) {
   }
   let id = null, status = null;
   body = body.replace(/\{#([\w-]+)\}/, (_, x) => { id = x; return ''; });
-  body = body.replace(/\[([^\]]{0,6})\]/, (m, x) => {
+  body = body.replace(/\[([^\]]{0,7})\]/, (m, x) => {   // 7자 = 영어 상태 코드 「blocked」까지
     const st = normStatus(x);
     if (st === undefined) return m;   // 제목 안의 대괄호
     status = st; return '';
   });
   const title = body.replace(/\s+/g, ' ').trim();
-  if (!title) fail(line, '제목이 비었습니다');
+  if (!title) fail(line, t('제목이 비었습니다'));
   return { id, status, title, after };
 }
 
@@ -100,13 +108,13 @@ export function parseMarkdown(text) {
     if (!raw.trim() || /^\s*<!--.*-->\s*$/.test(raw)) return;
     let m;
     if ((m = raw.match(/^#\s+(.*)$/))) {
-      if (root || items.length) fail(ln, '# 줄(업무 제목)은 맨 처음에 한 번만');
+      if (root || items.length) fail(ln, t('# 줄(업무 제목)은 맨 처음에 한 번만'));
       root = { ...parseHead(m[1], ln), detail: [], line: ln };
       last = root;
       return;
     }
     if ((m = raw.match(/^(\s*)>\s?(.*)$/))) {
-      if (!last) fail(ln, '> 설명 앞에 노드 줄이 없습니다');
+      if (!last) fail(ln, t('> 설명 앞에 노드 줄이 없습니다'));
       last.detail.push(m[2]);
       return;
     }
@@ -119,7 +127,7 @@ export function parseMarkdown(text) {
       last = it;
       return;
     }
-    fail(ln, '알 수 없는 줄입니다(「- 」로 시작하는 노드, 「> 」 설명, 맨 위 「# 」 제목만)');
+    fail(ln, t('알 수 없는 줄입니다(「- 」로 시작하는 노드, 「> 」 설명, 맨 위 「# 」 제목만)'));
   });
   for (const x of [root, ...items]) if (x) x.detail = x.detail.join('\n').trim();
   return { root, items };
@@ -128,22 +136,22 @@ export function parseMarkdown(text) {
 /** JSON → parseMarkdown과 같은 모양 */
 export function parseJSON(text) {
   let d;
-  try { d = JSON.parse(text); } catch (e) { fail(0, 'JSON 문법 오류 — ' + e.message); }
-  if (!d || typeof d !== 'object' || Array.isArray(d)) fail(0, '맨 위는 업무 하나의 객체여야 합니다');
+  try { d = JSON.parse(text); } catch (e) { fail(0, t('JSON 문법 오류 — {0}', e.message)); }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) fail(0, t('맨 위는 업무 하나의 객체여야 합니다'));
   const items = [];
   const st = (v, where) => {
     if (v == null) return null;
     const s = normStatus(v);
-    if (s === undefined) fail(0, `${where}: 모르는 상태 「${v}」 (todo·doing·blocked·done·drop)`);
+    if (s === undefined) fail(0, t('{0}: 모르는 상태 「{1}」 (todo·doing·blocked·done·drop)', where, v));
     return s;
   };
   const walk = (arr, parent) => {
     if (arr == null) return;
-    if (!Array.isArray(arr)) fail(0, 'children은 배열이어야 합니다');
+    if (!Array.isArray(arr)) fail(0, t('children은 배열이어야 합니다'));
     for (const c of arr) {
-      if (!c || typeof c !== 'object') fail(0, 'children 항목은 객체여야 합니다');
+      if (!c || typeof c !== 'object') fail(0, t('children 항목은 객체여야 합니다'));
       const title = String(c.title ?? '').trim();
-      if (!title) fail(0, `제목 없는 항목이 있습니다${c.id ? ' (' + c.id + ')' : ''}`);
+      if (!title) fail(0, t('제목 없는 항목이 있습니다') + (c.id ? ' (' + c.id + ')' : ''));
       const it = { id: c.id ? String(c.id) : null, title, status: st(c.status, title), detail: String(c.detail ?? '').trim(),
         after: (Array.isArray(c.after) ? c.after : c.after ? [c.after] : []).map((x) => String(x).replace(/^#/, '')), parent, line: 0 };
       items.push(it);
@@ -151,8 +159,8 @@ export function parseJSON(text) {
     }
   };
   const title = String(d.title ?? '').trim();
-  const root = { id: d.id ? String(d.id) : null, title, status: st(d.status, '업무'), detail: String(d.detail ?? '').trim(), line: 0 };
-  if (!title) fail(0, '업무 제목(title)이 비었습니다');
+  const root = { id: d.id ? String(d.id) : null, title, status: st(d.status, I18N && I18N.EN_UI ? 'Task' : '업무'), detail: String(d.detail ?? '').trim(), line: 0 };   // i18n-ok
+  if (!title) fail(0, t('업무 제목(title)이 비었습니다'));
   walk(d.children, null);
   return { root, items };
 }
@@ -172,7 +180,7 @@ export function diff(board, rootId, parsed) {
 
   // 맨 위 업무
   if (root) {
-    if (root.id && root.id !== rootId) fail(root.line, `맨 위 업무 id가 다릅니다(${root.id} — 이 화면은 ${rootId})`);
+    if (root.id && root.id !== rootId) fail(root.line, t('맨 위 업무 id가 다릅니다({0} — 이 화면은 {1})', root.id, rootId));
     const r = board.nodes[rootId];
     const up = {};
     if (root.title !== r.title) up.title = root.title;
@@ -186,9 +194,9 @@ export function diff(board, rootId, parsed) {
   let nNew = 0;
   for (const it of items) {
     if (it.id) {
-      if (it.id === rootId) fail(it.line, '맨 위 업무 자신을 하위에 둘 수 없습니다');
-      if (!old.has(it.id)) fail(it.line, `이 업무 아래에 없는 id: #${it.id} (새 노드면 {#…}를 지우세요)`);
-      if (seen.has(it.id)) fail(it.line, `같은 id가 두 번 나옵니다: #${it.id}`);
+      if (it.id === rootId) fail(it.line, t('맨 위 업무 자신을 하위에 둘 수 없습니다'));
+      if (!old.has(it.id)) fail(it.line, t('이 업무 아래에 없는 id: #{0} (새 노드면 {#…}를 지우세요)', it.id));
+      if (seen.has(it.id)) fail(it.line, t('같은 id가 두 번 나옵니다: #{0}', it.id));
       seen.add(it.id);
       it.key = it.id;
       it.isNew = false;
@@ -209,9 +217,9 @@ export function diff(board, rootId, parsed) {
       const group = sibs.get(parentKey(it)) || [];
       let hit = group.filter((s) => s.id === ref);
       if (!hit.length) hit = group.filter((s) => s.title === a);
-      if (!hit.length) fail(it.line, `앞 단계 「${a}」를 같은 단계에서 찾지 못했습니다`);
-      if (hit.length > 1) fail(it.line, `앞 단계 「${a}」가 여럿입니다 — #id로 적어 주세요`);
-      if (hit[0] === it) fail(it.line, '자기 자신을 앞 단계로 둘 수 없습니다');
+      if (!hit.length) fail(it.line, t('앞 단계 「{0}」를 같은 단계에서 찾지 못했습니다', a));
+      if (hit.length > 1) fail(it.line, t('앞 단계 「{0}」가 여럿입니다 — #id로 적어 주세요', a));
+      if (hit[0] === it) fail(it.line, t('자기 자신을 앞 단계로 둘 수 없습니다'));
       newEdges.add(hit[0].key + '\u0000' + it.key);
     }
   }
@@ -340,10 +348,10 @@ export function applyOps(board, ops) {
     return false;
   };
   const addEdge = (a, b) => {
-    if (!nodes[a] || !nodes[b]) throw new TextError(`없는 노드 연결: ${a} → ${b}`);
-    if ((nodes[a].parent ?? null) !== (nodes[b].parent ?? null)) throw new TextError(`연결선은 같은 단계끼리만: ${nodes[a].title} → ${nodes[b].title}`);
+    if (!nodes[a] || !nodes[b]) throw new TextError(t('없는 노드 연결: {0} → {1}', a, b));
+    if ((nodes[a].parent ?? null) !== (nodes[b].parent ?? null)) throw new TextError(t('연결선은 같은 단계끼리만: {0} → {1}', nodes[a].title, nodes[b].title));
     if (edges.some((e) => e.from === a && e.to === b)) return;
-    if (reach(b, a)) throw new TextError(`순환이 생깁니다: ${nodes[a].title} → ${nodes[b].title}`);
+    if (reach(b, a)) throw new TextError(t('순환이 생깁니다: {0} → {1}', nodes[a].title, nodes[b].title));
     edges.push({ from: a, to: b });
   };
   const changed = new Set();
@@ -361,7 +369,7 @@ export function applyOps(board, ops) {
     const n = nodes[id];
     if (op.op === 'edge') { addEdge(rid(op.from), rid(op.to)); changed.add(rid(op.to)); }
     else if (op.op === 'unedge') { edges = edges.filter((e) => !(e.from === rid(op.from) && e.to === rid(op.to))); changed.add(rid(op.to)); }
-    else if (!n) throw new TextError('없는 노드: ' + op.id);
+    else if (!n) throw new TextError(t('없는 노드: {0}', op.id));
     else if (op.op === 'update' || op.op === 'status') {
       for (const f of ['title', 'detail', 'status']) if (op[f] != null) n[f] = op[f];
       changed.add(id);
@@ -432,8 +440,10 @@ export function parseText(fmt, text) {
 }
 
 export function describe(counts) {
-  const L = { add: '추가', update: '고침', status: '상태', move: '옮김', flow: '흐름 자리 바꿈', remove: '지움', edge: '연결', unedge: '연결 끊음', reorder: '순서' };
-  return Object.entries(counts).filter(([, v]) => v).map(([k, v]) => `${L[k]} ${v}`).join(' · ');
+  // 「이름 수」 한 덩어리를 열쇠로 — 짧은 낱말(추가·연결…)은 다른 화면의 단추 이름과 겹친다
+  const L = { add: (v) => t('추가 {0}', v), update: (v) => t('고침 {0}', v), status: (v) => t('상태 {0}', v), move: (v) => t('옮김 {0}', v),
+    flow: (v) => t('흐름 자리 바꿈 {0}', v), remove: (v) => t('지움 {0}', v), edge: (v) => t('연결 {0}', v), unedge: (v) => t('연결 끊음 {0}', v), reorder: (v) => t('순서 {0}', v) };
+  return Object.entries(counts).filter(([, v]) => v).map(([k, v]) => L[k](v)).join(' · ');
 }
 
 export { TextError };

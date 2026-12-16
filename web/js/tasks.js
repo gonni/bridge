@@ -4,13 +4,16 @@
 import { h, icon, api, ago, toast, toastErr, confirmDlg, modal, LS, narrow } from './util.js';
 import { S, on, emit } from './state.js';
 import * as TX from './tasktext.js';
+import { t, tn, L } from './i18n.js';
 
 const ST = ['todo', 'doing', 'blocked', 'done', 'drop'];
-const STK = { todo: '대기', doing: '진행', blocked: '막힘', done: '완료', drop: '보류' };
+// 상태 이름은 짧은 낱말이라 다른 화면 사전과 겹치지 않게 L()로 직접 고른다
+const STK = { todo: L('대기', 'To do'), doing: L('진행', 'Doing'), blocked: L('막힘', 'Blocked'), done: L('완료', 'Done'), drop: L('보류', 'Dropped') };
 const LEAF_W = 210, LEAF_H = 74, HEAD = 40, PAD = 16, MIN_GW = 330, GX = 56, GY = 18, PACK_GAP = 28;
-const JOB_KO = { queued: '줄 섬', running: '분석 중', applied: '적용함', ready: '검토 대기', nochange: '바뀐 것 없음', error: '실패',
-  reverted: '되돌림', dismissed: '덮음', linked: '연결함', created: '새 업무', ignored: '관리 안 함', skipped: '건너뜀' };
-const KIND_KO = { sync: '진행 동기화', build: '그래프 짜기', place: '자리 정하기', prompt: '프롬프트' };
+const JOB_KO = { queued: L('줄 섬', 'Queued'), running: L('분석 중', 'Analyzing'), applied: L('적용함', 'Applied'), ready: L('검토 대기', 'Awaiting review'),
+  nochange: L('바뀐 것 없음', 'No changes'), error: L('실패', 'Failed'), reverted: L('되돌림', 'Reverted'), dismissed: L('덮음', 'Dismissed'),
+  linked: L('연결함', 'Linked'), created: L('새 업무', 'New task'), ignored: L('관리 안 함', 'Not tracked'), skipped: L('건너뜀', 'Skipped') };
+const KIND_KO = { sync: L('진행 동기화', 'Progress sync'), build: L('그래프 짜기', 'Graph build'), place: L('자리 정하기', 'Placement'), prompt: L('프롬프트', 'Prompt') };
 
 export const T = { sideOpen: LS.get('tasks.side', false), board: null, rev: -1, fh: '', view: null, sel: null, depth: LS.get('tasks.depth', 1),
   tf: { x: 40, y: 40, k: 1 }, fitNext: true, layout: null, rects: {}, meta: {}, page: null,
@@ -64,10 +67,10 @@ function onJob(j) {
   if (!['applied', 'ready', 'linked', 'created', 'error'].includes(j.state)) return;
   const title = j.title || (T.board && T.board.nodes[j.node] && T.board.nodes[j.node].title) || '';
   if (j.state === 'nochange' || (j.state === 'applied' && !j.n_applied && j.trigger === 'turn')) return;   // 조용히
-  const txt = j.state === 'ready' ? `업무 지도 · 「${title}」 변경안 ${j.n_ops}건 — 검토 대기`
-    : j.state === 'applied' ? `업무 지도 · 「${title}」 ${KIND_KO[j.kind]} ${j.n_applied || 0}건 반영`
-      : j.state === 'error' ? `업무 지도 · ${KIND_KO[j.kind]} 실패: ${j.error || ''}` : `업무 지도 · ${j.summary || ''}`;
-  toast(txt, { ms: 7000, err: j.state === 'error', action: j.node ? { label: '보기', fn: () => j.state === 'ready' || j.state === 'error' ? openJob(j.id) : A.openTasks(T.board.nodes[j.node]?.parent ?? null, false, j.node) } : null });
+  const txt = j.state === 'ready' ? t('업무 지도 · 「{0}」 변경안 {1}건 — 검토 대기', title, j.n_ops)
+    : j.state === 'applied' ? t('업무 지도 · 「{0}」 {1} {2}건 반영', title, KIND_KO[j.kind], j.n_applied || 0)
+      : j.state === 'error' ? t('업무 지도 · {0} 실패: {1}', KIND_KO[j.kind], j.error || '') : t('업무 지도 · {0}', j.summary || '');
+  toast(txt, { ms: 7000, err: j.state === 'error', action: j.node ? { label: t('보기'), fn: () => j.state === 'ready' || j.state === 'error' ? openJob(j.id) : A.openTasks(T.board.nodes[j.node]?.parent ?? null, false, j.node) } : null });
 }
 
 // ======================================================================== 트리 도우미
@@ -230,27 +233,32 @@ function drawLevel(L, ox, oy, g, rects, sel) {
   }
 }
 
+// 카드 표시(짧은 낱말 — 다른 화면 사전과 겹치지 않게 L())
+const B_NOW = L('지금', 'Now'), B_FRESH = L('새 대화', 'New chat');
+const LINKED_CHATS = t('연결된 대화');
 function badges(id) {
   const b = [];
   if ((T.board.busy || []).includes(id)) b.push('<b class="tk-badge busy">Qwen</b>');
-  if (isReady(id)) b.push('<b class="tk-badge ready">지금</b>');
-  if (T.board.fresh[id]) b.push('<b class="tk-badge fresh">새 대화</b>');
+  if (isReady(id)) b.push('<b class="tk-badge ready">' + B_NOW + '</b>');
+  if (T.board.fresh[id]) b.push('<b class="tk-badge fresh">' + B_FRESH + '</b>');
   return b.join('');
 }
 function leafCard(id, sel) {
   const n = N(id), a = AG(id), ses = (n.sessions || []).length;
+  const sub = a.children ? esc(t('하위 {0}/{1} ▸', a.done, a.leaves)) : '';
   return `<div xmlns="http://www.w3.org/1999/xhtml" class="tk-card st-${a.status}${sel ? ' sel' : ''}" title="${esc(n.title)}${n.detail ? '\n\n' + esc(n.detail) : ''}">
     <div class="bar"></div><div class="ttl">${esc(n.title)}</div>
     <div class="meta"><span class="tk-pill st-${a.status}">${STK[a.status]}</span>
-      ${a.children ? `<span>하위 ${a.done}/${a.leaves} ▸</span>` : ''}${ses ? `<span title="연결된 대화">💬${ses}</span>` : ''}${badges(id)}</div>
+      ${a.children ? `<span>${sub}</span>` : ''}${ses ? `<span title="${esc(LINKED_CHATS)}">💬${ses}</span>` : ''}${badges(id)}</div>
     ${a.children ? `<div class="tk-prog"><i style="width:${a.pct}%"></i></div>` : ''}</div>`;
 }
 function groupHead(id, sel) {
   const n = N(id), a = AG(id), ses = (n.sessions || []).length;
-  return `<div xmlns="http://www.w3.org/1999/xhtml" class="tk-ghead${sel ? ' sel' : ''}" title="두 번 눌러 들어가기">
+  const tip = t('두 번 눌러 들어가기');
+  return `<div xmlns="http://www.w3.org/1999/xhtml" class="tk-ghead${sel ? ' sel' : ''}" title="${esc(tip)}">
     <span class="tk-pill st-${a.status}">${STK[a.status]}</span><span class="gt">${esc(n.title)}</span>
     <div class="tk-prog gp"><i style="width:${a.pct}%"></i></div><span class="gn">${a.pct}% · ${a.done}/${a.leaves}</span>
-    ${ses ? `<span title="연결된 대화">💬${ses}</span>` : ''}${badges(id)}</div>`;
+    ${ses ? `<span title="${esc(LINKED_CHATS)}">💬${ses}</span>` : ''}${badges(id)}</div>`;
 }
 
 function newSvg(cls) {
@@ -269,7 +277,7 @@ function newSvg(cls) {
 export function showTasksPage(viewId) {
   if (!T.page) buildPage();
   if (viewId !== undefined && viewId !== T.view) { T.view = viewId; T.fitNext = true; }
-  A.showPage({ title: '업무 지도', crumbs: T.page.crumbs, tools: T.page.tools, body: T.page.root, onLeave: () => { T.page.active = false; } });
+  A.showPage({ title: t('업무 지도'), crumbs: T.page.crumbs, tools: T.page.tools, body: T.page.root, onLeave: () => { T.page.active = false; } });
   T.page.active = true;
   if (!T.board) loadBoard(true); else renderPage();
 }
@@ -279,29 +287,29 @@ function buildPage() {
   const { svg, world, g } = newSvg('tk-svg');
   const stage = h('div.tk-stage', svg,
     h('div.tk-zoom', h('button.btn.small', { onclick: () => zoomBy(1.2) }, '+'), h('button.btn.small', { onclick: () => zoomBy(1 / 1.2) }, '−'),
-      h('button.btn.small', { onclick: fit }, '맞춤')),
+      h('button.btn.small', { onclick: fit }, t('맞춤'))),
     h('div.tk-legend', ...ST.map((s) => h('span', h('i.tk-dot.st-' + s), STK[s])), h('span.sep'),
-      h('span', '→ 순차'), h('span', '세로로 나란히 = 병렬'), h('span.sep'),
-      h('span', h('b.tk-badge.ready', '지금'), '시작 가능'), h('span', h('b.tk-badge.fresh', '새 대화'), '동기화 전'), h('span', h('b.tk-badge.busy', 'Qwen'), '분석 중')));
-  const empty = h('div.tk-empty', { hidden: true }, h('p'), h('button.btn.primary', { onclick: () => addDialog({ parent: T.view }) }, '+ 추가'));
+      h('span', t('→ 순차')), h('span', t('세로로 나란히 = 병렬')), h('span.sep'),
+      h('span', h('b.tk-badge.ready', B_NOW), t('시작 가능')), h('span', h('b.tk-badge.fresh', B_FRESH), t('동기화 전')), h('span', h('b.tk-badge.busy', 'Qwen'), t('분석 중'))));
+  const empty = h('div.tk-empty', { hidden: true }, h('p'), h('button.btn.primary', { onclick: () => addDialog({ parent: T.view }) }, t('+ 추가')));
   const topics = h('div.tk-topics');
   const grid = h('div.tk-grid', { hidden: true });
   const dock = buildDock();
-  stage.append(empty, topics, grid, h('div.tk-pv-badge', '미리보기 · 텍스트대로 그린 모습(저장 전)'));
+  stage.append(empty, topics, grid, h('div.tk-pv-badge', t('미리보기 · 텍스트대로 그린 모습(저장 전)')));
   const side = h('div.tk-side');
   const text = buildText();
   // 주제 화면: 위 그래프 · 가운데 텍스트(JSON·Markdown) · 아래 프롬프트 (12-09 사용자 그림대로)
   const main = h('div.tk-main', stage, text.root, dock.root);
   const root = h('div.tk-page', main, side);
   const crumbs = h('div.tk-crumbs');
-  const depth = h('div.tk-seg', { title: '몇 단계 아래까지 펼쳐 볼지' }, [0, 1, 2].map((d) => h('button', { dataset: { d }, onclick: () => { T.depth = d; LS.set('tasks.depth', d); T.fitNext = true; renderPage(); } }, ['접기', '1단계', '2단계'][d])));
+  const depth = h('div.tk-seg', { title: t('몇 단계 아래까지 펼쳐 볼지') }, [0, 1, 2].map((d) => h('button', { dataset: { d }, onclick: () => { T.depth = d; LS.set('tasks.depth', d); T.fitNext = true; renderPage(); } }, [t('접기'), t('1단계'), t('2단계')][d])));
   const tools = h('div.tools', depth,
-    h('button.btn.small.primary', { onclick: () => addDialog({ parent: T.view }) }, icon('plus'), T.view ? '단계' : '업무'),
-    h('button.icon-btn.tk-text-btn', { title: '그래프를 텍스트(Markdown · JSON)로 보기·고치기', onclick: toggleText }, icon('file')),
-    h('button.icon-btn.tk-side-btn', { title: '요약 칸(진행·막힘·Qwen 작업) 열기/닫기', onclick: () => { const open = !(T.sideOpen || T.sel); T.sideOpen = open; T.sel = null; LS.set('tasks.side', open); renderPage(); } }, icon('panel')),
-    h('button.icon-btn', { title: '자동화 설정(Qwen)', onclick: settingsDlg }, icon('sparkle')),
-    h('button.icon-btn', { title: '변경 기록', onclick: historyDlg }, icon('clock')),
-    h('button.icon-btn', { title: '되돌리기 (⌘Z)', onclick: undo }, icon('refresh')));
+    h('button.btn.small.primary', { onclick: () => addDialog({ parent: T.view }) }, icon('plus'), T.view ? L('단계', 'Step') : L('업무', 'Task')),
+    h('button.icon-btn.tk-text-btn', { title: t('그래프를 텍스트(Markdown · JSON)로 보기·고치기'), onclick: toggleText }, icon('file')),
+    h('button.icon-btn.tk-side-btn', { title: t('요약 칸(진행·막힘·Qwen 작업) 열기/닫기'), onclick: () => { const open = !(T.sideOpen || T.sel); T.sideOpen = open; T.sel = null; LS.set('tasks.side', open); renderPage(); } }, icon('panel')),
+    h('button.icon-btn', { title: t('자동화 설정(Qwen)'), onclick: settingsDlg }, icon('sparkle')),
+    h('button.icon-btn', { title: t('변경 기록'), onclick: historyDlg }, icon('clock')),
+    h('button.icon-btn', { title: t('되돌리기 (⌘Z)'), onclick: undo }, icon('refresh')));
   T.page = { root, svg, world, g, stage, side, empty, crumbs, tools, depth, topics, grid, dock, text, active: false };
   wireStage();
   new ResizeObserver(() => { if (T.page.active) applyTf(); }).observe(stage);
@@ -312,11 +320,11 @@ function renderPage() {
   if (!P || !P.active || !T.board) return;
   // 머리줄
   const chain = T.view ? [...ancestors(T.view).reverse(), T.view] : [];
-  P.crumbs.replaceChildren(h('a' + (T.view ? '' : '.cur'), { onclick: () => A.openTasks(null) }, '전체'),
+  P.crumbs.replaceChildren(h('a' + (T.view ? '' : '.cur'), { onclick: () => A.openTasks(null) }, t('전체')),
     ...chain.map((id) => [h('span.sl', '›'), h('a' + (id === T.view ? '.cur' : ''), { onclick: () => A.openTasks(id) }, N(id).title)]));
   P.depth.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.d === T.depth));
   P.depth.hidden = !T.view;
-  P.tools.querySelector('.btn.primary').lastChild.textContent = T.view ? '단계' : '업무';
+  P.tools.querySelector('.btn.primary').lastChild.textContent = T.view ? L('단계', 'Step') : L('업무', 'Task');
   renderTopics();
   const overview = !T.view;
   P.stage.classList.toggle('overview', overview);
@@ -326,7 +334,7 @@ function renderPage() {
   if (overview) {
     renderGrid();
     P.empty.hidden = !!kids(null).length;
-    if (!P.empty.hidden) { P.empty.querySelector('p').textContent = '아직 업무가 없습니다.'; P.empty.querySelector('button').textContent = '+ 첫 업무 등록'; }
+    if (!P.empty.hidden) { P.empty.querySelector('p').textContent = t('아직 업무가 없습니다.'); P.empty.querySelector('button').textContent = t('+ 첫 업무 등록'); }
     renderSide();
     return;
   }
@@ -343,8 +351,8 @@ function renderPage() {
   const none = !kids(T.view).length;
   P.empty.hidden = !none;
   if (none) {
-    P.empty.querySelector('p').textContent = T.view ? `「${N(T.view).title}」에는 아직 하위 단계가 없습니다.` : '아직 업무가 없습니다.';
-    P.empty.querySelector('button').textContent = T.view ? '+ 하위 단계 추가' : '+ 첫 업무 등록';
+    P.empty.querySelector('p').textContent = T.view ? t('「{0}」에는 아직 하위 단계가 없습니다.', N(T.view).title) : t('아직 업무가 없습니다.');
+    P.empty.querySelector('button').textContent = T.view ? t('+ 하위 단계 추가') : t('+ 첫 업무 등록');
   }
   if (T.fitNext) { T.fitNext = false; requestAnimationFrame(fit); } else applyTf();
   renderSide();
@@ -362,10 +370,10 @@ function renderTopics() {
   const P = T.page, cur = topicOf(T.view);
   const chip = (id) => {
     const a = id && AG(id);
-    return h('button.tk-topic' + (cur === id ? '.on' : ''), { title: id ? pathOf(id) : '모든 주제', onclick: () => A.openTasks(id) },
-      id ? h('i.tk-dot.st-' + a.status) : icon('map'), id ? N(id).title : '전체',
+    return h('button.tk-topic' + (cur === id ? '.on' : ''), { title: id ? pathOf(id) : t('모든 주제'), onclick: () => A.openTasks(id) },
+      id ? h('i.tk-dot.st-' + a.status) : icon('map'), id ? N(id).title : t('전체'),
       id && a.leaves > 1 ? h('span.pct', a.pct + '%') : null,
-      id && T.board.fresh[id] ? h('i.tk-fresh-dot', { title: '동기화 전 새 대화' }) : null);
+      id && T.board.fresh[id] ? h('i.tk-fresh-dot', { title: t('동기화 전 새 대화') }) : null);
   };
   const keep = P.topics.scrollLeft;
   P.topics.replaceChildren(chip(null), topicList().map(chip));
@@ -401,27 +409,27 @@ function topicCard(id) {
   const busy = [id, ...descendants(id)].some((x) => (T.board.busy || []).includes(x));
   const pr = preds(id);
   const line = (cls, label, ids) => ids.length ? h('div.tk-tc-line.' + cls, h('b', label),
-    h('span', ids.slice(0, 3).map((x) => N(x).title).join(' · '), ids.length > 3 ? ` 외 ${ids.length - 3}` : '')) : null;
-  const strip = leaves.length > 1 ? h('div.tk-strip', { title: '단계(앞 → 뒤)' },
+    h('span', ids.slice(0, 3).map((x) => N(x).title).join(' · '), ids.length > 3 ? t(' 외 {0}', ids.length - 3) : '')) : null;
+  const strip = leaves.length > 1 ? h('div.tk-strip', { title: t('단계(앞 → 뒤)') },
     leaves.slice(0, 40).map((x) => h('i.st-' + N(x).status + (isReady(x) ? '.ready' : ''), { title: N(x).title + ' — ' + STK[N(x).status] }))) : null;
   const sel = T.sel && T.sel.type === 'node' && T.sel.id === id;
-  return h('div.tk-tc.st-' + a.status + (sel ? '.sel' : ''), { onclick: () => A.openTasks(id), title: '눌러서 이 주제의 그래프 보기' },
+  return h('div.tk-tc.st-' + a.status + (sel ? '.sel' : ''), { onclick: () => A.openTasks(id), title: t('눌러서 이 주제의 그래프 보기') },
     h('div.tk-tc-head', h('span.tk-pill.st-' + a.status, STK[a.status]), h('div.tk-tc-t', n.title),
-      h('button.icon-btn.sm', { title: '자세히(오른쪽 칸)', onclick: (e) => { e.stopPropagation(); select({ type: 'node', id }); } }, icon('more'))),
+      h('button.icon-btn.sm', { title: t('자세히(오른쪽 칸)'), onclick: (e) => { e.stopPropagation(); select({ type: 'node', id }); } }, icon('more'))),
     n.detail ? h('div.tk-tc-d', n.detail) : null,
-    a.children ? h('div.tk-tc-prog', h('div.tk-prog', h('i', { style: { width: a.pct + '%' } })), h('span', `${a.pct}% · ${a.done}/${a.leaves}단계`)) : null,
+    a.children ? h('div.tk-tc-prog', h('div.tk-prog', h('i', { style: { width: a.pct + '%' } })), h('span', t('{0}% · {1}/{2}단계', a.pct, a.done, a.leaves))) : null,
     strip,
-    line('blocked', '막힘', blocked), line('doing', '진행', doing), doing.length ? null : line('ready', '다음', ready),
-    pr.length ? h('div.tk-tc-line', h('b', '앞'), h('span', pr.map((x) => N(x).title).join(' · '))) : null,
-    h('div.tk-tc-foot', ses.size ? h('span', `💬 대화 ${ses.size}`) : h('span.faint', '연결된 대화 없음'),
-      fresh ? h('b.tk-badge.fresh', '새 대화') : null, busy ? h('b.tk-badge.busy', 'Qwen') : null,
+    line('blocked', STK.blocked, blocked), line('doing', STK.doing, doing), doing.length ? null : line('ready', L('다음', 'Next'), ready),
+    pr.length ? h('div.tk-tc-line', h('b', L('앞', 'After')), h('span', pr.map((x) => N(x).title).join(' · '))) : null,
+    h('div.tk-tc-foot', ses.size ? h('span', tn(ses.size, '💬 대화 {0}', '💬 {0} chat', '💬 {0} chats')) : h('span.faint', t('연결된 대화 없음')),
+      fresh ? h('b.tk-badge.fresh', B_FRESH) : null, busy ? h('b.tk-badge.busy', 'Qwen') : null,
       h('span.grow'), h('span.faint', ago(n.updated))));
 }
 
 function renderGrid() {
   const P = T.page, keep = P.grid.scrollTop;
   P.grid.replaceChildren(topicList().map(topicCard),
-    h('button.tk-tc.add', { onclick: () => addDialog({ parent: null }) }, icon('plus'), '새 업무 주제'));
+    h('button.tk-tc.add', { onclick: () => addDialog({ parent: null }) }, icon('plus'), t('새 업무 주제')));
   P.grid.scrollTop = keep;
 }
 
@@ -492,8 +500,8 @@ function wireStage() {
       const g = T.page.g.temp; g.textContent = '';
       g.appendChild(svgEl('path', { d: `M${drag.x0},${drag.y0} C${drag.x0 + 40},${drag.y0} ${x - 40},${y} ${x},${y}`, class: 'tk-temp' }));
       svg.querySelectorAll('.tk-card.conn-ok').forEach((c) => c.classList.remove('conn-ok'));
-      const t = document.elementFromPoint(e.clientX, e.clientY)?.closest('.tk-n');
-      if (t && t.dataset.id !== drag.from && N(t.dataset.id).parent === N(drag.from).parent) t.querySelector('.tk-card')?.classList.add('conn-ok');
+      const tg = document.elementFromPoint(e.clientX, e.clientY)?.closest('.tk-n');
+      if (tg && tg.dataset.id !== drag.from && N(tg.dataset.id).parent === N(drag.from).parent) tg.querySelector('.tk-card')?.classList.add('conn-ok');
     }
   });
   const end = async (e) => {
@@ -515,12 +523,12 @@ function wireStage() {
       return;
     }
     T.page.g.temp.textContent = '';
-    const t = document.elementFromPoint(e.clientX, e.clientY)?.closest('.tk-n, .tk-grp');
-    if (!t || t.dataset.id === d.from) return;
-    const to = t.dataset.id;
-    if (N(to).parent !== N(d.from).parent) return toast('연결선은 같은 단계(형제) 노드끼리만 이을 수 있습니다', { err: true });
+    const tg = document.elementFromPoint(e.clientX, e.clientY)?.closest('.tk-n, .tk-grp');
+    if (!tg || tg.dataset.id === d.from) return;
+    const to = tg.dataset.id;
+    if (N(to).parent !== N(d.from).parent) return toast(t('연결선은 같은 단계(형제) 노드끼리만 이을 수 있습니다'), { err: true });
     await ops([{ op: 'edge', from: d.from, to }]);
-    toast(`「${N(d.from).title}」 다음에 「${N(to).title}」`);
+    toast(t('「{0}」 다음에 「{1}」', N(d.from).title, N(to).title));
   };
   svg.addEventListener('pointerup', end);
   svg.addEventListener('pointercancel', (e) => { ptrs.delete(e.pointerId); drag = null; svg.classList.remove('panning', 'connecting'); T.page.g.temp.textContent = ''; });
@@ -541,7 +549,7 @@ function wireStage() {
 function select(sel) { T.sel = sel; renderPage(); }
 
 async function undo() {
-  try { await api('/api/tasks/undo', {}); await loadBoard(true); toast('되돌렸습니다'); } catch (e) { toastErr(e); }
+  try { await api('/api/tasks/undo', {}); await loadBoard(true); toast(t('되돌렸습니다')); } catch (e) { toastErr(e); }
 }
 
 // ======================================================================== 오른쪽 칸(가운데 화면 안)
@@ -553,7 +561,7 @@ function renderSide() {
   side.classList.toggle('open', open);
   T.page.tools.querySelector('.tk-side-btn').classList.toggle('on', open);
   if (!open) { side.replaceChildren(); return; }
-  const close = h('button.icon-btn.sm.tk-side-x', { title: '닫기', onclick: () => { T.sel = null; T.sideOpen = false; LS.set('tasks.side', false); renderPage(); } }, icon('x'));
+  const close = h('button.icon-btn.sm.tk-side-x', { title: t('닫기'), onclick: () => { T.sel = null; T.sideOpen = false; LS.set('tasks.side', false); renderPage(); } }, icon('x'));
   if (T.sel?.type === 'edge') side.replaceChildren(close, edgeSide());
   else if (T.sel?.type === 'node' && N(T.sel.id)) side.replaceChildren(close, nodeDetail(T.sel.id, { inPage: true }));
   else side.replaceChildren(close, overviewSide());
@@ -562,7 +570,7 @@ function renderSide() {
 
 function nodeItem(id) {
   return h('div.tk-item.click', { onclick: () => { const par = N(id).parent ?? null; if (!par) return A.openTasks(id); T.view = par; T.fitNext = true; select({ type: 'node', id }); A.openTasks(par, true); } },
-    h('div.grow', h('div.t', N(id).title), h('div.s', ancestors(id).reverse().map((a) => N(a).title).join(' › ') || '맨 위')),
+    h('div.grow', h('div.t', N(id).title), h('div.s', ancestors(id).reverse().map((a) => N(a).title).join(' › ') || t('맨 위'))),
     h('span.tk-pill.st-' + AG(id).status, STK[AG(id).status]));
 }
 
@@ -574,34 +582,34 @@ function overviewSide() {
   const blocked = all.filter((id) => N(id).status === 'blocked');
   const ready = T.board.ready.filter(inScope);
   const fresh = Object.keys(T.board.fresh).filter(inScope);
-  const sec = (t, ids, empty) => [h('h4', t, ids.length ? h('span.chip', ids.length) : null),
+  const sec = (ttl, ids, empty) => [h('h4', ttl, ids.length ? h('span.chip', ids.length) : null),
     ids.length ? h('div.tk-list', ids.slice(0, 30).map(nodeItem)) : h('div.tk-note', empty)];
   const st = T.board.settings || {};
   const jobsBox = h('div.tk-list');
   api('/api/tasks/jobs?n=' + (scope ? 60 : 10)).then((list) => {
     if (scope) list = list.filter((j) => j.node && scope.has(j.node)).slice(0, 10);
-    jobsBox.replaceChildren(list.length ? list.map(jobItem) : h('div.tk-note', '아직 없음'));
+    jobsBox.replaceChildren(list.length ? list.map(jobItem) : h('div.tk-note', t('아직 없음')));
   }).catch(() => { });
   return h('div.tk-pad',
-    h('h3', T.view ? N(T.view).title : '전체 업무'),
-    h('div.tk-note', '노드를 누르면 자세히 보고 고칩니다. 두 번 누르면 안으로 들어갑니다. 노드 오른쪽 끝 동그라미를 끌어 다른 노드에 놓으면 순차 연결입니다.'),
-    T.view ? h('div.tk-acts', { style: { marginTop: '8px' } }, h('button.btn.small', { onclick: () => select({ type: 'node', id: T.view }) }, '이 업무 편집')) : null,
-    h('div.tk-auto', icon('sparkle'), h('span', 'Qwen 자동화: ',
-      [st.auto_place && '새 대화 자리 정하기', st.auto_sync && '턴 끝 동기화', st.auto_build && '새 업무 그래프'].filter(Boolean).join(' · ') || '꺼짐',
-      st.auto_apply ? ' (바로 적용)' : ' (변경안 검토)'), h('a', { onclick: settingsDlg }, '설정')),
-    ...sec('진행 중', doing, '없음'), ...sec('막힘', blocked, '없음'),
-    ...sec('지금 시작할 수 있는 일', ready, '선행 단계가 끝난 대기 노드가 없습니다'),
-    ...sec('동기화 전 새 대화가 있는 업무', fresh, '없음'),
-    h('h4', '최근 Qwen 작업'), jobsBox);
+    h('h3', T.view ? N(T.view).title : t('전체 업무')),
+    h('div.tk-note', t('노드를 누르면 자세히 보고 고칩니다. 두 번 누르면 안으로 들어갑니다. 노드 오른쪽 끝 동그라미를 끌어 다른 노드에 놓으면 순차 연결입니다.')),
+    T.view ? h('div.tk-acts', { style: { marginTop: '8px' } }, h('button.btn.small', { onclick: () => select({ type: 'node', id: T.view }) }, t('이 업무 편집'))) : null,
+    h('div.tk-auto', icon('sparkle'), h('span', t('Qwen 자동화: '),
+      [st.auto_place && t('새 대화 자리 정하기'), st.auto_sync && t('턴 끝 동기화'), st.auto_build && t('새 업무 그래프')].filter(Boolean).join(' · ') || t('꺼짐'),
+      st.auto_apply ? t(' (바로 적용)') : t(' (변경안 검토)')), h('a', { onclick: settingsDlg }, t('설정'))),
+    ...sec(t('진행 중'), doing, t('없음')), ...sec(STK.blocked, blocked, t('없음')),
+    ...sec(t('지금 시작할 수 있는 일'), ready, t('선행 단계가 끝난 대기 노드가 없습니다')),
+    ...sec(t('동기화 전 새 대화가 있는 업무'), fresh, t('없음')),
+    h('h4', t('최근 Qwen 작업')), jobsBox);
 }
 
 function edgeSide() {
   const { from, to } = T.sel;
-  return h('div.tk-pad', h('h3', '연결선'),
-    h('p', `「${N(from).title}」이(가) 끝나야 「${N(to).title}」을(를) 시작합니다.`),
+  return h('div.tk-pad', h('h3', t('연결선')),
+    h('p', t('「{0}」이(가) 끝나야 「{1}」을(를) 시작합니다.', N(from).title, N(to).title)),
     h('div.tk-acts',
-      h('button.btn.small.danger', { onclick: async () => { await ops([{ op: 'unedge', from, to }]); select(null); } }, '연결 끊기 (Delete)'),
-      h('button.btn.small', { onclick: () => ops([{ op: 'unedge', from, to }, { op: 'edge', from: to, to: from }]) }, '방향 바꾸기')));
+      h('button.btn.small.danger', { onclick: async () => { await ops([{ op: 'unedge', from, to }]); select(null); } }, t('연결 끊기 (Delete)')),
+      h('button.btn.small', { onclick: () => ops([{ op: 'unedge', from, to }, { op: 'edge', from: to, to: from }]) }, t('방향 바꾸기'))));
 }
 
 // 노드 자세히 — 가운데 화면의 오른쪽 칸과 오른쪽 판 「업무」 탭이 함께 쓴다
@@ -611,64 +619,66 @@ export function nodeDetail(id, { inPage } = {}) {
   const pr = preds(id), sc = succs(id);
   const title = h('input.tk-title', { value: n.title, onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
     onblur: (e) => { const v = e.target.value.trim(); if (v && v !== n.title) ops([{ op: 'update', id, title: v }]); } });
-  const detail = h('textarea.tk-ta', { placeholder: '무엇을, 어디까지 하면 끝인지', onblur: (e) => { if (e.target.value !== (n.detail || '')) ops([{ op: 'update', id, detail: e.target.value }]); } }, n.detail || '');
-  const chip = (x, rm) => h('span.tk-chip', N(x).title, h('button.x', { title: '연결 끊기', onclick: () => ops([rm]) }, '×'));
+  const detail = h('textarea.tk-ta', { placeholder: t('무엇을, 어디까지 하면 끝인지'), onblur: (e) => { if (e.target.value !== (n.detail || '')) ops([{ op: 'update', id, detail: e.target.value }]); } }, n.detail || '');
+  const chip = (x, rm) => h('span.tk-chip', N(x).title, h('button.x', { title: t('연결 끊기'), onclick: () => ops([rm]) }, '×'));
   const sibSel = (onPick) => {
     const sib = kids(par).filter((s) => s.id !== id);
     if (!sib.length) return null;
-    return h('select.tk-sel', { onchange: (e) => { if (e.target.value) onPick(e.target.value); } }, h('option', { value: '' }, '+ 추가…'), sib.map((s) => h('option', { value: s.id }, s.title)));
+    return h('select.tk-sel', { onchange: (e) => { if (e.target.value) onPick(e.target.value); } }, h('option', { value: '' }, t('+ 추가…')), sib.map((s) => h('option', { value: s.id }, s.title)));
   };
   const sesBox = h('div.tk-list'), jobsBox = h('div.tk-list');
-  const logIn = h('input.tk-in', { placeholder: '한 일, 결정, 막힌 이유… (Enter)', onkeydown: (e) => {
+  const logIn = h('input.tk-in', { placeholder: t('한 일, 결정, 막힌 이유… (Enter)'), onkeydown: (e) => {
     if (e.key === 'Enter' && !e.isComposing && e.target.value.trim()) { ops([{ op: 'log', id, text: e.target.value.trim() }]); e.target.value = ''; } } });
   const el = h('div.tk-pad',
-    h('div.tk-path', h('a', { onclick: () => A.openTasks(null) }, '전체'), ancestors(id).reverse().map((p) => [' › ', h('a', { onclick: () => A.openTasks(p) }, N(p).title)])),
+    h('div.tk-path', h('a', { onclick: () => A.openTasks(null) }, t('전체')), ancestors(id).reverse().map((p) => [' › ', h('a', { onclick: () => A.openTasks(p) }, N(p).title)])),
     title,
     h('div.tk-st', ST.map((s) => h('button.btn.small.st-' + s + (n.status === s ? '.on' : ''), { onclick: () => ops([{ op: 'update', id, status: s }]) }, STK[s]))),
-    a.children ? [h('div.tk-note', `하위 ${a.children}개 · 잎 노드 ${a.done}/${a.leaves} 완료 (${a.pct}%) · 표시 상태 `, h('b', STK[a.status])),
+    a.children ? [h('div.tk-note', t('하위 {0}개 · 잎 노드 {1}/{2} 완료 ({3}%) · 표시 상태 ', a.children, a.done, a.leaves, a.pct), h('b', STK[a.status])),
       h('div.tk-prog', { style: { margin: '6px 0' } }, h('i', { style: { width: a.pct + '%' } }))] : null,
-    isReady(id) ? h('div.tk-note', h('b.tk-badge.ready', '지금'), ' 선행 단계가 모두 끝나 바로 시작할 수 있습니다.') : null,
-    h('h4', '설명'), detail,
-    h('h4', 'Qwen ', (T.board.busy || []).includes(id) ? h('span.chip.accent', '분석 중') : null),
+    isReady(id) ? h('div.tk-note', h('b.tk-badge.ready', B_NOW), t(' 선행 단계가 모두 끝나 바로 시작할 수 있습니다.')) : null,
+    h('h4', t('설명')), detail,
+    h('h4', 'Qwen ', (T.board.busy || []).includes(id) ? h('span.chip.accent', t('분석 중')) : null),
     h('div.tk-acts',
-      h('button.btn.small' + (T.board.fresh[id] ? '.primary' : ''), { title: '연결된 대화를 읽고 상태·기록·새 단계를 반영', onclick: () => runJob(id, 'sync') }, icon('refresh'), '진행 동기화'),
-      h('button.btn.small', { title: '설명·대화로 하위 단계를 짬', onclick: () => runJob(id, 'build') }, icon('sparkle'), '하위 그래프 짜기')),
+      h('button.btn.small' + (T.board.fresh[id] ? '.primary' : ''), { title: t('연결된 대화를 읽고 상태·기록·새 단계를 반영'), onclick: () => runJob(id, 'sync') }, icon('refresh'), t('진행 동기화')),
+      h('button.btn.small', { title: t('설명·대화로 하위 단계를 짬'), onclick: () => runJob(id, 'build') }, icon('sparkle'), t('하위 그래프 짜기'))),
     jobsBox,
-    h('h4', '노드 더하기'),
+    h('h4', t('노드 더하기')),
     h('div.tk-acts',
-      h('button.btn.small', { onclick: () => addDialog({ parent: id }) }, '+ 하위'),
-      h('button.btn.small', { title: '바로 다음(뒤 단계 사이에 끼움)', onclick: () => addDialog({ parent: par, after: [id], before: sc, pre: sc.map((s) => ({ op: 'unedge', from: id, to: s })), title: '다음 단계' }) }, '+ 다음'),
-      h('button.btn.small', { title: '같은 앞뒤를 갖는 병렬 단계', onclick: () => addDialog({ parent: par, after: pr, before: sc, title: '병렬 단계' }) }, '+ 병렬'),
-      h('button.btn.small', { onclick: () => addDialog({ parent: par, after: pr, before: [id], pre: pr.map((s) => ({ op: 'unedge', from: s, to: id })), title: '앞 단계' }) }, '+ 앞')),
-    h('h4', '순서'),
-    h('div.tk-note', '먼저 끝나야 하는 것'),
-    h('div.tk-chips', pr.map((x) => chip(x, { op: 'unedge', from: x, to: id })), pr.length ? null : h('span.tk-note', '없음 — 바로 시작 가능'), sibSel((v) => ops([{ op: 'edge', from: v, to: id }]))),
-    h('div.tk-note', { style: { marginTop: '6px' } }, '이것이 끝나야 하는 것'),
-    h('div.tk-chips', sc.map((x) => chip(x, { op: 'unedge', from: id, to: x })), sc.length ? null : h('span.tk-note', '없음'), sibSel((v) => ops([{ op: 'edge', from: id, to: v }]))),
-    h('h4', '연결된 대화 · 폴더'), sesBox,
+      h('button.btn.small', { onclick: () => addDialog({ parent: id }) }, t('+ 하위')),
+      h('button.btn.small', { title: t('바로 다음(뒤 단계 사이에 끼움)'), onclick: () => addDialog({ parent: par, after: [id], before: sc, pre: sc.map((s) => ({ op: 'unedge', from: id, to: s })), title: t('다음 단계') }) }, t('+ 다음')),
+      h('button.btn.small', { title: t('같은 앞뒤를 갖는 병렬 단계'), onclick: () => addDialog({ parent: par, after: pr, before: sc, title: t('병렬 단계') }) }, t('+ 병렬')),
+      h('button.btn.small', { onclick: () => addDialog({ parent: par, after: pr, before: [id], pre: pr.map((s) => ({ op: 'unedge', from: s, to: id })), title: t('앞 단계') }) }, t('+ 앞'))),
+    h('h4', t('순서')),
+    h('div.tk-note', t('먼저 끝나야 하는 것')),
+    h('div.tk-chips', pr.map((x) => chip(x, { op: 'unedge', from: x, to: id })), pr.length ? null : h('span.tk-note', t('없음 — 바로 시작 가능')), sibSel((v) => ops([{ op: 'edge', from: v, to: id }]))),
+    h('div.tk-note', { style: { marginTop: '6px' } }, t('이것이 끝나야 하는 것')),
+    h('div.tk-chips', sc.map((x) => chip(x, { op: 'unedge', from: id, to: x })), sc.length ? null : h('span.tk-note', t('없음')), sibSel((v) => ops([{ op: 'edge', from: id, to: v }]))),
+    h('h4', t('연결된 대화 · 폴더')), sesBox,
     h('div.tk-acts', { style: { marginTop: '6px' } },
-      S.cur && !(n.sessions || []).includes(S.cur) ? h('button.btn.small.primary', { onclick: () => ops([{ op: 'link', id, session: S.cur }]) }, '지금 대화 연결') : null,
-      h('button.btn.small', { onclick: () => sessionPicker(id) }, '+ 대화'), h('button.btn.small', { onclick: () => projectPicker(id) }, '+ 폴더')),
-    h('h4', '진행 기록'), logIn,
+      S.cur && !(n.sessions || []).includes(S.cur) ? h('button.btn.small.primary', { onclick: () => ops([{ op: 'link', id, session: S.cur }]) }, t('지금 대화 연결')) : null,
+      h('button.btn.small', { onclick: () => sessionPicker(id) }, t('+ 대화')), h('button.btn.small', { onclick: () => projectPicker(id) }, t('+ 폴더'))),
+    h('h4', t('진행 기록')), logIn,
     h('div', { style: { marginTop: '8px' } }, (n.log || []).slice().reverse().slice(0, 40).map((l) => h('div.tk-log', h('div', l.text),
-      h('div.lt', (l.t || '').replace('T', ' ').slice(0, 16) + ' · ' + srcLabel(l.src)))), (n.log || []).length ? null : h('div.tk-note', '기록 없음')),
-    h('h4', '그 밖'),
+      h('div.lt', (l.t || '').replace('T', ' ').slice(0, 16) + ' · ' + srcLabel(l.src)))), (n.log || []).length ? null : h('div.tk-note', L('기록 없음', 'No entries'))),
+    h('h4', L('그 밖', 'More')),
     h('div.tk-acts',
-      inPage ? null : h('button.btn.small', { onclick: () => A.openTasks(par, false, id) }, '업무 지도에서 보기'),
-      h('button.btn.small', { onclick: () => A.openTasks(id) }, '안으로 들어가기'),
-      h('button.btn.small', { onclick: () => moveDialog(id) }, '옮기기'),
+      inPage ? null : h('button.btn.small', { onclick: () => A.openTasks(par, false, id) }, t('업무 지도에서 보기')),
+      h('button.btn.small', { onclick: () => A.openTasks(id) }, t('안으로 들어가기')),
+      h('button.btn.small', { onclick: () => moveDialog(id) }, t('옮기기')),
       h('button.btn.small.danger', { onclick: async () => {
         const k = descendants(id).length;
-        if (!await confirmDlg('노드 삭제', `「${n.title}」${k ? ` 과 하위 ${k}개` : ''}를 지울까요? 되돌리기로 살릴 수 있습니다.`, { ok: '삭제', danger: true })) return;
+        const msg = k ? t('「{0}」 과 하위 {1}개를 지울까요? 되돌리기로 살릴 수 있습니다.', n.title, k) : t('「{0}」를 지울까요? 되돌리기로 살릴 수 있습니다.', n.title);
+        if (!await confirmDlg(t('노드 삭제'), msg, { ok: t('삭제'), danger: true })) return;
         await ops([{ op: 'remove', id }]); if (inPage) select(null);
-      } }, '삭제')),
-    h('div.tk-note', { style: { marginTop: '8px' } }, `id ${id} · 고친 때 ${(n.updated || '').replace('T', ' ')}`));
+      } }, t('삭제'))),
+    h('div.tk-note', { style: { marginTop: '8px' } }, t('id {0} · 고친 때 {1}', id, (n.updated || '').replace('T', ' '))));
   fillSessions(id, sesBox);
   loadJobs(id, jobsBox);
   return el;
 }
 
-const srcLabel = (s) => !s ? '' : s.startsWith('qwen') ? 'Qwen 자동' : s.startsWith('web') ? '화면' : s.startsWith('claude') ? 'Claude(tb)' : s;
+const srcLabel = (s) => !s ? '' : s.startsWith('qwen') ? t('Qwen 자동') : s.startsWith('web') ? t('화면') : s.startsWith('claude') ? 'Claude(tb)'
+  : s === '텍스트' ? t('텍스트') : s;   // i18n-ok — 「텍스트」는 applyText가 저장하는 출처 값
 
 async function fillSessions(id, box) {
   const n = N(id);
@@ -682,14 +692,14 @@ async function fillSessions(id, box) {
       const grown = m && m.size > (sizes[s] || 0);
       const inBridge = S.sessions.has(s);
       return h('div.tk-item', h('div.grow', h('div.t', '💬 ', m ? m.title : s.slice(0, 8)),
-        h('div.s', m ? `${short(m.cwd)} · ${ago(m.last_t)}` : '기록 파일 없음')),
-      grown ? h('b.tk-badge.fresh', '새') : null,
-      inBridge ? h('button.btn.small', { onclick: () => A.open(s) }, '열기') : h('button.btn.small', { onclick: () => viewTranscript(s) }, '보기'),
-      h('button.x', { title: '연결 끊기', onclick: () => ops([{ op: 'unlink', id, session: s }]) }, '×'));
+        h('div.s', m ? `${short(m.cwd)} · ${ago(m.last_t)}` : t('기록 파일 없음'))),
+      grown ? h('b.tk-badge.fresh', L('새', 'New')) : null,
+      inBridge ? h('button.btn.small', { onclick: () => A.open(s) }, t('열기')) : h('button.btn.small', { onclick: () => viewTranscript(s) }, t('보기')),
+      h('button.x', { title: t('연결 끊기'), onclick: () => ops([{ op: 'unlink', id, session: s }]) }, '×'));
     }),
-    (n.projects || []).map((p) => h('div.tk-item', h('div.grow', h('div.t', '📁 ', short(p)), h('div.s', '이 폴더의 최근 대화도 동기화에 씁니다')),
-      h('button.x', { title: '연결 끊기', onclick: () => ops([{ op: 'unlink', id, project: p }]) }, '×'))),
-    ids.length || (n.projects || []).length ? null : h('div.tk-note', '없음 — 대화를 연결하면 Qwen이 그 내용으로 진행 상황을 맞춥니다'));
+    (n.projects || []).map((p) => h('div.tk-item', h('div.grow', h('div.t', '📁 ', short(p)), h('div.s', t('이 폴더의 최근 대화도 동기화에 씁니다'))),
+      h('button.x', { title: t('연결 끊기'), onclick: () => ops([{ op: 'unlink', id, project: p }]) }, '×'))),
+    ids.length || (n.projects || []).length ? null : h('div.tk-note', t('없음 — 대화를 연결하면 Qwen이 그 내용으로 진행 상황을 맞춥니다')));
 }
 
 async function loadJobs(id, box) {
@@ -705,8 +715,8 @@ function jobItem(j) {
   const live = ['queued', 'running'].includes(j.state);
   return h('div.tk-item.click', { onclick: () => openJob(j.id) },
     h('div.grow', h('div.t', `${KIND_KO[j.kind] || j.kind} · ${JOB_KO[j.state] || j.state}`,
-      j.state === 'applied' ? ` ${j.n_applied || 0}건` : '', live ? h('span.tk-spin') : null,
-      j.trigger === 'turn' || j.trigger === 'first' ? h('span.chip', { style: { marginLeft: '6px' } }, '자동') : null),
+      j.state === 'applied' ? t(' {0}건', j.n_applied || 0) : '', live ? h('span.tk-spin') : null,
+      j.trigger === 'turn' || j.trigger === 'first' ? h('span.chip', { style: { marginLeft: '6px' } }, L('자동', 'Auto')) : null),
     h('div.s', j.summary || j.error || (j.title ? `「${j.title}」` : ''))),
     h('span.tk-note', (j.created || '').slice(5, 16).replace('T', ' ')));
 }
@@ -714,7 +724,7 @@ function jobItem(j) {
 async function runJob(id, kind) {
   try {
     await api('/api/tasks/run', { node: id, kind });
-    toast(`Qwen이 「${N(id).title}」 ${KIND_KO[kind]}을 시작했습니다 — 보통 10~40초`);
+    toast(t('Qwen이 「{0}」 {1}을 시작했습니다 — 보통 10~40초', N(id).title, KIND_KO[kind]));
     loadBoard(true);
   } catch (e) { toastErr(e); }
 }
@@ -722,15 +732,15 @@ async function runJob(id, kind) {
 // ======================================================================== 프롬프트 칸(그래프 아래) — 지시대로 Qwen이 그래프를 고친다
 
 function buildDock() {
-  const ta = h('textarea.tk-pin', { rows: 1, placeholder: '바꿀 점을 적으세요 — 예: 「빌드 점검」 완료, 「출시」 다음에 「보도자료」 추가',
-    title: 'Enter 보내기 · Shift+Enter 줄바꿈 · 빈 칸에서 ↑ = 직전 지시',
+  const ta = h('textarea.tk-pin', { rows: 1, placeholder: t('바꿀 점을 적으세요 — 예: 「빌드 점검」 완료, 「출시」 다음에 「보도자료」 추가'),
+    title: t('Enter 보내기 · Shift+Enter 줄바꿈 · 빈 칸에서 ↑ = 직전 지시'),
     oninput: () => grow(), onkeydown: (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendPrompt(); }
       if (e.key === 'ArrowUp' && !ta.value && T.pjLast) { e.preventDefault(); ta.value = T.pjLast; grow(); }
       if (e.key === 'Escape') ta.blur();
     } });
   const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
-  const send = h('button.btn.primary.tk-psend', { title: '보내기 (Enter)', onclick: () => sendPrompt() }, icon('send'));
+  const send = h('button.btn.primary.tk-psend', { title: t('보내기 (Enter)'), onclick: () => sendPrompt() }, icon('send'));
   const target = h('div.tk-ptarget');
   const status = h('div.tk-pstatus', { hidden: true });
   const root = h('div.tk-dock', { hidden: true }, status, h('div.tk-prow', target, ta, send));
@@ -760,9 +770,9 @@ function renderDock() {
   if (!on) return;
   const sel = T.sel?.type === 'node' && N(T.sel.id) ? T.sel.id : null;
   D.target.replaceChildren(sel
-    ? h('span.chip.tk-pchip', { title: '지시에 대상을 적지 않으면 이 노드를 뜻합니다' }, '대상: ' + N(sel).title,
-      h('button.icon-btn.sm', { title: '선택 풀기', onclick: () => select(null) }, icon('x')))
-    : h('span.chip.tk-pchip.all', '대상: 이 업무 전체'));
+    ? h('span.chip.tk-pchip', { title: t('지시에 대상을 적지 않으면 이 노드를 뜻합니다') }, t('대상: {0}', N(sel).title),
+      h('button.icon-btn.sm', { title: t('선택 풀기'), onclick: () => select(null) }, icon('x')))
+    : h('span.chip.tk-pchip.all', t('대상: 이 업무 전체')));
   const j = T.pj && T.pj.node === T.view ? T.pj : null;
   const busy = j && ['queued', 'running'].includes(j.state);
   D.send.disabled = !!busy;
@@ -770,32 +780,32 @@ function renderDock() {
   clearInterval(T.pjTimer);
   if (!j) { D.status.hidden = true; return; }
   D.status.hidden = false;
-  const x = h('button.icon-btn.sm', { title: '닫기', onclick: () => { T.pj = null; renderDock(); } }, icon('x'));
-  const q = h('div.tk-pq', h('b', '지시'), j.text || '');
+  const x = h('button.icon-btn.sm', { title: t('닫기'), onclick: () => { T.pj = null; renderDock(); } }, icon('x'));
+  const q = h('div.tk-pq', h('b', t('지시')), j.text || '');
   if (busy) {
     const sec = h('span.tk-note');
     let n = 0;
     const tick = () => {
-      sec.textContent = Math.round((Date.now() - (j.t0 || Date.now())) / 1000) + '초';
+      sec.textContent = t('{0}초', Math.round((Date.now() - (j.t0 || Date.now())) / 1000));
       if (++n % 4 === 0) api('/api/tasks/job?id=' + j.id).then((x) => {   // 알림을 놓쳤을 때를 위한 확인
         if (T.pj?.id === j.id && x.state !== T.pj.state) { T.pj = { ...T.pj, ...x }; renderDock(); if (!['queued', 'running'].includes(x.state)) loadBoard(true); }
       }).catch(() => {});
     };
     tick(); T.pjTimer = setInterval(tick, 1000);
     D.status.className = 'tk-pstatus busy';
-    D.status.replaceChildren(q, h('div.tk-pres', h('span.tk-spin'), h('span', j.state === 'queued' ? '줄에서 기다리는 중' : 'Qwen이 그래프를 고치는 중'), sec));
+    D.status.replaceChildren(q, h('div.tk-pres', h('span.tk-spin'), h('span', j.state === 'queued' ? t('줄에서 기다리는 중') : t('Qwen이 그래프를 고치는 중')), sec));
     return;
   }
   const n = j.n_applied || 0;
-  const head = j.state === 'error' ? h('b.err', '실패') : j.state === 'applied' ? h('b.ok', `${n}건 반영`)
-    : j.state === 'reverted' ? h('b', '되돌림') : h('b', '바뀐 것 없음');
+  const head = j.state === 'error' ? h('b.err', JOB_KO.error) : j.state === 'applied' ? h('b.ok', t('{0}건 반영', n))
+    : j.state === 'reverted' ? h('b', JOB_KO.reverted) : h('b', JOB_KO.nochange);
   D.status.className = 'tk-pstatus ' + j.state;
   D.status.replaceChildren(q,
     h('div.tk-pres', head, h('span.grow', j.error || j.summary || ''),
-      h('button.btn.small', { onclick: () => openJob(j.id) }, '자세히'),
+      h('button.btn.small', { onclick: () => openJob(j.id) }, t('자세히')),
       j.state === 'applied' && n ? h('button.btn.small', { onclick: async () => {
-        try { await api('/api/tasks/job/revert', { id: j.id }); T.pj = { ...j, state: 'reverted' }; await loadBoard(true); renderDock(); toast('되돌렸습니다'); } catch (e) { toastErr(e); }
-      } }, '되돌리기') : null, x));
+        try { await api('/api/tasks/job/revert', { id: j.id }); T.pj = { ...j, state: 'reverted' }; await loadBoard(true); renderDock(); toast(t('되돌렸습니다')); } catch (e) { toastErr(e); }
+      } }, t('되돌리기')) : null, x));
 }
 
 // ======================================================================== 텍스트 칸(Markdown · JSON) — 그래프와 함께 바뀌고, 고쳐서 적용할 수 있다
@@ -811,13 +821,13 @@ function buildText() {
     if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '  '); }
   } });
   const seg = h('div.tk-seg', ['md', 'json'].map((f) => h('button', { dataset: { f }, onclick: () => {
-    if (T.tx.edit && T.tx.dirty() && !confirm('고친 내용을 버리고 형식을 바꿀까요?')) return;
+    if (T.tx.edit && T.tx.dirty() && !confirm(t('고친 내용을 버리고 형식을 바꿀까요?'))) return;
     T.tx.fmt = f; LS.set('tasks.textFmt2', f); endEdit();
   } }, f === 'md' ? 'Markdown' : 'JSON')));
   const acts = h('div.tk-tx-acts');
   const note = h('div.tk-tx-note');
-  const fold = h('button.icon-btn.sm.tk-tx-fold', { title: '텍스트 칸 접기/펴기', onclick: toggleText }, icon('down'));
-  const split = h('div.tk-split', { title: '끌어서 높이 조절', onpointerdown: (e) => {
+  const fold = h('button.icon-btn.sm.tk-tx-fold', { title: t('텍스트 칸 접기/펴기'), onclick: toggleText }, icon('down'));
+  const split = h('div.tk-split', { title: t('끌어서 높이 조절'), onpointerdown: (e) => {
     e.preventDefault();
     const main = T.page.root.querySelector('.tk-main').getBoundingClientRect();
     const dockH = T.page.dock.root.offsetHeight;
@@ -829,7 +839,7 @@ function buildText() {
     addEventListener('pointermove', move); addEventListener('pointerup', up);
   } });
   const root = h('div.tk-text', { hidden: true },
-    split, h('div.tk-tx-head', fold, h('b', '텍스트'), seg, h('span.grow'), acts), note, ta);
+    split, h('div.tk-tx-head', fold, h('b', t('텍스트')), seg, h('span.grow'), acts), note, ta);
   const hs = LS.get('tasks.textH', 0);
   if (hs) root.style.height = hs + 'px';
   T.tx.dirty = () => ta.value !== T.tx.shown;
@@ -868,7 +878,7 @@ function endEdit() {
 }
 
 function toggleText() {
-  if (T.textOpen && T.tx.edit && T.tx.dirty()) { toast('고친 텍스트가 있습니다 — 적용하거나 취소한 뒤 접으세요'); return; }
+  if (T.textOpen && T.tx.edit && T.tx.dirty()) { toast(t('고친 텍스트가 있습니다 — 적용하거나 취소한 뒤 접으세요')); return; }
   T.textOpen = !T.textOpen; LS.set('tasks.textPane', T.textOpen); T.fitNext = true; renderPage();
 }
 
@@ -897,18 +907,18 @@ function renderText() {
   const d = T.tx.diff;
   X.note.replaceChildren(
     T.tx.err ? h('div.err', T.tx.err) : null,
-    stale ? h('div.tk-tx-stale', '고치는 사이 그래프가 바뀌었습니다 — 적용하면 지금 텍스트 기준으로 맞춥니다. ',
-      h('a', { onclick: endEdit }, '새로 불러오기')) : null,
-    dirty && d && d.ops.length ? h('div.tk-tx-pv', h('b', '미리보기'), ` 위 그래프는 고친 텍스트대로 그린 모습입니다(아직 저장 안 됨) — ${TX.describe(d.counts)}`,
-      d.counts.flow ? ' · 옮긴 줄은 앞뒤 단계 사이로 끼우고 화살표를 맞췄습니다' : '', ' · ⌘Enter 적용') : null,
+    stale ? h('div.tk-tx-stale', t('고치는 사이 그래프가 바뀌었습니다 — 적용하면 지금 텍스트 기준으로 맞춥니다. '),
+      h('a', { onclick: endEdit }, t('새로 불러오기'))) : null,
+    dirty && d && d.ops.length ? h('div.tk-tx-pv', h('b', t('미리보기')), t(' 위 그래프는 고친 텍스트대로 그린 모습입니다(아직 저장 안 됨) — {0}', TX.describe(d.counts)),
+      d.counts.flow ? t(' · 옮긴 줄은 앞뒤 단계 사이로 끼우고 화살표를 맞췄습니다') : '', t(' · ⌘Enter 적용')) : null,
     !dirty ? h('div.tk-note', T.tx.fmt === 'md'
-      ? '바로 고치면 위 그래프가 따라 그려집니다(「적용」을 눌러야 저장). 한 줄 = 노드 「- [상태] 제목 {#id} ← 앞 단계」, 들여쓰기 = 하위, 「> 」 = 설명. 줄을 옮기면 흐름에서 그 자리로 옮깁니다.'
-      : '바로 고치면 위 그래프가 따라 그려집니다(「적용」을 눌러야 저장). id · title · status(todo·doing·blocked·done·drop) · detail · after(앞 단계 id) · children.') : null);
+      ? t('바로 고치면 위 그래프가 따라 그려집니다(「적용」을 눌러야 저장). 한 줄 = 노드 「- [상태] 제목 {#id} ← 앞 단계」, 들여쓰기 = 하위, 「> 」 = 설명. 줄을 옮기면 흐름에서 그 자리로 옮깁니다.')
+      : t('바로 고치면 위 그래프가 따라 그려집니다(「적용」을 눌러야 저장). id · title · status(todo·doing·blocked·done·drop) · detail · after(앞 단계 id) · children.')) : null);
   X.acts.replaceChildren(...(dirty ? [
-    h('button.btn.small', { onclick: () => { if (!confirm('고친 내용을 버릴까요?')) return; endEdit(); } }, '취소'),
-    h('button.btn.small.primary', { title: '⌘Enter', onclick: applyText }, '적용'),
+    h('button.btn.small', { onclick: () => { if (!confirm(t('고친 내용을 버릴까요?'))) return; endEdit(); } }, t('취소')),
+    h('button.btn.small.primary', { title: '⌘Enter', onclick: applyText }, t('적용')),
   ] : [
-    h('button.btn.small', { title: '복사', onclick: () => { navigator.clipboard?.writeText(X.ta.value).then(() => toast('복사했습니다')); } }, icon('copy')),
+    h('button.btn.small', { title: t('복사'), onclick: () => { navigator.clipboard?.writeText(X.ta.value).then(() => toast(t('복사했습니다'))); } }, icon('copy')),
   ]));
 }
 
@@ -919,67 +929,68 @@ async function applyText() {
   try { d = TX.diff(T.base, T.view, TX.parseText(T.tx.fmt, X.ta.value)); TX.applyOps(T.base, d.ops); } catch (e) {
     T.tx.err = e.message; renderText(); return;
   }
-  if (!d.ops.length) { endEdit(); toast('바뀐 것이 없습니다'); return; }
+  if (!d.ops.length) { endEdit(); toast(t('바뀐 것이 없습니다')); return; }
   const desc = TX.describe(d.counts);
   if (d.removed.length) {
-    const list = d.removed.map((r) => `· ${r.title}${r.under ? ` (하위 ${r.under}개 포함)` : ''}`).join('\n');
-    if (!await confirmDlg('노드 지우기', `텍스트에서 빠진 노드를 지웁니다:\n${list}\n\n바꿀 것: ${desc}\n(되돌리기로 되살릴 수 있습니다)`, { ok: '지우고 적용', danger: true })) return;
+    const list = d.removed.map((r) => '· ' + r.title + (r.under ? t(' (하위 {0}개 포함)', r.under) : '')).join('\n');
+    if (!await confirmDlg(t('노드 지우기'), t('텍스트에서 빠진 노드를 지웁니다:\n{0}\n\n바꿀 것: {1}\n(되돌리기로 되살릴 수 있습니다)', list, desc), { ok: t('지우고 적용'), danger: true })) return;
   }
   try {
-    const r = await api('/api/tasks/ops', { ops: d.ops, note: `텍스트로 고침「${N(T.view).title}」 — ${desc}`, src: '텍스트' });
+    // note는 변경 기록에 그대로 보이는 글 — 그때의 화면 언어로 적는다. src는 출처 값이라 한국어 그대로(srcLabel이 번역)
+    const r = await api('/api/tasks/ops', { ops: d.ops, note: t('텍스트로 고침「{0}」 — {1}', N(T.view).title, desc), src: '텍스트' });   // i18n-ok
     T.tx.edit = false; T.tx.err = ''; T.tx.shown = null; T.tx.diff = null;
     T.pv = null;
     await loadBoard(true);
     T.board = T.base;
     renderPage();
-    toast(`텍스트대로 바꿨습니다 — ${desc}${r.skipped?.length ? ` · 건너뜀 ${r.skipped.length}` : ''}`, { action: { label: '되돌리기', fn: undo } });
-  } catch (e) { T.tx.err = '적용 실패: ' + e.message; renderText(); }
+    toast(t('텍스트대로 바꿨습니다 — {0}', desc) + (r.skipped?.length ? t(' · 건너뜀 {0}', r.skipped.length) : ''), { action: { label: t('되돌리기'), fn: undo } });
+  } catch (e) { T.tx.err = t('적용 실패: {0}', e.message); renderText(); }
 }
 
 // ======================================================================== 대화상자
 
 function addDialog({ parent = null, after = [], before = [], pre = [], title }) {
   const st = (T.board && T.board.settings) || {};
-  const t = h('input.input', { placeholder: '짧게', autofocus: true });
-  const d = h('textarea.input', { rows: 4, placeholder: '무엇을, 어디까지 — Qwen이 하위 그래프를 짤 때 이 설명을 씁니다' });
+  const ti = h('input.input', { placeholder: t('짧게'), autofocus: true });
+  const d = h('textarea.input', { rows: 4, placeholder: t('무엇을, 어디까지 — Qwen이 하위 그래프를 짤 때 이 설명을 씁니다') });
   const s = h('select.input', ST.map((x) => h('option', { value: x }, STK[x])));
   const build = h('input', { type: 'checkbox', checked: !!st.auto_build && !parent ? true : null });
   const more = h('input', { type: 'checkbox' });
-  const rel = [after.length ? '앞: ' + after.map((x) => N(x).title).join(', ') : '', before.length ? '뒤: ' + before.map((x) => N(x).title).join(', ') : ''].filter(Boolean).join(' · ');
+  const rel = [after.length ? t('앞: {0}', after.map((x) => N(x).title).join(', ')) : '', before.length ? t('뒤: {0}', before.map((x) => N(x).title).join(', ')) : ''].filter(Boolean).join(' · ');
   const go = async () => {
-    const tt = t.value.trim(); if (!tt) return t.focus();
+    const tt = ti.value.trim(); if (!tt) return ti.focus();
     const r = await ops([...pre, { op: 'add', ref: 'new', parent, title: tt, detail: d.value, status: s.value, after, before }]);
     const nid = r.refs.new;
     if (build.checked && nid) runJob(nid, 'build');
-    if (more.checked) { t.value = ''; d.value = ''; t.focus(); return; }
+    if (more.checked) { ti.value = ''; d.value = ''; ti.focus(); return; }
     m.close();
     if (nid && T.page && T.page.active) { if (parent !== T.view && !(T.depth && parent && N(parent)?.parent === T.view)) { T.view = parent; T.fitNext = true; } select({ type: 'node', id: nid }); }
   };
-  t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
+  ti.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
   const m = modal({
-    title: title || (parent ? `「${N(parent).title}」 안에 새 단계` : '새 업무'),
-    body: h('div.tk-form', h('div.tk-note', parent ? '위치: ' + pathOf(parent) : '맨 위 업무로 등록합니다'), rel ? h('div.tk-note', rel) : null,
-      h('label', '제목'), t, h('label', '설명 (선택)'), d, h('label', '상태'), s,
-      h('label.tk-check', build, ' Qwen이 하위 그래프 짜기'), h('label.tk-check', more, ' 저장 뒤 같은 자리에 하나 더')),
-    foot: [h('button.btn', { onclick: () => m.close() }, '취소'), h('button.btn.primary', { onclick: go }, '추가')],
+    title: title || (parent ? t('「{0}」 안에 새 단계', N(parent).title) : t('새 업무')),
+    body: h('div.tk-form', h('div.tk-note', parent ? t('위치: {0}', pathOf(parent)) : t('맨 위 업무로 등록합니다')), rel ? h('div.tk-note', rel) : null,
+      h('label', t('제목')), ti, h('label', t('설명 (선택)')), d, h('label', L('상태', 'Status')), s,
+      h('label.tk-check', build, t(' Qwen이 하위 그래프 짜기')), h('label.tk-check', more, t(' 저장 뒤 같은 자리에 하나 더'))),
+    foot: [h('button.btn', { onclick: () => m.close() }, t('취소')), h('button.btn.primary', { onclick: go }, L('추가', 'Add'))],
   });
 }
 
 function moveDialog(id) {
   const bad = new Set([id, ...descendants(id)]);
   const opts = Object.values(T.board.nodes).filter((n) => !bad.has(n.id)).map((n) => ({ id: n.id, label: pathOf(n.id) })).sort((a, b) => a.label.localeCompare(b.label));
-  const sel = h('select.input', h('option', { value: '' }, '(맨 위 업무)'), opts.map((o) => h('option', { value: o.id }, o.label)));
-  const m = modal({ title: '옮기기', body: h('div.tk-form', h('div.tk-note', `「${N(id).title}」을(를) 어디 아래로 옮길까요? 지금 이어진 연결선은 끊깁니다.`), sel),
-    foot: [h('button.btn.primary', { onclick: async () => { await ops([{ op: 'move', id, parent: sel.value || null }]); m.close(); } }, '옮기기')] });
+  const sel = h('select.input', h('option', { value: '' }, t('(맨 위 업무)')), opts.map((o) => h('option', { value: o.id }, o.label)));
+  const m = modal({ title: t('옮기기'), body: h('div.tk-form', h('div.tk-note', t('「{0}」을(를) 어디 아래로 옮길까요? 지금 이어진 연결선은 끊깁니다.', N(id).title)), sel),
+    foot: [h('button.btn.primary', { onclick: async () => { await ops([{ op: 'move', id, parent: sel.value || null }]); m.close(); } }, t('옮기기'))] });
 }
 
 async function sessionPicker(id, cwd) {
   const n = N(id);
   const projs = [...new Set([cwd, ...(n.projects || []), ...ancestors(id).flatMap((a) => N(a).projects || [])].filter(Boolean))];
   let tab = projs.length ? 'cwd:' + projs[0] : 'all';
-  const q = h('input.input', { placeholder: '검색 (제목·첫 요청·폴더)' });
+  const q = h('input.input', { placeholder: t('검색 (제목·첫 요청·폴더)') });
   const list = h('div.tk-list', { style: { marginTop: '8px' } });
-  const tabs = h('div.tk-tabs', projs.map((p) => h('button.btn.small', { dataset: { tab: 'cwd:' + p } }, '📁 ' + p.split('/').pop())), h('button.btn.small', { dataset: { tab: 'all' } }, '최근 전체'));
+  const tabs = h('div.tk-tabs', projs.map((p) => h('button.btn.small', { dataset: { tab: 'cwd:' + p } }, '📁 ' + p.split('/').pop())), h('button.btn.small', { dataset: { tab: 'all' } }, t('최근 전체')));
   const load = async () => {
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab && !q.value.trim()));
     const qq = q.value.trim();
@@ -988,53 +999,54 @@ async function sessionPicker(id, cwd) {
     const items = await api(url);
     const linked = new Set(N(id).sessions || []);
     list.replaceChildren(items.map((s) => h('div.tk-item', h('div.grow', h('div.t', s.title), h('div.s', `${short(s.cwd)} · ${ago(s.last_t)}`), h('div.s', (s.first || '').slice(0, 140))),
-      h('button.btn.small', { onclick: () => viewTranscript(s.id) }, '보기'),
-      linked.has(s.id) ? h('button.btn.small', { disabled: true }, '연결됨') : h('button.btn.small.primary', { onclick: async () => { await ops([{ op: 'link', id, session: s.id }]); delete T.meta[s.id]; load(); } }, '연결'))));
-    if (!items.length) list.replaceChildren(h('div.tk-note', '없음'));
+      h('button.btn.small', { onclick: () => viewTranscript(s.id) }, t('보기')),
+      linked.has(s.id) ? h('button.btn.small', { disabled: true }, L('연결됨', 'Linked')) : h('button.btn.small.primary', { onclick: async () => { await ops([{ op: 'link', id, session: s.id }]); delete T.meta[s.id]; load(); } }, L('연결', 'Link')))));
+    if (!items.length) list.replaceChildren(h('div.tk-note', t('없음')));
   };
   tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; q.value = ''; load(); } });
   let tq; q.addEventListener('input', () => { clearTimeout(tq); tq = setTimeout(load, 250); });
-  modal({ title: `「${n.title}」에 대화 연결`, body: h('div', tabs, q, list), cls: 'lg' });
+  modal({ title: t('「{0}」에 대화 연결', n.title), body: h('div', tabs, q, list), cls: 'lg' });
   load();
 }
 
 async function projectPicker(id) {
-  const q = h('input.input', { placeholder: '걸러 보기' });
+  const q = h('input.input', { placeholder: t('걸러 보기') });
   const list = h('div.tk-list', { style: { marginTop: '8px' } }, h('span.tk-spin'));
   const pth = h('input.input', { placeholder: '/path/to/project' });
   const link = async (p) => { await ops([{ op: 'link', id, project: p }]); m.close(); };
-  const m = modal({ title: '폴더 연결', body: h('div.tk-form', h('div.tk-note', '연결한 폴더에서 돈 최근 대화도 진행 동기화에 씁니다.'), q, list,
-    h('label', '직접 입력'), h('div.tk-row', pth, h('button.btn', { onclick: () => pth.value.trim() && link(pth.value.trim()) }, '연결'))) });
+  const m = modal({ title: t('폴더 연결'), body: h('div.tk-form', h('div.tk-note', t('연결한 폴더에서 돈 최근 대화도 진행 동기화에 씁니다.')), q, list,
+    h('label', t('직접 입력')), h('div.tk-row', pth, h('button.btn', { onclick: () => pth.value.trim() && link(pth.value.trim()) }, L('연결', 'Link')))) });
   const items = await api('/api/tasks/projects');
   const draw = () => {
     const f = q.value.trim().toLowerCase();
-    list.replaceChildren(items.filter((p) => !f || p.cwd.toLowerCase().includes(f)).map((p) => h('div.tk-item', h('div.grow', h('div.t', '📁 ' + short(p.cwd)), h('div.s', `대화 ${p.sessions}개 · 최근 ${ago(p.mtime)}`)),
-      h('button.btn.small.primary', { onclick: () => link(p.cwd) }, '연결'))));
+    list.replaceChildren(items.filter((p) => !f || p.cwd.toLowerCase().includes(f)).map((p) => h('div.tk-item', h('div.grow', h('div.t', '📁 ' + short(p.cwd)), h('div.s', t('대화 {0}개 · 최근 {1}', p.sessions, ago(p.mtime)))),
+      h('button.btn.small.primary', { onclick: () => link(p.cwd) }, L('연결', 'Link')))));
   };
   q.addEventListener('input', draw); draw();
 }
 
 async function viewTranscript(sid, since) {
   const body = h('div', h('span.tk-spin'));
-  const m = modal({ title: '대화 기록', body, cls: 'lg' });
+  const m = modal({ title: t('대화 기록'), body, cls: 'lg' });
   try {
-    const t = await api(`/api/tasks/transcript?id=${sid}&chars=80000&since=${since || 0}`);
-    m.box.querySelector('h3').textContent = '💬 ' + t.info.title;
-    body.replaceChildren(h('div.tk-note', `${short(t.info.cwd)} · ${sid}${t.truncated ? ' · 앞부분 생략(최근 내용만)' : ''}`),
-      t.messages.map((x) => h('div.tk-msg.' + x.role + (x.new ? '.new' : ''), h('div.who', (x.role === 'user' ? '사용자' : 'Claude') + ' · ' + ago(x.t)), x.text)));
+    const tr = await api(`/api/tasks/transcript?id=${sid}&chars=80000&since=${since || 0}`);
+    m.box.querySelector('h3').textContent = '💬 ' + tr.info.title;
+    body.replaceChildren(h('div.tk-note', `${short(tr.info.cwd)} · ${sid}` + (tr.truncated ? t(' · 앞부분 생략(최근 내용만)') : '')),
+      tr.messages.map((x) => h('div.tk-msg.' + x.role + (x.new ? '.new' : ''), h('div.who', (x.role === 'user' ? t('사용자') : 'Claude') + ' · ' + ago(x.t)), x.text)));
   } catch (e) { body.textContent = e.message; }
 }
 
 let REFS = {};
 function opNode(op) {
-  const t = (id) => N(id)?.title ? `「${N(id).title}」` : REFS[id] ? `「${REFS[id]}」(새)` : `「${id}」`;
+  const q1 = L('「', '“'), q2 = L('」', '”');
+  const nm = (id) => N(id)?.title ? q1 + N(id).title + q2 : REFS[id] ? t('「{0}」(새)', REFS[id]) : q1 + id + q2;
   switch (op.op) {
-    case 'status': return [h('b', '상태 '), `${t(op.id)} ${STK[N(op.id)?.status] || ''} → `, h('b', STK[op.status] || op.status), op.note ? ' — ' + op.note : ''];
-    case 'log': return [h('b', '기록 '), `${t(op.id)}: ${op.text}`];
-    case 'add': return [h('b', '추가 '), h('b', op.title), ` (${STK[op.status] || '대기'}) · 아래: ${t(op.parent)}`, (op.after || []).length ? ' · 앞: ' + op.after.map(t).join(', ') : '', op.detail ? h('div.why', op.detail) : null];
-    case 'update': return [h('b', '고침 '), t(op.id), op.title ? ' 제목 → ' + op.title : '', op.detail ? h('div.why', '설명 → ' + op.detail) : null];
-    case 'edge': return [h('b', '연결 '), `${t(op.from)} → ${t(op.to)}`];
-    case 'unedge': return [h('b', '끊기 '), `${t(op.from)} ↛ ${t(op.to)}`];
+    case 'status': return [h('b', t('상태 ')), `${nm(op.id)} ${STK[N(op.id)?.status] || ''} → `, h('b', STK[op.status] || op.status), op.note ? ' — ' + op.note : ''];
+    case 'log': return [h('b', t('기록 ')), `${nm(op.id)}: ${op.text}`];
+    case 'add': return [h('b', t('추가 ')), h('b', op.title), t(' ({0}) · 아래: {1}', STK[op.status] || STK.todo, nm(op.parent)), (op.after || []).length ? t(' · 앞: {0}', op.after.map(nm).join(', ')) : '', op.detail ? h('div.why', op.detail) : null];
+    case 'update': return [h('b', t('고침 ')), nm(op.id), op.title ? t(' 제목 → {0}', op.title) : '', op.detail ? h('div.why', t('설명 → {0}', op.detail)) : null];
+    case 'edge': return [h('b', t('연결 ')), `${nm(op.from)} → ${nm(op.to)}`];
+    case 'unedge': return [h('b', t('끊기 ')), `${nm(op.from)} ↛ ${nm(op.to)}`];
     default: return JSON.stringify(op);
   }
 }
@@ -1047,54 +1059,59 @@ export async function openJob(jid) {
   const boxes = (j.ops || []).map((o, i) => {
     const cb = h('input', { type: 'checkbox', disabled: !ready || !!o.error, checked: ready ? !o.error : (j.applied || []).includes(i) });
     cb.dataset.i = i;
-    return h('label.tk-op' + (o.error ? '.bad' : ''), cb, h('div', opNode(o.op), o.why ? h('div.why', '근거: ' + o.why) : null,
+    return h('label.tk-op' + (o.error ? '.bad' : ''), cb, h('div', opNode(o.op), o.why ? h('div.why', t('근거: {0}', o.why)) : null,
       o.error ? h('div.err', o.error) : null, o.fixed ? h('div.why', '🔧 ' + o.fixed) : null));
   });
-  const meta = `${KIND_KO[j.kind]} · ${j.title ? '「' + j.title + '」 · ' : ''}${j.model || ''} · ${j.elapsed ?? '…'}초 · ${j.kind === 'prompt' ? '' : `읽은 대화 ${(j.sessions || []).length}개`}${j.prompt_chars ? ' · 입력 ' + Math.round(j.prompt_chars / 1000) + '천 자' : ''}${j.trigger === 'turn' ? ' · 턴 끝 자동' : j.trigger === 'first' ? ' · 새 대화 자동' : ''}`;
-  const dec = j.decision ? h('div.tk-note', `판단: ${({ link: '기존 업무에 연결', new: '새 업무 등록', ignore: '관리하지 않음' })[j.decision.action] || j.decision.action} — ${j.decision.why || ''}`) : null;
+  const secs = t('{0}초', j.elapsed ?? '…');
+  const meta = `${KIND_KO[j.kind]} · ${j.title ? L('「', '“') + j.title + L('」', '”') + ' · ' : ''}${j.model || ''} · ${secs} · `
+    + (j.kind === 'prompt' ? '' : t('읽은 대화 {0}개', (j.sessions || []).length))
+    + (j.prompt_chars ? t(' · 입력 {0}천 자', Math.round(j.prompt_chars / 1000)) : '')
+    + (j.trigger === 'turn' ? t(' · 턴 끝 자동') : j.trigger === 'first' ? t(' · 새 대화 자동') : '');
+  const DEC = { link: t('기존 업무에 연결'), new: t('새 업무 등록'), ignore: t('관리하지 않음') };
+  const dec = j.decision ? h('div.tk-note', t('판단: {0} — {1}', DEC[j.decision.action] || j.decision.action, j.decision.why || '')) : null;
   const foot = [];
   if (ready) {
-    foot.push(h('span.tk-note', { style: { marginRight: 'auto' } }, '고를 것만 체크 — 적용 뒤에도 되돌리기 가능'),
-      h('button.btn', { onclick: async () => { await api('/api/tasks/job/dismiss', { id: jid }); m.close(); loadBoard(true); } }, '덮기'),
+    foot.push(h('span.tk-note', { style: { marginRight: 'auto' } }, t('고를 것만 체크 — 적용 뒤에도 되돌리기 가능')),
+      h('button.btn', { onclick: async () => { await api('/api/tasks/job/dismiss', { id: jid }); m.close(); loadBoard(true); } }, t('덮기')),
       h('button.btn.primary', { onclick: async () => {
         const idx = [...m.box.querySelectorAll('input[data-i]:checked')].map((c) => +c.dataset.i);
-        try { const r = await api('/api/tasks/job/apply', { id: jid, indexes: idx }); m.close(); await loadBoard(true); toast(`적용 ${idx.length}건${r.skipped?.length ? ` · 건너뜀 ${r.skipped.length}` : ''}`); }
+        try { const r = await api('/api/tasks/job/apply', { id: jid, indexes: idx }); m.close(); await loadBoard(true); toast(t('적용 {0}건', idx.length) + (r.skipped?.length ? t(' · 건너뜀 {0}', r.skipped.length) : '')); }
         catch (e) { toastErr(e); }
-      } }, '선택 적용'));
+      } }, t('선택 적용')));
   } else if (j.state === 'applied' && j.applied_rev) {
-    foot.push(h('span.tk-note', { style: { marginRight: 'auto' } }, `${(j.created || '').replace('T', ' ')} 자동 적용`),
-      h('button.btn.danger', { onclick: async () => { try { await api('/api/tasks/job/revert', { id: jid }); m.close(); await loadBoard(true); toast('되돌렸습니다'); } catch (e) { toastErr(e); } } }, '이 작업 되돌리기'));
+    foot.push(h('span.tk-note', { style: { marginRight: 'auto' } }, t('{0} 자동 적용', (j.created || '').replace('T', ' '))),
+      h('button.btn.danger', { onclick: async () => { try { await api('/api/tasks/job/revert', { id: jid }); m.close(); await loadBoard(true); toast(t('되돌렸습니다')); } catch (e) { toastErr(e); } } }, t('이 작업 되돌리기')));
   }
-  if (j.kind === 'place' && j.sid) foot.push(h('button.btn', { onclick: async () => { await api('/api/tasks/place', { sid: j.sid }); m.close(); toast('Qwen이 다시 판단합니다'); } }, '다시 판단'));
+  if (j.kind === 'place' && j.sid) foot.push(h('button.btn', { onclick: async () => { await api('/api/tasks/place', { sid: j.sid }); m.close(); toast(t('Qwen이 다시 판단합니다')); } }, t('다시 판단')));
   const m = modal({ title: `Qwen ${KIND_KO[j.kind] || ''} — ${JOB_KO[j.state] || j.state}`, cls: 'lg',
-    body: h('div', h('div.tk-note', meta), j.text ? h('div.tk-pq', h('b', '지시'), j.text) : null, dec, j.error ? h('div.err', j.error) : null, j.summary ? h('p', { style: { lineHeight: 1.6 } }, j.summary) : null,
-      boxes.length ? boxes : (j.kind !== 'place' && !j.error ? h('div.tk-note', '바꿀 것이 없다고 판단했습니다.') : null),
-      j.skipped && j.skipped.length ? h('div.tk-note', '적용하지 못한 것: ' + j.skipped.join(' / ')) : null),
+    body: h('div', h('div.tk-note', meta), j.text ? h('div.tk-pq', h('b', t('지시')), j.text) : null, dec, j.error ? h('div.err', j.error) : null, j.summary ? h('p', { style: { lineHeight: 1.6 } }, j.summary) : null,
+      boxes.length ? boxes : (j.kind !== 'place' && !j.error ? h('div.tk-note', t('바꿀 것이 없다고 판단했습니다.')) : null),
+      j.skipped && j.skipped.length ? h('div.tk-note', t('적용하지 못한 것: {0}', j.skipped.join(' / '))) : null),
     foot: foot.length ? foot : null });
 }
 
 async function historyDlg() {
   const list = await api('/api/tasks/history?n=80');
-  modal({ title: '업무 지도 변경 기록', cls: 'lg',
+  modal({ title: t('업무 지도 변경 기록'), cls: 'lg',
     body: h('div', list.map((x) => h('div.tk-log', h('div', x.note || (x.ops || []).map((o) => `${o.op} ${o.title || (T.board.nodes[o.id] || {}).title || o.id || ''}`).join(', ')),
-      h('div.lt', `판 ${x.rev} · ${(x.t || '').replace('T', ' ')} · ${srcLabel(x.src)}`)))),
-    foot: [h('button.btn', { onclick: undo }, '마지막 변경 되돌리기')] });
+      h('div.lt', t('판 {0} · {1} · {2}', x.rev, (x.t || '').replace('T', ' '), srcLabel(x.src)))))),
+    foot: [h('button.btn', { onclick: undo }, t('마지막 변경 되돌리기'))] });
 }
 
 function settingsDlg() {
   const st = { ...(T.board.settings || {}) };
-  const row = (k, t, s) => h('label.tk-setting', h('input', { type: 'checkbox', checked: st[k] ? true : null, onchange: (e) => { st[k] = e.target.checked; } }), h('div', h('b', t), h('div.tk-note', s)));
-  const iv = h('select.input', [1, 3, 5, 10, 30].map((m) => h('option', { value: m * 60, selected: (st.min_interval || 180) === m * 60 ? true : null }, m + '분')));
-  const m = modal({ title: 'Qwen 자동화', body: h('div.tk-form',
-    h('div.tk-note', `${S.where} Qwen4가 대화를 읽고 업무 지도를 맞춥니다. 작업은 한 번에 하나씩 차례로 돕니다.`),
-    row('auto_place', '새 대화 자리 정하기', 'Bridge 새 세션의 첫 턴이 끝나면 기존 업무에 연결하거나, 새 업무로 등록하고 그래프를 짜거나, 일회성 대화면 그냥 둡니다.'),
-    row('auto_sync', '턴 끝 진행 동기화', '업무에 연결된 대화의 턴이 끝나면 상태·진행 기록·새로 드러난 단계를 반영합니다.'),
-    row('auto_build', '새 업무 그래프 짜기', '업무를 등록할 때 「Qwen이 하위 그래프 짜기」를 기본으로 켭니다.'),
-    row('auto_apply', '바로 적용', '끄면 변경안만 만들고, 알림에서 골라 적용합니다. 켜 두어도 작업마다 되돌릴 수 있습니다.'),
-    h('label', '같은 업무 동기화 최소 간격'), iv),
-    foot: [h('button.btn', { onclick: () => m.close() }, '취소'), h('button.btn.primary', { onclick: async () => {
-      try { await api('/api/tasks/settings', { ...st, min_interval: +iv.value }); m.close(); await loadBoard(true); toast('저장했습니다'); } catch (e) { toastErr(e); }
-    } }, '저장')] });
+  const row = (k, ttl, s) => h('label.tk-setting', h('input', { type: 'checkbox', checked: st[k] ? true : null, onchange: (e) => { st[k] = e.target.checked; } }), h('div', h('b', ttl), h('div.tk-note', s)));
+  const iv = h('select.input', [1, 3, 5, 10, 30].map((m) => h('option', { value: m * 60, selected: (st.min_interval || 180) === m * 60 ? true : null }, tn(m, '{0}분', '{0} min'))));
+  const m = modal({ title: t('Qwen 자동화'), body: h('div.tk-form',
+    h('div.tk-note', t('{0} Qwen4가 대화를 읽고 업무 지도를 맞춥니다. 작업은 한 번에 하나씩 차례로 돕니다.', S.where)),
+    row('auto_place', t('새 대화 자리 정하기'), t('Bridge 새 세션의 첫 턴이 끝나면 기존 업무에 연결하거나, 새 업무로 등록하고 그래프를 짜거나, 일회성 대화면 그냥 둡니다.')),
+    row('auto_sync', t('턴 끝 진행 동기화'), t('업무에 연결된 대화의 턴이 끝나면 상태·진행 기록·새로 드러난 단계를 반영합니다.')),
+    row('auto_build', t('새 업무 그래프 짜기'), t('업무를 등록할 때 「Qwen이 하위 그래프 짜기」를 기본으로 켭니다.')),
+    row('auto_apply', t('바로 적용'), t('끄면 변경안만 만들고, 알림에서 골라 적용합니다. 켜 두어도 작업마다 되돌릴 수 있습니다.')),
+    h('label', t('같은 업무 동기화 최소 간격')), iv),
+    foot: [h('button.btn', { onclick: () => m.close() }, t('취소')), h('button.btn.primary', { onclick: async () => {
+      try { await api('/api/tasks/settings', { ...st, min_interval: +iv.value }); m.close(); await loadBoard(true); toast(t('저장했습니다')); } catch (e) { toastErr(e); }
+    } }, t('저장'))] });
 }
 
 // ======================================================================== 오른쪽 판 「업무」 탭 — 지금 대화의 업무
@@ -1102,23 +1119,23 @@ function settingsDlg() {
 export async function renderTasksTab(box) {
   const sid = S.cur;
   if (!sid) {
-    box.replaceChildren(h('div.tk-pad', h('div.tk-note', '세션을 열면 그 대화가 연결된 업무를 보여 줍니다.'), h('button.btn.small', { onclick: () => A.openTasks(null) }, '업무 지도 열기')));
+    box.replaceChildren(h('div.tk-pad', h('div.tk-note', t('세션을 열면 그 대화가 연결된 업무를 보여 줍니다.')), h('button.btn.small', { onclick: () => A.openTasks(null) }, t('업무 지도 열기'))));
     return;
   }
   if (!T.board) await loadBoard(true);
   let info;
   try { info = await api('/api/tasks/for-session?sid=' + sid); } catch (e) { box.replaceChildren(h('div.tk-pad', h('div.err', e.message))); return; }
   if (S.cur !== sid) return;
-  const jobs = info.jobs.length ? h('div', h('h4', '이 대화의 Qwen 작업'), h('div.tk-list', info.jobs.map(jobItem))) : null;
+  const jobs = info.jobs.length ? h('div', h('h4', t('이 대화의 Qwen 작업')), h('div.tk-list', info.jobs.map(jobItem))) : null;
   if (!info.nodes.length) {
     const pl = info.placement;
-    const why = !pl ? (info.settings.auto_place ? '첫 턴이 끝나면 Qwen이 이 대화의 자리를 정합니다.' : '자동 배치가 꺼져 있습니다.')
-      : pl.action === 'ignore' ? 'Qwen이 일회성 대화로 보고 업무에 넣지 않았습니다. 대화가 이어지면 다시 봅니다.' : '연결이 끊겨 있습니다.';
-    box.replaceChildren(h('div.tk-pad', h('h3', '이 대화의 업무'), h('div.tk-note', why),
+    const why = !pl ? (info.settings.auto_place ? t('첫 턴이 끝나면 Qwen이 이 대화의 자리를 정합니다.') : t('자동 배치가 꺼져 있습니다.'))
+      : pl.action === 'ignore' ? t('Qwen이 일회성 대화로 보고 업무에 넣지 않았습니다. 대화가 이어지면 다시 봅니다.') : t('연결이 끊겨 있습니다.');
+    box.replaceChildren(h('div.tk-pad', h('h3', t('이 대화의 업무')), h('div.tk-note', why),
       h('div.tk-acts', { style: { marginTop: '10px' } },
-        h('button.btn.small.primary', { onclick: async () => { await api('/api/tasks/place', { sid }); toast('Qwen이 자리를 정합니다 — 10~30초'); } }, icon('sparkle'), 'Qwen에게 맡기기'),
-        h('button.btn.small', { onclick: () => pickNodeFor(sid) }, '직접 고르기'),
-        h('button.btn.small', { onclick: () => newTaskFromSession(sid) }, '새 업무로 등록')),
+        h('button.btn.small.primary', { onclick: async () => { await api('/api/tasks/place', { sid }); toast(t('Qwen이 자리를 정합니다 — 10~30초')); } }, icon('sparkle'), t('Qwen에게 맡기기')),
+        h('button.btn.small', { onclick: () => pickNodeFor(sid) }, t('직접 고르기')),
+        h('button.btn.small', { onclick: () => newTaskFromSession(sid) }, t('새 업무로 등록'))),
       jobs));
     return;
   }
@@ -1126,17 +1143,17 @@ export async function renderTasksTab(box) {
   for (const nd of info.nodes) {
     const mini = miniMap(nd.root, nd.id);
     parts.push(h('div.tk-card-box',
-      h('div.tk-path', nd.path.slice(0, -1).join(' › ') || '맨 위 업무'),
+      h('div.tk-path', nd.path.slice(0, -1).join(' › ') || t('맨 위 업무')),
       h('div.tk-row', h('b.grow', nd.title), h('span.tk-pill.st-' + nd.status, STK[nd.status])),
       nd.children ? h('div.tk-prog', { style: { margin: '6px 0' } }, h('i', { style: { width: nd.pct + '%' } })) : null,
       mini,
       h('div.tk-acts', { style: { marginTop: '8px' } },
-        h('button.btn.small.primary', { onclick: () => runJob(nd.id, 'sync') }, icon('refresh'), '지금 동기화'),
-        h('button.btn.small', { onclick: () => A.openTasks(T.board.nodes[nd.id].parent ?? null, false, nd.id) }, '업무 지도에서 보기'),
-        h('button.btn.small', { onclick: () => ops([{ op: 'unlink', id: nd.id, session: sid }]).then(() => renderTasksTab(box)) }, '연결 끊기'))));
+        h('button.btn.small.primary', { onclick: () => runJob(nd.id, 'sync') }, icon('refresh'), t('지금 동기화')),
+        h('button.btn.small', { onclick: () => A.openTasks(T.board.nodes[nd.id].parent ?? null, false, nd.id) }, t('업무 지도에서 보기')),
+        h('button.btn.small', { onclick: () => ops([{ op: 'unlink', id: nd.id, session: sid }]).then(() => renderTasksTab(box)) }, t('연결 끊기')))));
   }
-  box.replaceChildren(h('div.tk-pad', h('h3', '이 대화의 업무'), parts, jobs,
-    h('details.tk-more', h('summary', '노드 자세히 보기·고치기'), T.board.nodes[info.nodes[0].id] ? nodeDetail(info.nodes[0].id) : null)));
+  box.replaceChildren(h('div.tk-pad', h('h3', t('이 대화의 업무')), parts, jobs,
+    h('details.tk-more', h('summary', t('노드 자세히 보기·고치기')), T.board.nodes[info.nodes[0].id] ? nodeDetail(info.nodes[0].id) : null)));
 }
 
 // 업무 하나(root)의 작은 지도 — 이 대화의 노드(hl)를 강조, 누르면 업무 지도로
@@ -1153,12 +1170,12 @@ function miniMap(root, hl) {
   svg.style.height = H + 'px';
   world.setAttribute('transform', 'translate(4,4)');
   svg.addEventListener('click', (e) => { const n = e.target.closest('.tk-n, .tk-grp'); A.openTasks(root, false, n ? n.dataset.id : hl); });
-  return h('div.tk-mini-wrap', { title: '눌러서 업무 지도에서 보기' }, svg);
+  return h('div.tk-mini-wrap', { title: t('눌러서 업무 지도에서 보기') }, svg);
 }
 
 function pickNodeFor(sid) {
   const opts = Object.values(T.board.nodes).map((n) => ({ id: n.id, label: pathOf(n.id) })).sort((a, b) => a.label.localeCompare(b.label));
-  const q = h('input.input', { placeholder: '걸러 보기', autofocus: true });
+  const q = h('input.input', { placeholder: t('걸러 보기'), autofocus: true });
   const list = h('div.tk-list', { style: { marginTop: '8px', maxHeight: '50vh', overflow: 'auto' } });
   const draw = () => {
     const f = q.value.trim().toLowerCase();
@@ -1167,13 +1184,13 @@ function pickNodeFor(sid) {
     } }, h('div.grow', h('div.t', o.label)), h('span.tk-pill.st-' + AG(o.id).status, STK[AG(o.id).status]))));
   };
   q.addEventListener('input', draw);
-  const m = modal({ title: '이 대화를 연결할 업무', body: h('div', q, list), cls: 'lg' });
+  const m = modal({ title: t('이 대화를 연결할 업무'), body: h('div', q, list), cls: 'lg' });
   draw();
 }
 
 async function newTaskFromSession(sid) {
   const s = S.sessions.get(sid) || {};
-  const r = await ops([{ op: 'add', ref: 'new', parent: null, title: (s.title || '새 업무').slice(0, 80), status: 'doing', sessions: [sid], projects: s.cwd ? [s.cwd] : [] }]);
+  const r = await ops([{ op: 'add', ref: 'new', parent: null, title: (s.title || t('새 업무')).slice(0, 80), status: 'doing', sessions: [sid], projects: s.cwd ? [s.cwd] : [] }]);
   if (r.refs.new) runJob(r.refs.new, 'build');
   emit('tasksTab');
 }
@@ -1181,16 +1198,16 @@ async function newTaskFromSession(sid) {
 // ======================================================================== 사이드바 한 줄 · 세션 머리줄
 
 export function tasksPill() {
-  const el = h('button.tk-side-pill', { onclick: () => A.openTasks(null), title: '업무 지도' });
+  const el = h('button.tk-side-pill', { onclick: () => A.openTasks(null), title: t('업무 지도') });
   const draw = () => {
-    if (!T.board) { el.replaceChildren(icon('map'), h('span.lbl', '업무 지도')); return; }
+    if (!T.board) { el.replaceChildren(icon('map'), h('span.lbl', t('업무 지도'))); return; }
     const ids = Object.keys(T.board.nodes);
     const doing = ids.filter((id) => !T.board.agg[id].children && T.board.nodes[id].status === 'doing').length;
     const blocked = ids.filter((id) => T.board.nodes[id].status === 'blocked').length;
     const fresh = Object.keys(T.board.fresh).length;
     const busy = (T.board.busy || []).length;
-    el.replaceChildren(icon('map'), h('span.lbl', '업무 지도'),
-      h('span.txt', `진행 ${doing}`, blocked ? h('span.bad', ` · 막힘 ${blocked}`) : null, fresh ? h('span.fresh', ` · 새 대화 ${fresh}`) : null),
+    el.replaceChildren(icon('map'), h('span.lbl', t('업무 지도')),
+      h('span.txt', L('진행 ', '') + doing + L('', ' doing'), blocked ? h('span.bad', t(' · 막힘 {0}', blocked)) : null, fresh ? h('span.fresh', tn(fresh, ' · 새 대화 {0}', ' · {0} new chat', ' · {0} new chats')) : null),
       busy ? h('span.tk-spin') : null);
   };
   on('tasksBoard', draw);
@@ -1204,7 +1221,7 @@ export function sessionChip(sid) {
   if (!ids || !ids.length) return null;
   const id = ids[0], a = T.board.agg[id];
   if (!a) return null;
-  return h('span.chip.tk-sess-chip.st-' + a.status, { title: '업무: ' + pathOf(id) + '\n누르면 「업무」 탭', onclick: (e) => { e.stopPropagation(); A.openPanel('tasks'); } },
+  return h('span.chip.tk-sess-chip.st-' + a.status, { title: t('업무: {0}\n누르면 「업무」 탭', pathOf(id)), onclick: (e) => { e.stopPropagation(); A.openPanel('tasks'); } },
     icon('map'), N(id).title.slice(0, 24), a.children ? ` ${a.pct}%` : '');
 }
 

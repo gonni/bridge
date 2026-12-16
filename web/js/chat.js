@@ -8,6 +8,7 @@ import { sessMenu, markCurrent } from './sidebar.js';
 import { ctxMeter, sessionUsage } from './usage.js';
 import { openSummary } from './sumup.js';
 import { sessionChip } from './tasks.js';
+import { t, tn, L } from './i18n.js';
 
 let A;
 let main, headEl, statusEl, bodyEl, queueEl, composer;
@@ -22,7 +23,7 @@ export function initChat(actions) {
   queueEl = h('div.queue-area');
   composer = new Composer({ onSend: send, onStop: stop, onOpt: setOpt });
   main.replaceChildren(headEl, statusEl, bodyEl, queueEl, composer.el);
-  dropZone(main, (files) => { if (V && (V.sid || V.draft)) composer.addFiles(files); else toast('먼저 세션을 열거나 새로 만드세요', { err: true }); });
+  dropZone(main, (files) => { if (V && (V.sid || V.draft)) composer.addFiles(files); else toast(t('먼저 세션을 열거나 새로 만드세요'), { err: true }); });
   // 화면 밖에 떨어뜨려도 브라우저가 파일을 열지 않게
   addEventListener('dragover', (e) => e.preventDefault());
   addEventListener('drop', (e) => e.preventDefault());
@@ -73,7 +74,7 @@ function newView(o) {
   const inner = h('div.convo-inner');
   const ask = h('div.convo-inner', { style: { marginTop: '10px' } });
   const convo = h('div.convo', inner, ask);
-  const toBtm = h('button.btn.small.to-bottom', { hidden: true, onclick: () => scrollBottom(true) }, icon('down'), '맨 아래로');
+  const toBtm = h('button.btn.small.to-bottom', { hidden: true, onclick: () => scrollBottom(true) }, icon('down'), t('맨 아래로'));
   const qpin = h('div.qpin', { hidden: true });
   convo.addEventListener('scroll', () => {
     if (!V || V.convo !== convo) return;
@@ -103,29 +104,29 @@ function updatePin() {
   if (!el || el.getBoundingClientRect().bottom - top > 48) { V.qpin.hidden = true; V.pinIdx = -1; return; }
   if (V.pinIdx === i && !V.qpin.hidden) return;
   V.pinIdx = i;
-  const txt = (el.querySelector('.bubble')?.textContent || '').trim() || (el.querySelector('.imgs') ? '(그림)' : '(첨부)');
+  const txt = (el.querySelector('.bubble')?.textContent || '').trim() || (el.querySelector('.imgs') ? t('(그림)') : t('(첨부)'));
   const when = el.querySelector('.meta')?.textContent || '';
-  const go = (k) => { const t = us[k]; if (t) V.convo.scrollTop += t.getBoundingClientRect().top - top - 10; };
+  const go = (k) => { const u = us[k]; if (u) V.convo.scrollTop += u.getBoundingClientRect().top - top - 10; };
   const long = txt.length > 140 || txt.split('\n').filter((l) => l.trim()).length > 2;
   const mode = long ? LS.get('qpinMode', 'sum') : 'raw';
   const setMode = (m) => { LS.set('qpinMode', m); V.pinIdx = -1; updatePin(); };
   V.qpin.replaceChildren(h('div.qpin-card' + (mode === 'full' ? '.full' : ''),
-    h('span.qpin-n', { title: '이 응답을 부른 질의' }, `질의 ${i + 1}/${us.length}`),
+    h('span.qpin-n', { title: t('이 응답을 부른 질의') }, t('질의 {0}/{1}', i + 1, us.length)),
     qpinBody(txt, mode, () => go(i)),
     long ? h('div.seg.qpin-seg',
-      h('button' + (mode === 'sum' ? '.on' : ''), { title: '로컬 모델이 줄인 요점', onclick: () => setMode('sum') }, '요약'),
-      h('button' + (mode === 'full' ? '.on' : ''), { title: '질의 전체(길면 안에서 스크롤)', onclick: () => setMode('full') }, '전체')) : null,
+      h('button' + (mode === 'sum' ? '.on' : ''), { title: t('로컬 모델이 줄인 요점'), onclick: () => setMode('sum') }, t('요약')),
+      h('button' + (mode === 'full' ? '.on' : ''), { title: t('질의 전체(길면 안에서 스크롤)'), onclick: () => setMode('full') }, L('전체', 'Full'))) : null,
     when ? h('span.qpin-t', when) : null,
-    h('button.icon-btn.sm', { title: '앞 질의', disabled: i <= 0 ? true : null, onclick: () => go(i - 1) }, icon('chev')),
-    h('button.icon-btn.sm', { title: '다음 질의', disabled: i >= us.length - 1 ? true : null, onclick: () => go(i + 1) }, icon('chev'))));
+    h('button.icon-btn.sm', { title: t('앞 질의'), disabled: i <= 0 ? true : null, onclick: () => go(i - 1) }, icon('chev')),
+    h('button.icon-btn.sm', { title: t('다음 질의'), disabled: i >= us.length - 1 ? true : null, onclick: () => go(i + 1) }, icon('chev'))));
   V.qpin.hidden = false;
 }
 
 // 긴 질의: 「요약」 = 로컬 모델이 줄인 요점(서버 /api/qsum, 같은 글은 저장해 둔 것), 「전체」 = 원문 전부
 const QS = new Map();   // 원문 → {sum} | {err, t} | {busy}
-const cleanQ = (t) => t.split('\n').map((l) => l.trim()).filter((l) => l && !/^[-=_*]{3,}$/.test(l)).join(' · ').replace(/\s+/g, ' ');
+const cleanQ = (s) => s.split('\n').map((l) => l.trim()).filter((l) => l && !/^[-=_*]{3,}$/.test(l)).join(' · ').replace(/\s+/g, ' ');
 function qpinBody(txt, mode, onGo) {
-  const q = (kids, cls = '') => h('div.qpin-q' + cls, { title: '눌러서 그 질의로', onclick: onGo }, kids);
+  const q = (kids, cls = '') => h('div.qpin-q' + cls, { title: t('눌러서 그 질의로'), onclick: onGo }, kids);
   if (mode === 'raw') return q(txt);
   if (mode === 'full') return q(txt, '.full');
   const hit = QS.get(txt);
@@ -136,12 +137,12 @@ function qpinBody(txt, mode, onGo) {
   const prev = cleanQ(txt);
   if (!hit || (hit.err && Date.now() - hit.t > 60000)) {
     QS.set(txt, { busy: true });
-    api('/api/qsum', { text: txt }).then((r) => { QS.set(txt, r.summary ? { sum: r.summary } : { err: '빈 답', t: Date.now() }); })
+    api('/api/qsum', { text: txt }).then((r) => { QS.set(txt, r.summary ? { sum: r.summary } : { err: t('빈 답'), t: Date.now() }); })
       .catch((e) => QS.set(txt, { err: e.message, t: Date.now() }))
       .finally(() => { if (V) { V.pinIdx = -1; updatePin(); } });
   }
   const st = QS.get(txt);
-  return q([h('span.qpin-prev', prev), st && st.err ? h('span.qpin-note', ' (요약 못 함 — 「전체」로 보기)') : h('span.qpin-note', h('span.spin'), ' 요약 중')], '.sum');
+  return q([h('span.qpin-prev', prev), st && st.err ? h('span.qpin-note', t(' (요약 못 함 — 「전체」로 보기)')) : h('span.qpin-note', h('span.spin'), t(' 요약 중'))], '.sum');
 }
 
 function scrollBottom(force) {
@@ -165,25 +166,25 @@ export function showHome() {
   statusEl.hidden = true;
   queueEl.replaceChildren();
   composer.el.hidden = true;
-  const qa = (ic, t, s, fn) => h('button.qa', { onclick: fn }, h('b', icon(ic), t), h('span', s));
+  const qa = (ic, ttl, s, fn) => h('button.qa', { onclick: fn }, h('b', icon(ic), ttl), h('span', s));
   const recent = [...S.sessions.values()].filter((s) => !s.archived).sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 8);
   const busy = [...S.sessions.values()].filter((s) => ['busy', 'ask'].includes(runState(s)));
   bodyEl.replaceChildren(h('div.empty', { style: { position: 'absolute', inset: '0' } }, h('div.empty-card',
-    h('h2', '무엇을 할까요?'),
-    h('p.lead', busy.length ? `지금 ${busy.length}개 세션이 작업 중입니다.` : `Claude Code나 ${S.where} Qwen4로 프로젝트 폴더에서 바로 작업합니다.`),
+    h('h2', t('무엇을 할까요?')),
+    h('p.lead', busy.length ? tn(busy.length, '지금 {0}개 세션이 작업 중입니다.', '{0} session is working right now.', '{0} sessions are working right now.') : t('Claude Code나 {0} Qwen4로 프로젝트 폴더에서 바로 작업합니다.', S.where)),
     h('div.qa-grid',
-      qa('plus', '새 세션', S.projects.length ? '프로젝트를 골라 대화를 시작' : '먼저 프로젝트 폴더를 추가하세요', (e) => S.projects.length ? A.pickProject(e) : A.newProject()),
-      qa('folder', '프로젝트 추가', 'Mac의 작업 폴더를 묶음으로 등록', () => A.newProject()),
-      qa('inbox', '기존 세션 가져오기', '데스크톱 앱·터미널에서 하던 대화 이어 하기', () => A.importSessions()),
-      qa('list', '오늘의 진행 현황', '세션마다 어디까지 왔고 내가 무엇을 정해야 하는지', () => A.openDigest()),
-      qa('plug', 'MCP 서버', '세션에 붙는 바깥 도구 — 등록·연결 시험·도구 목록', () => A.openMcp()),
-      qa('map', '업무 지도', '업무 그래프 · 대화 연결 · Qwen 자동 동기화', () => A.openTasks(null)),
-      qa('gpu', `${S.gpuName} 작업 줄`, 'GPU 상태와 줄 선 작업 보기', () => A.openPanel('gpu')),
-      qa('term', '터미널', '프로젝트 폴더에서 셸 열기', (e) => S.projects.length ? A.pickProject(e, (pid) => A.openTerminal(pid)) : A.newProject())),
-    recent.length ? h('div.recent-list', h('h3', '최근 세션'),
+      qa('plus', t('새 세션'), S.projects.length ? t('프로젝트를 골라 대화를 시작') : t('먼저 프로젝트 폴더를 추가하세요'), (e) => S.projects.length ? A.pickProject(e) : A.newProject()),
+      qa('folder', t('프로젝트 추가'), t('Mac의 작업 폴더를 묶음으로 등록'), () => A.newProject()),
+      qa('inbox', t('기존 세션 가져오기'), t('데스크톱 앱·터미널에서 하던 대화 이어 하기'), () => A.importSessions()),
+      qa('list', t('오늘의 진행 현황'), t('세션마다 어디까지 왔고 내가 무엇을 정해야 하는지'), () => A.openDigest()),
+      qa('plug', t('MCP 서버'), t('세션에 붙는 바깥 도구 — 등록·연결 시험·도구 목록'), () => A.openMcp()),
+      qa('map', t('업무 지도'), t('업무 그래프 · 대화 연결 · Qwen 자동 동기화'), () => A.openTasks(null)),
+      qa('gpu', t('{0} 작업 줄', S.gpuName), t('GPU 상태와 줄 선 작업 보기'), () => A.openPanel('gpu')),
+      qa('term', t('터미널'), t('프로젝트 폴더에서 셸 열기'), (e) => S.projects.length ? A.pickProject(e, (pid) => A.openTerminal(pid)) : A.newProject())),
+    recent.length ? h('div.recent-list', h('h3', t('최근 세션')),
       recent.map((s) => h('div.sess', { onclick: () => A.open(s.id) },
         h('span.st', h('span.st-dot.' + runState(s))),
-        h('div.body', h('div.t', s.title || '새 세션'),
+        h('div.body', h('div.t', s.title || t('새 세션')),
           h('div.sub', s.backend === 'qwen' ? h('span.chip.q4', 'Q4') : null, h('span.ell', (project(s.project) || {}).name || ''), h('span.faint', { style: { marginLeft: 'auto' } }, ago(s.updated))))))) : null)));
 }
 
@@ -211,8 +212,8 @@ export function openDraft(pid, opts = {}) {
   V.inner.appendChild(h('div.draft-intro',
     h('h2', p.name),
     h('div.path', p.path),
-    h('p', '첫 메시지를 보내면 세션이 시작됩니다. 파일은 아래 입력창에 끌어 놓으세요.'),
-    h('label.check', { style: { justifyContent: 'center', marginTop: '10px' } }, wt, '따로 떨어진 git worktree에서 작업 (--worktree)')));
+    h('p', t('첫 메시지를 보내면 세션이 시작됩니다. 파일은 아래 입력창에 끌어 놓으세요.')),
+    h('label.check', { style: { justifyContent: 'center', marginTop: '10px' } }, wt, t('따로 떨어진 git worktree에서 작업 (--worktree)'))));
   renderHead();
   renderStatus();
   syncComposer();
@@ -231,7 +232,7 @@ export async function openSession(sid) {
   const v = newView({ sid, sess: s, loading: true });
   const p = project(s.project);
   setCwd(s.cwd || (p && p.path) || '');
-  v.inner.appendChild(h('div.empty-s', { style: { textAlign: 'center' } }, h('span.spin'), ' 대화를 불러오는 중…'));
+  v.inner.appendChild(h('div.empty-s', { style: { textAlign: 'center' } }, h('span.spin'), t(' 대화를 불러오는 중…')));
   renderHead();
   renderStatus();
   syncComposer();
@@ -242,7 +243,7 @@ export async function openSession(sid) {
   try { hist = await api(`/api/sessions/${sid}/history`); }
   catch (e) {
     if (V !== v) return;
-    v.inner.replaceChildren(h('div.msg-note.error', '불러오지 못했습니다: ' + e.message));
+    v.inner.replaceChildren(h('div.msg-note.error', t('불러오지 못했습니다: ') + e.message));
     v.loading = false;
     return;
   }
@@ -267,8 +268,8 @@ export async function openSession(sid) {
   if (v.hasMore) v.inner.appendChild(moreBtn());
   for (const m of hist.messages || []) applyMsg(m, v.inner);
   if (!(hist.messages || []).length) {
-    v.inner.appendChild(h('div.draft-intro', h('h2', v.sess.title || '새 세션'), h('div.path', v.sess.cwd || ''),
-      h('p', hist.found ? '보여 줄 메시지가 없습니다.' : '아직 대화가 없습니다. 첫 메시지를 보내세요.')));
+    v.inner.appendChild(h('div.draft-intro', h('h2', v.sess.title || t('새 세션')), h('div.path', v.sess.cwd || ''),
+      h('p', hist.found ? t('보여 줄 메시지가 없습니다.') : t('아직 대화가 없습니다. 첫 메시지를 보내세요.'))));
   }
   if (live) {
     for (const pt of live.partial || []) {
@@ -277,7 +278,7 @@ export async function openSession(sid) {
       makePart(pt.mid, pt.idx, pt.type, pt.name, pt.text || '', pt.n || 0, pt.id);
     }
     for (const q of live.pending || []) addAsk(q);
-    if (live.queued > 0) queueEl.appendChild(h('div.qlabel', `보낸 메시지 ${live.queued}개가 차례를 기다립니다`));
+    if (live.queued > 0) queueEl.appendChild(h('div.qlabel', tn(live.queued, '보낸 메시지 {0}개가 차례를 기다립니다', '{0} sent message is waiting its turn', '{0} sent messages are waiting their turn')));
   }
   const buf = v.buf;
   v.buf = [];
@@ -301,7 +302,7 @@ function linkImgs(sid, msgs) {
 }
 
 function moreBtn() {
-  return h('button.btn.small.more-hist', { onclick: loadMore }, icon('clock'), '이전 대화 더 보기');
+  return h('button.btn.small.more-hist', { onclick: loadMore }, icon('clock'), t('이전 대화 더 보기'));
 }
 
 async function loadMore() {
@@ -336,7 +337,7 @@ function onEvent(ev) {
 }
 
 function apply(ev) {
-  try { apply1(ev); } catch (e) { console.error('사건 적용 실패', e, ev); }
+  try { apply1(ev); } catch (e) { console.error('사건 적용 실패', e, ev); }   // i18n-ok 콘솔 기록
 }
 
 function apply1(ev) {
@@ -347,12 +348,12 @@ function apply1(ev) {
     case 'd': if (!old) deltaPart(ev); break;
     case 'think': {
       const p = [...V.parts.values()].reverse().find((x) => x.type === 'thinking');
-      if (p && ev.n) p.th.setLabel(`생각 중… ${tok(ev.n)} 토큰`);
+      if (p && ev.n) p.th.setLabel(t('생각 중… {0} 토큰', tok(ev.n)));
       break;
     }
     case 'perm': addAsk(ev.req); break;
     case 'perm_done': doneAsk(ev.rid, ev.behavior); break;
-    case 'perm_auto': if (!old) V.inner.appendChild(h('div.msg-note.info', { title: 'CLI의 안전 확인을 Bridge가 대신 허용했습니다(설정에서 끌 수 있음)' }, icon('shield'), '자동 허용 · ' + (ev.why || ''))); break;
+    case 'perm_auto': if (!old) V.inner.appendChild(h('div.msg-note.info', { title: t('CLI의 안전 확인을 Bridge가 대신 허용했습니다(설정에서 끌 수 있음)') }, icon('shield'), t('자동 허용 · ') + (ev.why || ''))); break;
     case 'result': if (!old) addResult(ev); break;
     case 'note': if (!old) V.inner.appendChild(h('div.msg-note.' + (ev.level === 'error' ? 'error' : 'warn'), icon('alert'), ev.text)); break;
     case 'init': V.init = ev.init || {}; renderHead(); syncComposer(); break;
@@ -363,13 +364,15 @@ function apply1(ev) {
       break;
     case 'partial_clear': clearParts(); break;
     case 'deep':   // 울트라 갈래를 멈춰 메시지를 보내지 않음
-      if (!old && ev.op === 'cancel') for (const el of V.queued) { const m = el.querySelector('.meta'); if (m) m.textContent = '울트라 분석을 멈춰 보내지 않았습니다'; }
+      if (!old && ev.op === 'cancel') for (const el of V.queued) { const m = el.querySelector('.meta'); if (m) m.textContent = ULTRA_STOPPED; }
       break;
   }
   scrollBottom();
 }
 
 // ---------- 메시지 ----------
+
+const ULTRA_STOPPED = t('울트라 분석을 멈춰 보내지 않았습니다');
 
 function group(target) {
   const last = target.lastElementChild;
@@ -382,7 +385,10 @@ function group(target) {
 function applyMsg(m, target, older) {
   // 메시지 하나가 그리다 실패해도 나머지 대화는 보이게
   try { applyMsg1(m, target, older); }
-  catch (e) { console.error('메시지 그리기 실패', e, m); target.appendChild(h('div.msg-note.warn', icon('alert'), '이 메시지를 그리지 못했습니다: ' + e.message)); }
+  catch (e) {
+    console.error('메시지 그리기 실패', e, m);   // i18n-ok 콘솔 기록
+    target.appendChild(h('div.msg-note.warn', icon('alert'), t('이 메시지를 그리지 못했습니다: ') + e.message));
+  }
 }
 
 function applyMsg1(m, target, older) {
@@ -420,10 +426,10 @@ function applyMsg1(m, target, older) {
     return;
   }
   if (m.role === 'system') {
-    const t = (m.blocks[0] || {}).text || '';
-    if (m.kind === 'compact') target.appendChild(h('div.msg-note', h('span.line'), icon('archive'), t, h('span.line')));
-    else if (m.kind === 'error') target.appendChild(h('div.msg-note.error', t));
-    else if (m.kind === 'command_output') target.appendChild(h('div.out-pre', { style: { alignSelf: 'stretch' } }, cleanOut(t)));
+    const tx = (m.blocks[0] || {}).text || '';
+    if (m.kind === 'compact') target.appendChild(h('div.msg-note', h('span.line'), icon('archive'), tx, h('span.line')));
+    else if (m.kind === 'error') target.appendChild(h('div.msg-note.error', tx));
+    else if (m.kind === 'command_output') target.appendChild(h('div.out-pre', { style: { alignSelf: 'stretch' } }, cleanOut(tx)));
   }
 }
 
@@ -460,19 +466,19 @@ function kofixWrap(text, md) {
   const key = kofixKey(text);
   const st = { fixed: null, showing: 'orig' };
   const body = h('div.kofix-body', md);
-  const btn = h('button.btn.small.ghost.kofix-btn', { title: 'Qwen 답에 섞인 한자·간체자·가나 등을 한국어 낱말로 바꿔 보여 줍니다(코드·주소는 그대로). 원문은 그대로 남습니다' });
+  const btn = h('button.btn.small.ghost.kofix-btn', { title: t('Qwen 답에 섞인 한자·간체자·가나 등을 한국어 낱말로 바꿔 보여 줍니다(코드·주소는 그대로). 원문은 그대로 남습니다') });
   const info = h('span.kofix-info');
   const show = (which) => {
     st.showing = which;
     body.replaceChildren(renderMd(which === 'fixed' ? st.fixed.text : text, mdCtx));
     wrap.classList.toggle('fixed', which === 'fixed');
-    btn.replaceChildren(icon(which === 'fixed' ? 'refresh' : 'sparkle'), which === 'fixed' ? '원문 보기' : st.fixed ? '정제본 보기' : '한국어 정제');
-    info.textContent = which === 'fixed' ? `정제됨 · 낱말 ${st.fixed.found}개${st.fixed.left ? ` · ${st.fixed.left}개 못 고침` : ''}` : `외국 문자 낱말 ${foreignCount(text)}개`;
+    btn.replaceChildren(icon(which === 'fixed' ? 'refresh' : 'sparkle'), which === 'fixed' ? t('원문 보기') : st.fixed ? t('정제본 보기') : t('한국어 정제'));
+    info.textContent = which === 'fixed' ? t('정제됨 · 낱말 {0}개', st.fixed.found) + (st.fixed.left ? t(' · {0}개 못 고침', st.fixed.left) : '') : t('외국 문자 낱말 {0}개', foreignCount(text));
   };
   btn.addEventListener('click', async () => {
     if (st.fixed) { show(st.showing === 'fixed' ? 'orig' : 'fixed'); return; }
     btn.disabled = true;
-    btn.replaceChildren(h('span.spin'), '정제 중…');
+    btn.replaceChildren(h('span.spin'), t('정제 중…'));
     try {
       st.fixed = await api(`/api/sessions/${V.sid}/kofix`, { text });
       if (V.kofix) V.kofix[key] = st.fixed;
@@ -487,8 +493,8 @@ function kofixWrap(text, md) {
   return wrap;
 }
 
-function cleanOut(t) {
-  return (t || '').replace(/<\/?local-command-(stdout|stderr)>/g, '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim() || '(출력 없음)';
+function cleanOut(s) {
+  return (s || '').replace(/<\/?local-command-(stdout|stderr)>/g, '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim() || t('(출력 없음)');
 }
 
 function userEl(m) {
@@ -499,14 +505,14 @@ function userEl(m) {
     return h('div.msg-cmd', (name.startsWith('/') ? name : '/' + name) + (args ? ' ' + args : ''));
   }
   if (m.kind === 'command_output') return h('div.out-pre', { style: { alignSelf: 'stretch' } }, cleanOut(texts));
-  if (m.kind === 'interrupted') return h('div.msg-note.warn', icon('stop'), '사용자가 중단했습니다');
+  if (m.kind === 'interrupted') return h('div.msg-note.warn', icon('stop'), t('사용자가 중단했습니다'));
   if (m.kind === 'compact_summary') {
     const th = thinkingEl(texts, false);
-    th.setLabel('이전 대화 요약');
+    th.setLabel(t('이전 대화 요약'));
     return th.el;
   }
   if (/^\s*<bridge-review>/.test(texts)) {   // 심층: Bridge가 자동으로 보낸 검토 요청
-    return h('details.thinking.deep-note', h('summary', icon('search'), '심층 검토 — Bridge가 자동으로 요청함'),
+    return h('details.thinking.deep-note', h('summary', icon('search'), t('심층 검토 — Bridge가 자동으로 요청함')),
       h('div.tx', texts.replace(/<\/?bridge-review>/g, '').trim()));
   }
   const ho = /^\s*<bridge-handoff from="([^"]*)" title="([^"]*)">([\s\S]*?)<\/bridge-handoff>\s*/.exec(texts);
@@ -515,6 +521,7 @@ function userEl(m) {
   if (ro) raw = raw.slice(ro[0].length);
   const dm = raw.match(/\n*<bridge-drafts>([\s\S]*?)<\/bridge-drafts>\s*$/);
   if (dm) { drafts = dm[1].trim(); raw = raw.slice(0, dm.index); }
+  const nDrafts = (drafts.match(/^## 초안 /gm) || []).length;   // i18n-ok 서버(deep.py)가 쓴 머리글
   const sp = splitAttachments(raw);
   const files = sp.files;
   // 다른 대화 참조(@세션…): 서버가 글 뒤에 붙인 참고 자료 묶음은 떼고 딱지로만 보여 준다
@@ -530,19 +537,19 @@ function userEl(m) {
   const showFiles = files.filter((f) => !/^image\//.test(f.mime) || !imgs.length);
   if (!text.trim() && !imgs.length && !showFiles.length && !docs.length && !ho) return null;
   return h('div.msg-user',
-    ho ? h('details.thinking.handoff-note', h('summary', icon('ext'), `이전 대화에서 이어옴 — 「${ho[2]}」`),
-      S.sessions.has(ho[1]) ? h('button.btn.small', { style: { margin: '6px 0' }, onclick: () => A.open(ho[1]) }, '원래 대화 열기') : null,
+    ho ? h('details.thinking.handoff-note', h('summary', icon('ext'), t('이전 대화에서 이어옴 — 「{0}」', ho[2])),
+      S.sessions.has(ho[1]) ? h('button.btn.small', { style: { margin: '6px 0' }, onclick: () => A.open(ho[1]) }, t('원래 대화 열기')) : null,
       renderMd(ho[3].trim(), mdCtx)) : null,
-    imgs.length ? h('div.imgs', imgs.map((b) => b.src ? h('img', { src: b.src, loading: 'lazy', onclick: () => lightbox(b.src) }) : h('span.chip', '그림(큼)'))) : null,
+    imgs.length ? h('div.imgs', imgs.map((b) => b.src ? h('img', { src: b.src, loading: 'lazy', onclick: () => lightbox(b.src) }) : h('span.chip', t('그림(큼)')))) : null,
     text.trim() ? h('div.bubble', text.trim()) : null,
     showFiles.length || docs.length ? attChips(showFiles, docs) : null,
     refs.length ? h('div.ref-chips', refs.map((r) => h('button.ref-chip' + (r.mode === 'error' ? '.err' : ''), {
-      title: (r.mode === 'full' ? '이 대화의 글 전체를 참고 자료로 붙여 보냄' : r.mode === 'error' ? '참고 자료를 읽지 못했습니다' : '이 대화의 요약을 참고 자료로 붙여 보냄') + '\n누르면 그 대화를 엽니다',
-      onclick: () => (S.sessions.has(r.sid) ? A.open(r.sid) : toast('목록에 없는 대화입니다', { err: true })),
-    }, icon('chat'), h('span.n', r.title || r.sid.slice(0, 8)), h('span.m', r.mode === 'full' ? '전체' : r.mode === 'error' ? '실패' : '요약')))) : null,
-    ro ? (ro[1] ? h('div.ro-chip.off', { title: '「검토만」을 풀고 보낸 첫 메시지 — 이제 파일을 고칠 수 있다고 알림' }, icon('edit'), '검토만 풀림')
-      : h('div.ro-chip', { title: '「검토만」(읽기 전용) 방식으로 보냄 — 파일을 고치지 않고 검토 의견만' }, icon('read'), '검토만')) : null,
-    drafts ? h('details.thinking.deep-drafts', h('summary', icon('sparkle'), `울트라 — 갈래 초안 ${(drafts.match(/^## 초안 /gm) || []).length}개`), renderMd(drafts, mdCtx)) : null,
+      title: (r.mode === 'full' ? t('이 대화의 글 전체를 참고 자료로 붙여 보냄') : r.mode === 'error' ? t('참고 자료를 읽지 못했습니다') : t('이 대화의 요약을 참고 자료로 붙여 보냄')) + t('\n누르면 그 대화를 엽니다'),
+      onclick: () => (S.sessions.has(r.sid) ? A.open(r.sid) : toast(t('목록에 없는 대화입니다'), { err: true })),
+    }, icon('chat'), h('span.n', r.title || r.sid.slice(0, 8)), h('span.m', r.mode === 'full' ? L('전체', 'Full') : r.mode === 'error' ? t('실패') : t('요약'))))) : null,
+    ro ? (ro[1] ? h('div.ro-chip.off', { title: t('「검토만」을 풀고 보낸 첫 메시지 — 이제 파일을 고칠 수 있다고 알림') }, icon('edit'), t('검토만 풀림'))
+      : h('div.ro-chip', { title: t('「검토만」(읽기 전용) 방식으로 보냄 — 파일을 고치지 않고 검토 의견만') }, icon('read'), t('검토만'))) : null,
+    drafts ? h('details.thinking.deep-drafts', h('summary', icon('sparkle'), t('울트라 — 갈래 초안 {0}개', nDrafts)), renderMd(drafts, mdCtx)) : null,
     h('div.meta', m.ts ? clock(m.ts) : ''));
 }
 
@@ -557,7 +564,7 @@ function attChips(files, docs = []) {
         onclick: (e) => { if (!url) { e.preventDefault(); return; } if (/^image\//.test(f.mime || '')) { e.preventDefault(); lightbox(url); } },
       }, icon(/^image\//.test(f.mime || '') ? 'image' : /pdf/.test(f.mime || '') ? 'read' : 'file'), h('span.n', name), f.size ? h('span.faint', f.size) : null);
     }),
-    docs.map((d) => h('span.att-chip', icon('read'), h('span.n', d.title || '문서'))));
+    docs.map((d) => h('span.att-chip', icon('read'), h('span.n', d.title || t('문서')))));
 }
 
 // ---------- 흐르는 중인 블록 ----------
@@ -621,14 +628,14 @@ function addResult(ev) {
   const bits = [icon(stopped ? 'stop' : ev.is_error ? 'alert' : 'check')];
   const add = (x) => { if (bits.length > 1) bits.push(h('span.sep')); bits.push(x); };
   if (ev.duration_ms != null) add(dur(ev.duration_ms / 1000));
-  if (ev.usage && ev.usage.output_tokens) add(`출력 ${tok(ev.usage.output_tokens)} 토큰`);
+  if (ev.usage && ev.usage.output_tokens) add(t('출력 {0} 토큰', tok(ev.usage.output_tokens)));
   if (ev.cost) add('$' + ev.cost.toFixed(ev.cost < 1 ? 3 : 2));
-  if (stopped) add('중단함');
-  if (ev.is_error) add(ev.subtype === 'error_max_turns' ? '최대 횟수 도달' : ev.subtype === 'error_during_execution' ? '실행 중 오류' : '오류');
+  if (stopped) add(t('중단함'));
+  if (ev.is_error) add(ev.subtype === 'error_max_turns' ? t('최대 횟수 도달') : ev.subtype === 'error_during_execution' ? t('실행 중 오류') : t('오류'));
   V.inner.appendChild(h('div.turn-foot' + (ev.is_error ? '.err' : ''), bits));
   if (ev.is_error && ev.result) V.inner.appendChild(h('div.msg-note.error', ev.result));
   if (ev.denials && ev.denials.length) {
-    V.inner.appendChild(h('div.msg-note.warn', icon('shield'), '거부된 도구: ' + [...new Set(ev.denials.map((d) => d.tool_name))].join(', ')));
+    V.inner.appendChild(h('div.msg-note.warn', icon('shield'), t('거부된 도구: ') + [...new Set(ev.denials.map((d) => d.tool_name))].join(', ')));
   }
 }
 
@@ -669,18 +676,18 @@ function toolAsk(q) {
   else if (q.tool === 'Write') detail = h('div', h('div.desc.mono', rel(inp.file_path)), h('pre', (inp.content || '').split('\n').slice(0, 80).join('\n')));
   else if (q.tool === 'WebFetch') detail = h('pre', inp.url || '');
   else detail = h('pre', JSON.stringify(inp, null, 2).slice(0, 6000));
-  const msg = h('input.input', { placeholder: '거부하면서 대신 할 일을 알려 주기(선택)', style: { flex: '1', minWidth: '160px' } });
+  const msg = h('input.input', { placeholder: t('거부하면서 대신 할 일을 알려 주기(선택)'), style: { flex: '1', minWidth: '160px' } });
   const card = h('div.ask-card',
-    h('h4', icon('shield'), `권한 요청 · ${q.tool.startsWith('mcp__') ? q.tool.replace(/^mcp__(.+?)__/, '$1 · ') : q.tool}`),
+    h('h4', icon('shield'), t('권한 요청 · {0}', q.tool.startsWith('mcp__') ? q.tool.replace(/^mcp__(.+?)__/, '$1 · ') : q.tool)),
     q.description && q.description !== inp.file_path && rel(q.description) !== rel(inp.file_path) ? h('div.desc', q.description) : null,
-    q.blocked_path ? h('div.desc', icon('alert'), ' 작업 폴더 밖 경로: ', h('span.mono', q.blocked_path)) : null,
-    q.reason_type === 'safetyCheck' ? h('div.desc', icon('alert'), ' 「모두 허용」에서도 CLI가 묻는 안전 확인', q.auto_why ? ` · 자동 허용하지 않은 까닭: ${q.auto_why}` : '') : null,
+    q.blocked_path ? h('div.desc', icon('alert'), t(' 작업 폴더 밖 경로: '), h('span.mono', q.blocked_path)) : null,
+    q.reason_type === 'safetyCheck' ? h('div.desc', icon('alert'), t(' 「모두 허용」에서도 CLI가 묻는 안전 확인'), q.auto_why ? t(' · 자동 허용하지 않은 까닭: {0}', q.auto_why) : '') : null,
     detail,
     h('div.acts',
-      h('button.btn.primary', { onclick: () => respond(q, { behavior: 'allow' }, card) }, icon('check'), '허용'),
-      (q.suggestions || []).length ? h('button.btn', { onclick: () => respond(q, { behavior: 'allow', always: true }, card), title: '이 세션 동안 같은 종류는 묻지 않습니다' }, '이 세션에서 항상 허용') : null,
+      h('button.btn.primary', { onclick: () => respond(q, { behavior: 'allow' }, card) }, icon('check'), L('허용', 'Allow')),
+      (q.suggestions || []).length ? h('button.btn', { onclick: () => respond(q, { behavior: 'allow', always: true }, card), title: t('이 세션 동안 같은 종류는 묻지 않습니다') }, t('이 세션에서 항상 허용')) : null,
       msg,
-      h('button.btn.danger', { onclick: () => respond(q, { behavior: 'deny', message: msg.value.trim() }, card) }, icon('x'), '거부')));
+      h('button.btn.danger', { onclick: () => respond(q, { behavior: 'deny', message: msg.value.trim() }, card) }, icon('x'), t('거부'))));
   return card;
 }
 
@@ -689,6 +696,7 @@ function askerName() {               // 질문한 쪽 — 세션 엔진(Qwen 세
   return s && s.backend === 'qwen' ? 'Qwen4' : 'Claude';
 }
 
+const SKIP_ANSWER = t('답하지 않기');
 function questionCard(q) {
   const qs = (q.input || {}).questions || [];
   const st = qs.map(() => ({ sel: new Set(), other: '' }));
@@ -706,7 +714,7 @@ function questionCard(q) {
       return row;
     });
     const otherInp = h('input.input', {
-      placeholder: '기타 — 직접 적기', oninput: () => {
+      placeholder: t('기타 — 직접 적기'), oninput: () => {
         st[i].other = otherInp.value.trim();
         if (!multi && st[i].other) {
           st[i].sel.clear();
@@ -717,7 +725,7 @@ function questionCard(q) {
     return h('div.qblock', qq.header ? h('div.qh', qq.header) : null, h('div.qq', qq.question), opts, h('div', { style: { marginTop: '6px' } }, otherInp));
   });
   const card = h('div.ask-card.q',
-    h('h4', icon('question'), `${askerName()}가 묻습니다`),
+    h('h4', icon('question'), t('{0}가 묻습니다', askerName())),
     blocks,
     h('div.acts',
       h('button.btn.primary', {
@@ -726,54 +734,56 @@ function questionCard(q) {
           for (let i = 0; i < qs.length; i++) {
             const parts = [...st[i].sel];
             if (st[i].other) parts.push(st[i].other);
-            if (!parts.length) { toast(`「${qs[i].header || qs[i].question}」에 답을 고르세요`, { err: true }); return; }
+            if (!parts.length) { toast(t('「{0}」에 답을 고르세요', qs[i].header || qs[i].question), { err: true }); return; }
             answers[qs[i].question] = parts.join(', ');
           }
           respond(q, { behavior: 'allow', answers }, card);
         },
-      }, icon('send'), '답 보내기'),
+      }, icon('send'), t('답 보내기')),
       h('span.grow'),
-      h('button.btn.ghost', { onclick: () => respond(q, { behavior: 'deny', message: '사용자가 답하지 않고 넘겼습니다' }, card) }, '답하지 않기')));
+      h('button.btn.ghost', { onclick: () => respond(q, { behavior: 'deny', message: '사용자가 답하지 않고 넘겼습니다' }, card) }, SKIP_ANSWER)));   // i18n-ok 거부 까닭은 모델에 가는 문장
   return card;
 }
 
+const PLAN_MORE = t('계획 계속');
 function planCard(q) {
-  const msg = h('input.input', { placeholder: '고칠 점을 적고 「계획 계속」', style: { flex: '1', minWidth: '180px' } });
+  const msg = h('input.input', { placeholder: t('고칠 점을 적고 「계획 계속」'), style: { flex: '1', minWidth: '180px' } });
   const card = h('div.ask-card.plan',
-    h('h4', icon('plan'), '계획을 승인할까요?'),
+    h('h4', icon('plan'), t('계획을 승인할까요?')),
     h('div.plan-md', renderMd((q.input || {}).plan || '', mdCtx)),
     h('div.acts',
-      h('button.btn.primary', { onclick: () => respond(q, { behavior: 'allow', mode: 'acceptEdits' }, card), title: '파일 고치기는 묻지 않고 진행' }, icon('check'), '승인 · 편집 자동'),
-      h('button.btn', { onclick: () => respond(q, { behavior: 'allow', mode: 'bypassPermissions' }, card), title: '모든 도구를 묻지 않고 진행' }, '승인 · 모두 허용'),
-      h('button.btn', { onclick: () => respond(q, { behavior: 'allow', mode: 'default' }, card), title: '도구마다 묻기' }, '승인 · 매번 묻기')),
+      h('button.btn.primary', { onclick: () => respond(q, { behavior: 'allow', mode: 'acceptEdits' }, card), title: t('파일 고치기는 묻지 않고 진행') }, icon('check'), t('승인 · 편집 자동')),
+      h('button.btn', { onclick: () => respond(q, { behavior: 'allow', mode: 'bypassPermissions' }, card), title: t('모든 도구를 묻지 않고 진행') }, t('승인 · 모두 허용')),
+      h('button.btn', { onclick: () => respond(q, { behavior: 'allow', mode: 'default' }, card), title: t('도구마다 묻기') }, t('승인 · 매번 묻기'))),
     h('div.acts', msg,
-      h('button.btn', { onclick: () => respond(q, { behavior: 'deny', message: msg.value.trim() || '계획을 더 다듬어 주세요' }, card) }, '계획 계속')));
+      h('button.btn', { onclick: () => respond(q, { behavior: 'deny', message: msg.value.trim() || '계획을 더 다듬어 주세요' }, card) }, PLAN_MORE)));   // i18n-ok 거부 까닭은 모델에 가는 문장
   return card;
 }
 
 // ======================================================================== 머리·상태 줄
 
-const ST_LABEL = { busy: '처리 중', ask: '응답 필요', error: '오류', unread: '완료 — 아직 확인 안 함', idle: '쉼(프로세스 켜짐)', stopped: '꺼짐' };
+const ST_LABEL = { busy: L('처리 중', 'Working'), ask: L('응답 필요', 'Needs you'), error: t('오류'), unread: t('완료 — 아직 확인 안 함'), idle: t('쉼(프로세스 켜짐)'), stopped: L('꺼짐', 'Stopped') };
 
 function renderHead() {
-  const menuBtn = h('button.icon-btn.menu-btn', { title: '목록', onclick: () => A.toggleSide() }, icon('menu'));
+  const menuBtn = h('button.icon-btn.menu-btn', { title: t('목록'), onclick: () => A.toggleSide() }, icon('menu'));
   const tools = (pid) => h('div.tools',
-    h('button.icon-btn', { title: '파일', onclick: () => A.openPanel('files', pid) }, icon('folder')),
-    h('button.icon-btn', { title: '바뀐 파일(git)', onclick: () => A.openPanel('git', pid) }, icon('git')),
-    h('button.icon-btn', { title: '터미널 — 아래에 열기/닫기 (Ctrl+`)', onclick: () => A.toggleTerm(pid) }, icon('term')));
+    h('button.icon-btn', { title: t('파일'), onclick: () => A.openPanel('files', pid) }, icon('folder')),
+    h('button.icon-btn', { title: t('바뀐 파일(git)'), onclick: () => A.openPanel('git', pid) }, icon('git')),
+    h('button.icon-btn', { title: t('터미널 — 아래에 열기/닫기 (Ctrl+`)'), onclick: () => A.toggleTerm(pid) }, icon('term')));
   if (V && V.page) {
     headEl.replaceChildren(menuBtn, h('div.ttl', h('div.t', { style: { cursor: 'default' } }, V.title), V.crumbs ? h('div.s', V.crumbs) : null), V.tools || null);
     return;
   }
   if (!V || V.home) {
-    headEl.replaceChildren(menuBtn, h('div.ttl', h('div.t', { style: { cursor: 'default' } }, 'Bridge'), h('div.s', h('span.ell', `프로젝트 ${S.projects.length}개 · 세션 ${S.sessions.size}개`))),
-      h('div.tools', h('button.icon-btn', { title: '터미널 — 아래에 열기/닫기 (Ctrl+`)', onclick: () => A.toggleTerm() }, icon('term'))));
+    const countLine = tn(S.projects.length, '프로젝트 {0}개', '{0} project', '{0} projects') + ' · ' + tn(S.sessions.size, '세션 {0}개', '{0} session', '{0} sessions');
+    headEl.replaceChildren(menuBtn, h('div.ttl', h('div.t', { style: { cursor: 'default' } }, 'Bridge'), h('div.s', h('span.ell', countLine))),
+      h('div.tools', h('button.icon-btn', { title: t('터미널 — 아래에 열기/닫기 (Ctrl+`)'), onclick: () => A.toggleTerm() }, icon('term'))));
     return;
   }
   if (V.draft) {
     const p = project(V.pid) || {};
     headEl.replaceChildren(menuBtn,
-      h('div.ttl', h('div.t', { style: { cursor: 'default' } }, '새 세션'), h('div.s', icon('folder'), h('span.ell', p.name || ''))),
+      h('div.ttl', h('div.t', { style: { cursor: 'default' } }, t('새 세션')), h('div.s', icon('folder'), h('span.ell', p.name || ''))),
       tools(V.pid));
     return;
   }
@@ -789,24 +799,24 @@ function renderHead() {
   if (s.ctx_tokens || s.ctx_window) sub.push(ctxMeter(s, s.backend === 'qwen' ? 'qwen4-35b-a3b' : (r.model_now || V.init.model || s.ctx_model || s.model)));
   const tk = sessionChip(s.id);
   if (tk) sub.push(tk);
-  if (s.archive) sub.push(h('span.chip.arch', { title: `SSD 보관 폴더에서 읽는 중 — ${s.archive.path}\n메시지를 보내면 원래 자리로 꺼내 이어 씁니다`, onclick: () => sessionUsage(s.id) }, icon('archive'), '보관됨'));
-  else if (s.archived) sub.push(h('span.chip.arch', { title: '보관 영역에 있는 대화 — 누르면 활성 목록으로 꺼냅니다(메시지를 보내도 저절로 돌아옵니다)', onclick: () => api(`/api/sessions/${s.id}`, { archived: false }).then(() => toast('활성 목록으로 꺼냈습니다')).catch(toastErr) }, icon('archive'), '보관됨 · 꺼내기'));
-  if (s.note) sub.push(h('span.chip.note', { title: '메모\n' + s.note, onclick: () => sessionUsage(s.id) }, icon('edit'), '메모'));
-  if (s.cost) sub.push(h('span.faint', { title: 'Bridge에서 쓴 비용(추정, 구독이면 실제 청구 아님)' }, '$' + s.cost.toFixed(2)));
+  if (s.archive) sub.push(h('span.chip.arch', { title: t('SSD 보관 폴더에서 읽는 중 — {0}\n메시지를 보내면 원래 자리로 꺼내 이어 씁니다', s.archive.path), onclick: () => sessionUsage(s.id) }, icon('archive'), L('보관됨', 'Archived')));
+  else if (s.archived) sub.push(h('span.chip.arch', { title: t('보관 영역에 있는 대화 — 누르면 활성 목록으로 꺼냅니다(메시지를 보내도 저절로 돌아옵니다)'), onclick: () => api(`/api/sessions/${s.id}`, { archived: false }).then(() => toast(t('활성 목록으로 꺼냈습니다'))).catch(toastErr) }, icon('archive'), t('보관됨 · 꺼내기')));
+  if (s.note) sub.push(h('span.chip.note', { title: t('메모\n') + s.note, onclick: () => sessionUsage(s.id) }, icon('edit'), t('메모')));
+  if (s.cost) sub.push(h('span.faint', { title: t('Bridge에서 쓴 비용(추정, 구독이면 실제 청구 아님)') }, '$' + s.cost.toFixed(2)));
   headEl.replaceChildren(menuBtn,
     h('div.ttl',
-      h('div.t', { title: s.title_by === 'user' ? '이름 바꾸기 — 직접 정한 제목이라 자동으로 바뀌지 않습니다' : '이름 바꾸기 — 지금은 대화 내용에 맞춰 자동으로 짓습니다(직접 정하면 고정)', onclick: rename }, s.title || '새 세션'),
+      h('div.t', { title: s.title_by === 'user' ? t('이름 바꾸기 — 직접 정한 제목이라 자동으로 바뀌지 않습니다') : t('이름 바꾸기 — 지금은 대화 내용에 맞춰 자동으로 짓습니다(직접 정하면 고정)'), onclick: rename }, s.title || t('새 세션')),
       h('div.s', { title: s.cwd || '' }, sub)),
     tools(s.project),
-    h('button.icon-btn', { title: '대화 흐름 요약 (Qwen) · 맥락 이어 새 세션', onclick: () => openSummary(s.id) }, icon('list')),
+    h('button.icon-btn', { title: t('대화 흐름 요약 (Qwen) · 맥락 이어 새 세션'), onclick: () => openSummary(s.id) }, icon('list')),
     h('span.sep'),
-    h('button.icon-btn', { title: '세션 메뉴', onclick: (e) => sessMenu(e, s.id) }, icon('more')));
+    h('button.icon-btn', { title: t('세션 메뉴'), onclick: (e) => sessMenu(e, s.id) }, icon('more')));
 }
 
 async function rename() {
   if (!V || !V.sid) return;
-  const t = await promptDlg('세션 이름', V.sess.title || '');
-  if (t != null) api(`/api/sessions/${V.sid}`, { title: t }).catch(toastErr);
+  const nt = await promptDlg(t('세션 이름'), V.sess.title || '');
+  if (nt != null) api(`/api/sessions/${V.sid}`, { title: nt }).catch(toastErr);
 }
 
 function renderStatus() {
@@ -817,20 +827,20 @@ function renderStatus() {
     statusEl.hidden = false;
     statusEl.className = 'statusbar busy';
     V.timerEl = h('span.faint', elapsed(r));
-    statusEl.replaceChildren(h('span.spin'), h('span.act', r.state === 'starting' ? 'Claude Code 시작 중…' : (r.activity || '작업 중')), V.timerEl,
-      r.queued ? h('span.chip', `대기 ${r.queued}`) : null,
-      h('button.btn.small', { onclick: stop, title: 'Esc' }, icon('stop'), '중단'));
+    statusEl.replaceChildren(h('span.spin'), h('span.act', r.state === 'starting' ? t('Claude Code 시작 중…') : (r.activity || t('작업 중'))), V.timerEl,
+      r.queued ? h('span.chip', t('대기 {0}', r.queued)) : null,
+      h('button.btn.small', { onclick: stop, title: 'Esc' }, icon('stop'), t('중단')));
   } else if (st === 'ask') {
     statusEl.hidden = false;
     statusEl.className = 'statusbar ask';
-    statusEl.replaceChildren(icon('alert'), h('span.act', '응답이 필요합니다 — ' + (r.activity || '').replace(/^응답 기다림: /, '')),
-      h('button.btn.small', { onclick: () => { scrollBottom(true); const c = V.ask.lastElementChild; c && c.scrollIntoView({ block: 'center' }); } }, '보기'));
+    statusEl.replaceChildren(icon('alert'), h('span.act', t('응답이 필요합니다 — ') + (r.activity || '').replace(/^(응답 기다림|Waiting for response): /, '')),   // i18n-ok 서버 runner.py의 활동 글(두 언어)
+      h('button.btn.small', { onclick: () => { scrollBottom(true); const c = V.ask.lastElementChild; c && c.scrollIntoView({ block: 'center' }); } }, t('보기')));
   } else if (st === 'error') {
     statusEl.hidden = false;
     statusEl.className = 'statusbar error';
-    statusEl.replaceChildren(icon('alert'), h('span.act', { title: r.exit_info || '' }, 'Claude Code가 멈췄습니다 — ' + ((r.exit_info || '').split('\n').filter(Boolean).pop() || '까닭 모름')),
-      h('span.faint', '다음 메시지를 보내면 다시 시작합니다'),
-      h('button.btn.small.primary', { onclick: () => continueTurn(), title: '「' + CONTINUE_TEXT + '」를 보냅니다 (/continue)' }, '이어 하기'));
+    statusEl.replaceChildren(icon('alert'), h('span.act', { title: r.exit_info || '' }, t('Claude Code가 멈췄습니다 — ') + ((r.exit_info || '').split('\n').filter(Boolean).pop() || t('까닭 모름'))),
+      h('span.faint', t('다음 메시지를 보내면 다시 시작합니다')),
+      h('button.btn.small.primary', { onclick: () => continueTurn(), title: t('「{0}」를 보냅니다 (/continue)', CONTINUE_TEXT) }, L('이어 하기', 'Continue')));
   } else {
     statusEl.hidden = true;
     V.timerEl = null;
@@ -864,7 +874,7 @@ function syncComposer() {
     const s = V.sess, r = s.run || {};
     composer.setTarget(s.id, { backend: s.backend, model: s.model, mode: s.mode, effort: s.effort, started: !!s.started, uploadSid: s.id, sid: s.id, commands: V.commands, modelNow: r.model_now || V.init.model });
     composer.setBusy(r.state === 'busy' || r.state === 'starting');
-    composer.setCtxInfo(s.ctx_tokens ? `맥락 ${tok(s.ctx_tokens)}` : '');
+    composer.setCtxInfo(s.ctx_tokens ? t('맥락 {0}', tok(s.ctx_tokens)) : '');
   }
   syncNote();
 }
@@ -874,16 +884,16 @@ function syncNote() {
   const backend = V.draft ? S.draft && S.draft.backend : V.sess && V.sess.backend;
   const q4 = S.gpu && S.gpu.residents && S.gpu.residents.qwen4;
   if (backend === 'qwen' && S.gpu && (!S.gpu.ok || (q4 && (q4.evicted || q4.state !== 'up')))) {
-    composer.setNote('warn', !S.gpu.ok ? `${S.gpuName} 작업 줄에 닿지 않습니다 — Qwen4 응답이 없을 수 있습니다` : `${S.gpuName}의 Qwen4가 지금 내려가 있습니다(다른 작업이 GPU를 쓰는 중). 다시 올라올 때까지 응답이 멈출 수 있습니다`,
-      { label: `${S.gpuName} 보기`, fn: () => A.openPanel('gpu') });
+    composer.setNote('warn', !S.gpu.ok ? t('{0} 작업 줄에 닿지 않습니다 — Qwen4 응답이 없을 수 있습니다', S.gpuName) : t('{0}의 Qwen4가 지금 내려가 있습니다(다른 작업이 GPU를 쓰는 중). 다시 올라올 때까지 응답이 멈출 수 있습니다', S.gpuName),
+      { label: t('{0} 보기', S.gpuName), fn: () => A.openPanel('gpu') });
     return;
   }
   if (V.sid && V.elsewhere) {
-    composer.setNote('warn', '이 대화는 방금까지 다른 곳(데스크톱 앱·터미널)에서 쓰였습니다. 그쪽을 멈춘 뒤 이어 보내세요 — 둘이 함께 쓰면 기록이 갈라집니다.');
+    composer.setNote('warn', t('이 대화는 방금까지 다른 곳(데스크톱 앱·터미널)에서 쓰였습니다. 그쪽을 멈춘 뒤 이어 보내세요 — 둘이 함께 쓰면 기록이 갈라집니다.'));
     return;
   }
   if (V.sid && V.sess.handoff) {
-    composer.setNote('info', 'Mac 데스크톱 앱으로 넘긴 대화입니다. 여기서 다시 보내면 이 화면에서 이어집니다(데스크톱 쪽은 멈춰 주세요).');
+    composer.setNote('info', t('Mac 데스크톱 앱으로 넘긴 대화입니다. 여기서 다시 보내면 이 화면에서 이어집니다(데스크톱 쪽은 멈춰 주세요).'));
     return;
   }
   composer.setNote(null);
@@ -900,9 +910,9 @@ async function setOpt(key, value) {
   try {
     const s = await api(`/api/sessions/${V.sid}`, { [key]: value });
     if (s && s.id) { V.sess = s; S.sessions.set(s.id, s); syncComposer(); renderHead(); }
-    if (key === 'mode') toast('권한 방식: ' + modeLabel(value));
-    if (key === 'effort') toast('생각 세기를 바꿨습니다 — 다음 메시지부터');
-    if (key === 'model') toast('모델: ' + (value || '기본') + ' — 다음 요청부터');
+    if (key === 'mode') toast(t('권한 방식: ') + modeLabel(value));
+    if (key === 'effort') toast(t('생각 세기를 바꿨습니다 — 다음 메시지부터'));
+    if (key === 'model') toast(t('모델: {0} — 다음 요청부터', value || t('기본')));
   } catch (e) { toastErr(e); syncComposer(); }
 }
 
@@ -916,13 +926,13 @@ async function send(text, atts, force) {
   }
   if (/^\/btw(\s|$)/.test(cmd)) {   // 곁 질문: 본 작업을 멈추지 않고 오른쪽 판에서 답
     const q = cmd.replace(/^\/btw\s*/, '');
-    if (V.draft) { toast('곁 질문은 대화를 시작한 뒤에 할 수 있습니다', { err: true }); throw new Error('draft'); }
+    if (V.draft) { toast(t('곁 질문은 대화를 시작한 뒤에 할 수 있습니다'), { err: true }); throw new Error('draft'); }
     if (!q) { A.openPanel('btw'); return; }
     await A.askBtw(q);
     return;
   }
   if (cmd === '/continue' && !atts.length) {
-    if (V.draft) { toast('이어 갈 앞 턴이 없습니다 — 새 세션입니다', { err: true }); throw new Error('no turn'); }
+    if (V.draft) { toast(t('이어 갈 앞 턴이 없습니다 — 새 세션입니다'), { err: true }); throw new Error('no turn'); }
     text = CONTINUE_TEXT;
   }
   if (V.draft) {
@@ -948,7 +958,7 @@ async function send(text, atts, force) {
     await api(`/api/sessions/${sid}/send`, { text, attachments: atts.map((a) => ({ file: a.file })), force: !!force });
   } catch (e) {
     if (e.status === 409 && !force) {
-      if (await confirmDlg('다른 곳에서 쓰던 대화', e.message, { ok: '그래도 보내기' })) return send(text, atts, true);
+      if (await confirmDlg(t('다른 곳에서 쓰던 대화'), e.message, { ok: t('그래도 보내기') })) return send(text, atts, true);
     } else toastErr(e);
     throw e;
   }
@@ -963,7 +973,7 @@ function addQueued(text, atts) {
   const el = h('div.msg-user',
     text.trim() ? h('div.bubble.queued', text.trim()) : null,
     atts.length ? attChips(atts.map((a) => ({ path: a.path, mime: a.type, name: a.name }))) : null,
-    h('div.meta', '보냄 · 차례를 기다리는 중'));
+    h('div.meta', t('보냄 · 차례를 기다리는 중')));
   V.queued.push(el);
   queueEl.appendChild(el);
   scrollBottom(true);
@@ -978,14 +988,15 @@ function popQueued() {
 function checkQueue() {
   const r = (V.sess && V.sess.run) || {};
   if ((r.state === 'error' || r.state === 'stopped') && V.queued.length) {
-    for (const el of V.queued) { const m = el.querySelector('.meta'); if (m) m.textContent = '전달되지 않았을 수 있습니다 — 다시 보내 주세요'; }
+    for (const el of V.queued) { const m = el.querySelector('.meta'); if (m) m.textContent = t('전달되지 않았을 수 있습니다 — 다시 보내 주세요'); }
   } else if (r.state === 'busy' && V.queued.length) {
     // 무엇을 기다리는지: 턴 도중 보낸 글은 지금 도구가 끝나는 대로 끼워 넣어지고, 압축 중이면 압축이 끝나야 전달된다
     const a = r.activity || '';
-    const t = /^대화 압축 중/.test(a) ? `보냄 · ${a} — 끝나면 전달됩니다`
-      : a && a !== '요청 보냄' ? `보냄 · 지금 하는 일(${a.length > 60 ? a.slice(0, 60) + '…' : a})이 끝나는 대로 전달됩니다`
-      : '보냄 · 차례를 기다리는 중';
-    for (const el of V.queued) { const m = el.querySelector('.meta'); if (m && !/^울트라/.test(m.textContent)) m.textContent = t; }
+    const compacting = /^(대화 압축 중|Compacting conversation)/.test(a), sentOnly = a === '요청 보냄' || a === 'Request sent';   // i18n-ok 서버 runner.py의 활동 글(두 언어)
+    const msg = compacting ? t('보냄 · {0} — 끝나면 전달됩니다', a)
+      : a && !sentOnly ? t('보냄 · 지금 하는 일({0})이 끝나는 대로 전달됩니다', a.length > 60 ? a.slice(0, 60) + '…' : a)
+      : t('보냄 · 차례를 기다리는 중');
+    for (const el of V.queued) { const m = el.querySelector('.meta'); if (m && m.textContent !== ULTRA_STOPPED) m.textContent = msg; }
   }
   if (r.state === 'idle' && !r.queued) { const l = queueEl.querySelector('.qlabel'); if (l) l.remove(); }
 }
@@ -993,7 +1004,7 @@ function checkQueue() {
 async function stop() {
   if (!V || !V.sid) return;
   V.stopAt = Date.now();
-  try { await api(`/api/sessions/${V.sid}/interrupt`, {}); toast('중단을 요청했습니다'); }
+  try { await api(`/api/sessions/${V.sid}/interrupt`, {}); toast(t('중단을 요청했습니다')); }
   catch (e) { toastErr(e); }
 }
 

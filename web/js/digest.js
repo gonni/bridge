@@ -3,16 +3,17 @@
 // 가운데 화면(#/today) · 사이드바 한 줄 · 첫 화면 바로가기.
 import { h, icon, api, ago, clock, dur, tok, toast, toastErr, menu, LS } from './util.js';
 import { S, on, runState } from './state.js';
+import { t, tn, L } from './i18n.js';
 
 let A = {};
 const D = { data: null, range: LS.get('digest.range', 'today'), engine: LS.get('digest.engine', 'auto'), run: null, err: null,
   page: null, active: false, showDone: LS.get('digest.showDone', false), autoTried: {},
   view: LS.get('digest.view', 'glance'),          // glance = 프로젝트별 한눈에(12-15) · status = 상태별
   seenPrev: LS.get('digest.seenAt', 0) };          // 지난번에 이 화면을 본 시각 — 그 뒤에 움직인 세션을 「새로 움직임」으로
-const RANGE_KO = { today: '오늘', '24h': '24시간', '3d': '3일' };
-const ENGINE_KO = { auto: '자동 (Qwen4 우선)', qwen: 'Qwen4만', claude: 'Claude' };
-const ST_KO = { waiting: '결정 대기', doing: '진행 중', blocked: '막힘', done: '끝남' };
-const ENG_NAME = { qwen: 'Qwen4', 'claude-api': 'Claude API', claude: 'Claude(구독)' };
+const RANGE_KO = { today: t('오늘'), '24h': t('24시간'), '3d': t('3일') };
+const ENGINE_KO = { auto: t('자동 (Qwen4 우선)'), qwen: t('Qwen4만'), claude: 'Claude' };
+const ST_KO = { waiting: t('결정 대기'), doing: t('진행 중'), blocked: L('막힘', 'Blocked'), done: t('끝남') };
+const ENG_NAME = { qwen: 'Qwen4', 'claude-api': 'Claude API', claude: t('Claude(구독)') };
 const ENG_TAG = (e) => (e || '').split('+').map((x) => ENG_NAME[x] || x).join('+');
 
 // ======================================================================== 불러오기·실시간
@@ -53,7 +54,7 @@ function onEvent(ev) {
     D.run = null;
     D.err = ev;
     load();
-    if (!D.active) toast('진행 현황 분석 실패: ' + (ev.error || ''), { err: true });
+    if (!D.active) toast(t('진행 현황 분석 실패: {0}', ev.error || ''), { err: true });
     return;
   }
   D.run = { ...(D.run || {}), ...ev };
@@ -66,7 +67,7 @@ async function refresh({ engine, sid, fresh, auto } = {}) {
   try {
     const r = await api('/api/digest', { range: D.range, engine: engine || D.engine, sid, fresh: !!fresh });
     D.run = r.running;
-    if (!r.started && !auto) toast('이미 분석 중입니다');
+    if (!r.started && !auto) toast(t('이미 분석 중입니다'));
   } catch (e) { toastErr(e); }
   drawPill();
   if (D.active) render();
@@ -101,24 +102,24 @@ function counts() {
 
 let pillEl = null;
 export function digestPill() {
-  pillEl = h('button.tk-side-pill.dg-pill', { onclick: () => A.openDigest(), title: '진행 현황 한눈에 — 프로젝트마다 가장 최근 세션이 어디까지 왔고 무엇을 정해야 하는지' });
+  pillEl = h('button.tk-side-pill.dg-pill', { onclick: () => A.openDigest(), title: t('진행 현황 한눈에 — 프로젝트마다 가장 최근 세션이 어디까지 왔고 무엇을 정해야 하는지') });
   drawPill();
   return pillEl;
 }
 function drawPill() {
   if (!pillEl) return;
   const d = D.data;
-  if (!d) { pillEl.replaceChildren(icon('list'), h('span.lbl', '오늘 진행')); return; }
+  if (!d) { pillEl.replaceChildren(icon('list'), h('span.lbl', t('오늘 진행'))); return; }
   const c = counts();
   const running = !!(D.run || d.running);
-  pillEl.replaceChildren(icon('list'), h('span.lbl', '오늘 진행'),
+  pillEl.replaceChildren(icon('list'), h('span.lbl', t('오늘 진행')),
     h('span.txt', d.items.length ? [
-      c.waiting ? h('span.bad', `결정 ${c.waiting}`) : null,
+      c.waiting ? h('span.bad', t('결정 {0}', c.waiting)) : null,
       c.waiting && (c.doing || c.blocked) ? ' · ' : '',
-      c.doing ? `진행 ${c.doing}` : '',
-      c.blocked ? h('span.bad', ` · 막힘 ${c.blocked}`) : null,
-      !c.waiting && !c.doing && !c.blocked ? `세션 ${d.items.length}` : '',
-      d.stale ? h('span.fresh', ` · 새 ${d.stale}`) : null] : '움직인 세션 없음'),
+      c.doing ? t('진행 {0}', c.doing) : '',
+      c.blocked ? h('span.bad', ' · ' + t('막힘 {0}', c.blocked)) : null,
+      !c.waiting && !c.doing && !c.blocked ? tn(d.items.length, '세션 {0}', '{0} session', '{0} sessions') : '',
+      d.stale ? h('span.fresh', ' · ' + t('새 {0}', d.stale)) : null] : t('움직인 세션 없음')),
     running ? h('span.tk-spin') : null);
 }
 
@@ -127,7 +128,7 @@ function drawPill() {
 export function showDigestPage() {
   if (!D.page) buildPage();
   D.seenPrev = LS.get('digest.seenAt', 0);
-  A.showPage({ title: '진행 현황 한눈에', crumbs: D.page.crumbs, tools: D.page.tools, body: D.page.root,
+  A.showPage({ title: t('진행 현황 한눈에'), crumbs: D.page.crumbs, tools: D.page.tools, body: D.page.root,
     onLeave: () => { D.active = false; LS.set('digest.seenAt', Date.now() / 1000); } });
   D.active = true;
   render();
@@ -135,21 +136,21 @@ export function showDigestPage() {
 }
 
 function buildPage() {
-  const rangeSeg = h('div.tk-seg', { title: '어느 기간에 움직인 세션을 볼지' }, Object.keys(RANGE_KO).map((k) =>
+  const rangeSeg = h('div.tk-seg', { title: t('어느 기간에 움직인 세션을 볼지') }, Object.keys(RANGE_KO).map((k) =>
     h('button', { dataset: { k }, onclick: () => { D.range = k; LS.set('digest.range', k); D.data = null; render(); load(); } }, RANGE_KO[k])));
-  const engSel = h('select.dg-eng', { title: '분석에 쓸 모델 — 자동은 Qwen4로 하고, Qwen4에 닿지 않으면 Claude로. Claude는 API(크레딧)를 먼저, 안 되면 구독(claude -p)으로', onchange: (e) => { D.engine = e.target.value; LS.set('digest.engine', D.engine); } },
+  const engSel = h('select.dg-eng', { title: t('분석에 쓸 모델 — 자동은 Qwen4로 하고, Qwen4에 닿지 않으면 Claude로. Claude는 API(크레딧)를 먼저, 안 되면 구독(claude -p)으로'), onchange: (e) => { D.engine = e.target.value; LS.set('digest.engine', D.engine); } },
     Object.entries(ENGINE_KO).map(([k, v]) => h('option', { value: k }, v)));
-  const go = h('button.btn.small.primary', { onclick: () => refresh(), title: '새 내용이 있는 세션만 다시 읽어 고칩니다' }, icon('refresh'), h('span.lbl', '새로 고침'));
-  const more = h('button.icon-btn', { title: '더 보기', onclick: (e) => menu(e, [
-    { head: '분석 모델' },
+  const go = h('button.btn.small.primary', { onclick: () => refresh(), title: t('새 내용이 있는 세션만 다시 읽어 고칩니다') }, icon('refresh'), h('span.lbl', t('새로 고침')));
+  const more = h('button.icon-btn', { title: t('더 보기'), onclick: (e) => menu(e, [
+    { head: t('분석 모델') },
     ...Object.entries(ENGINE_KO).map(([k, v]) => ({ label: (D.engine === k ? '✓ ' : '') + v, fn: () => { D.engine = k; LS.set('digest.engine', k); render(); } })),
     '-',
-    { label: '모두 처음부터 다시 분석', icon: 'refresh', fn: () => refresh({ fresh: true }) },
-    { label: 'Claude로 모두 처음부터', icon: 'sparkle', fn: () => refresh({ engine: 'claude', fresh: true }) },
-    { label: D.showDone ? '끝난 세션 접기' : '끝난 세션 펼치기', icon: 'check', fn: () => { D.showDone = !D.showDone; LS.set('digest.showDone', D.showDone); render(); } },
+    { label: t('모두 처음부터 다시 분석'), icon: 'refresh', fn: () => refresh({ fresh: true }) },
+    { label: t('Claude로 모두 처음부터'), icon: 'sparkle', fn: () => refresh({ engine: 'claude', fresh: true }) },
+    { label: D.showDone ? t('끝난 세션 접기') : t('끝난 세션 펼치기'), icon: 'check', fn: () => { D.showDone = !D.showDone; LS.set('digest.showDone', D.showDone); render(); } },
   ]) }, icon('more'));
-  const viewSeg = h('div.tk-seg', { title: '보기 — 프로젝트별(가장 최근 세션 중심으로 한눈에) | 상태별(결정 대기·진행 중…)' },
-    [['glance', '프로젝트별'], ['status', '상태별']].map(([k, v]) =>
+  const viewSeg = h('div.tk-seg', { title: t('보기 — 프로젝트별(가장 최근 세션 중심으로 한눈에) | 상태별(결정 대기·진행 중…)') },
+    [['glance', t('프로젝트별')], ['status', t('상태별')]].map(([k, v]) =>
       h('button', { dataset: { k }, onclick: () => { D.view = k; LS.set('digest.view', k); render(); } }, v)));
   const tools = h('div.tools.dg-tools', viewSeg, rangeSeg, engSel, go, more);
   const crumbs = h('span.ell.dg-crumbs');
@@ -170,7 +171,7 @@ function renderProgress() {
   const who = ENG_NAME[r.engine_now] || (r.engine === 'claude' ? 'Claude' : 'Qwen4');
   const sec = r.t0 ? Math.round(Date.now() / 1000 - r.t0) : null;
   P.prog.replaceChildren(h('span.spin'),
-    h('span', `${who}가 읽는 중 — ${r.note || ''}${r.total ? ` · ${Math.min(r.done || 0, r.total - 1)}/${r.total - 1}` : ''}${sec != null ? ` · ${sec}초` : ''}`),
+    h('span', t('{0}가 읽는 중 — {1}', who, r.note || '') + (r.total ? ` · ${Math.min(r.done || 0, r.total - 1)}/${r.total - 1}` : '') + (sec != null ? ' · ' + t('{0}초', sec) : '')),
     h('div.su-bar', h('i', { style: { width: pct + '%' } })));
 }
 setInterval(() => { if (D.active && D.run) renderProgress(); }, 1000);
@@ -183,18 +184,18 @@ function render() {
   P.engSel.value = D.engine;
   renderProgress();
   const d = D.data;
-  if (!d) { P.body.replaceChildren(h('div.dg-empty', h('span.spin'), ' 대화 목록을 확인하는 중…')); P.crumbs.textContent = ''; return; }
+  if (!d) { P.body.replaceChildren(h('div.dg-empty', h('span.spin'), ' ' + t('대화 목록을 확인하는 중…'))); P.crumbs.textContent = ''; return; }
   const c = counts();
-  P.crumbs.textContent = `${RANGE_KO[d.range]} 움직인 세션 ${d.items.length}개` + (d.skipped_auto ? ` · 자동 실행 대화 ${d.skipped_auto}개 뺌` : '');
+  P.crumbs.textContent = t('{0} 움직인 세션 {1}개', RANGE_KO[d.range], d.items.length) + (d.skipped_auto ? ' · ' + t('자동 실행 대화 {0}개 뺌', d.skipped_auto) : '');
   const out = [];
   if (D.err) {
     out.push(h('div.dg-banner.bad', icon('alert'),
-      h('span.grow', D.err.qwen_down ? `Qwen4에 닿지 않습니다 (${D.err.error || ''})` : `분석 실패: ${D.err.error || ''}`),
-      h('button.btn.small', { onclick: () => refresh({ engine: 'claude' }) }, icon('sparkle'), 'Claude로 분석')));
+      h('span.grow', D.err.qwen_down ? t('Qwen4에 닿지 않습니다 ({0})', D.err.error || '') : t('분석 실패: {0}', D.err.error || '')),
+      h('button.btn.small', { onclick: () => refresh({ engine: 'claude' }) }, icon('sparkle'), t('Claude로 분석'))));
   }
   out.push(overallEl(d, c));
   if (!d.items.length) {
-    out.push(h('div.dg-empty', `${RANGE_KO[d.range]} 사람과 도우미가 글을 주고받은 세션이 없습니다.`));
+    out.push(h('div.dg-empty', t('{0} 사람과 도우미가 글을 주고받은 세션이 없습니다.', RANGE_KO[d.range])));
     P.body.replaceChildren(...out);
     return;
   }
@@ -210,14 +211,14 @@ function render() {
     if (!list.length) return null;
     return h('section.dg-sec.g-' + k,
       h('h3', h('i.dg-dot.st-' + k), title, h('span.n', list.length), hint ? h('span.hint', hint) : null,
-        collapsed != null ? h('button.btn.ghost.small', { onclick: () => { D.showDone = !D.showDone; LS.set('digest.showDone', D.showDone); render(); } }, collapsed ? '펼치기' : '접기') : null),
+        collapsed != null ? h('button.btn.ghost.small', { onclick: () => { D.showDone = !D.showDone; LS.set('digest.showDone', D.showDone); render(); } }, collapsed ? t('펼치기') : t('접기')) : null),
       collapsed ? null : h('div.dg-cards', list.map(cardEl)));
   };
-  out.push(sec('waiting', '내 결정·답을 기다림', '이 세션들은 내가 정해 줘야 다음으로 넘어갑니다'),
-    sec('blocked', '막힘', '오류·외부 요인으로 멈춤'),
-    sec('doing', '진행 중', '결정 없이 이어 갈 수 있음'),
-    sec('new', '아직 분석 전', '새로 고침을 누르면 읽습니다'),
-    sec('done', '끝남', null, !D.showDone));
+  out.push(sec('waiting', t('내 결정·답을 기다림'), t('이 세션들은 내가 정해 줘야 다음으로 넘어갑니다')),
+    sec('blocked', L('막힘', 'Blocked'), t('오류·외부 요인으로 멈춤')),
+    sec('doing', t('진행 중'), t('결정 없이 이어 갈 수 있음')),
+    sec('new', t('아직 분석 전'), t('새로 고침을 누르면 읽습니다')),
+    sec('done', t('끝남'), null, !D.showDone));
   P.body.replaceChildren(...out.filter(Boolean));
 }
 
@@ -227,33 +228,33 @@ function overallEl(d, c) {
   const sessT = (sid) => { const it = d.items.find((x) => x.sid === sid); return it ? ((it.state || {}).topic || it.title) : sid.slice(0, 8); };
   const u = lr.usage || {};
   const meta = lr.t ? [
-    `${clock(lr.t)} 분석(${ago(lr.t)})`,
-    (lr.engines || []).length ? (lr.engines || []).map(ENG_TAG).join('+') : '모델 안 부름',
-    u.calls ? `호출 ${u.calls}회 · 입력 ${tok(u.prompt)} · 출력 ${tok(u.completion)}` : null,
+    t('{0} 분석({1})', clock(lr.t), ago(lr.t)),
+    (lr.engines || []).length ? (lr.engines || []).map(ENG_TAG).join('+') : t('모델 안 부름'),
+    u.calls ? t('호출 {0}회 · 입력 {1} · 출력 {2}', u.calls, tok(u.prompt), tok(u.completion)) : null,
     u.cost ? `$${u.cost.toFixed(3)}` : null,
     lr.elapsed != null ? dur(lr.elapsed) : null,
-  ].filter(Boolean).join(' · ') : '아직 분석한 적이 없습니다';
+  ].filter(Boolean).join(' · ') : t('아직 분석한 적이 없습니다');
   const pri = (ov.priorities || []).filter((p) => d.items.some((x) => x.sid === p.sid));
   return h('div.dg-overall',
     h('div.dg-stats',
-      stat(c.waiting, '결정 대기', 'bad'), stat(c.blocked, '막힘', 'bad'), stat(c.doing, '진행 중', ''), stat(c.done, '끝남', 'ok'),
-      d.stale ? stat(d.stale, '새 내용', 'fresh') : null),
+      stat(c.waiting, t('결정 대기'), 'bad'), stat(c.blocked, L('막힘', 'Blocked'), 'bad'), stat(c.doing, t('진행 중'), ''), stat(c.done, t('끝남'), 'ok'),
+      d.stale ? stat(d.stale, t('새 내용'), 'fresh') : null),
     ov.headline ? h('p.dg-headline', ov.headline) : null,
-    pri.length ? h('div.dg-pri', h('h4', '먼저 볼 것'),
-      h('ol', pri.map((p) => h('li', { title: '세션 열기: ' + ((d.items.find((x) => x.sid === p.sid) || {}).title || ''), onclick: () => openItem(d.items.find((x) => x.sid === p.sid)) },
+    pri.length ? h('div.dg-pri', h('h4', t('먼저 볼 것')),
+      h('ol', pri.map((p) => h('li', { title: t('세션 열기: {0}', (d.items.find((x) => x.sid === p.sid) || {}).title || ''), onclick: () => openItem(d.items.find((x) => x.sid === p.sid)) },
         h('b', sessT(p.sid)), h('span.what', p.what), p.why ? h('span.why', p.why) : null)))) : null,
     h('div.dg-meta', meta, lr.note ? h('span.warn', ' · ' + lr.note) : null,
-      (lr.errors || []).length ? h('span.bad', { title: lr.errors.map((e) => e.sid.slice(0, 8) + ': ' + e.error).join('\n') }, ` · 실패 ${lr.errors.length}개`) : null));
+      (lr.errors || []).length ? h('span.bad', { title: lr.errors.map((e) => e.sid.slice(0, 8) + ': ' + e.error).join('\n') }, ' · ' + tn(lr.errors.length, '실패 {0}개', '{0} failure', '{0} failures')) : null));
 }
 const stat = (n, label, cls) => h('div.dg-stat' + (cls ? '.' + cls : '') + (n ? '' : '.zero'), h('b', String(n)), h('span', label));
 
 function liveBadge(it) {
   const lv = it.live;
-  if (!lv) return h('span.chip', { title: '터미널·데스크톱 앱에서 쓴 대화(Bridge 세션 아님)' }, '터미널·데스크톱');
-  if (lv.pending && lv.pending.length) return h('span.chip.bad', { title: lv.pending.map((p) => p.text).join('\n') }, icon('bell'), lv.pending[0].kind === 'question' ? '질문 카드 대기' : lv.pending[0].kind === 'plan' ? '계획 승인 대기' : '권한 요청 대기');
-  if (lv.state === 'busy' || lv.state === 'starting') return h('span.chip.accent', { title: lv.activity || '' }, h('span.spin'), '작업 중');
-  if (lv.state === 'error') return h('span.chip.bad', '멈춤·오류');
-  if (lv.unread) return h('span.chip.warn', '안 읽음');
+  if (!lv) return h('span.chip', { title: t('터미널·데스크톱 앱에서 쓴 대화(Bridge 세션 아님)') }, t('터미널·데스크톱'));
+  if (lv.pending && lv.pending.length) return h('span.chip.bad', { title: lv.pending.map((p) => p.text).join('\n') }, icon('bell'), lv.pending[0].kind === 'question' ? t('질문 카드 대기') : lv.pending[0].kind === 'plan' ? t('계획 승인 대기') : t('권한 요청 대기'));
+  if (lv.state === 'busy' || lv.state === 'starting') return h('span.chip.accent', { title: lv.activity || '' }, h('span.spin'), t('작업 중'));
+  if (lv.state === 'error') return h('span.chip.bad', t('멈춤·오류'));
+  if (lv.unread) return h('span.chip.warn', t('안 읽음'));
   return null;
 }
 
@@ -267,40 +268,40 @@ function cardEl(it) {
   return h('div.dg-card.g-' + g,
     h('div.dg-card-h',
       h('i.dg-dot.st-' + g),
-      h('div.ttl', { onclick: () => openItem(it), title: '세션 열기' }, h('b', it.title), h('span.sub', it.project || '', ' · ', ago(it.last_ts), it.backend === 'qwen' ? h('span.chip.q4', 'Q4') : null)),
+      h('div.ttl', { onclick: () => openItem(it), title: t('세션 열기') }, h('b', it.title), h('span.sub', it.project || '', ' · ', ago(it.last_ts), it.backend === 'qwen' ? h('span.chip.q4', 'Q4') : null)),
       liveBadge(it),
-      it.stale ? h('span.chip.fresh', { title: '분석 뒤에 대화가 더 늘었습니다' }, '새 내용') : null,
-      h('button.icon-btn.sm', { title: '더 보기', onclick: (e) => menu(e, [
-        { label: it.bridge ? '세션 열기' : '가져와 열기', icon: 'ext', fn: () => openItem(it) },
-        { label: '이 세션 처음부터 다시 분석', icon: 'refresh', fn: () => refresh({ sid: it.sid, fresh: true }) },
-        { label: 'Claude로 이 세션 다시 분석', icon: 'sparkle', fn: () => refresh({ sid: it.sid, fresh: true, engine: 'claude' }) },
+      it.stale ? h('span.chip.fresh', { title: t('분석 뒤에 대화가 더 늘었습니다') }, t('새 내용')) : null,
+      h('button.icon-btn.sm', { title: t('더 보기'), onclick: (e) => menu(e, [
+        { label: it.bridge ? t('세션 열기') : t('가져와 열기'), icon: 'ext', fn: () => openItem(it) },
+        { label: t('이 세션 처음부터 다시 분석'), icon: 'refresh', fn: () => refresh({ sid: it.sid, fresh: true }) },
+        { label: t('Claude로 이 세션 다시 분석'), icon: 'sparkle', fn: () => refresh({ sid: it.sid, fresh: true, engine: 'claude' }) },
       ]) }, icon('more'))),
     st.topic || st.goal ? h('div.dg-goal', st.topic ? h('b', st.topic) : null, st.goal ? h('span', st.goal) : null) : null,
-    st.now ? h('p.dg-now', st.now) : (!it.state ? h('p.dg-now.faint', '아직 분석하지 않았습니다.') : null),
-    pend.length ? h('div.dg-dec.live', h('h5', icon('bell'), '지금 떠 있는 질문 카드'), h('ul', pend.map((p) => h('li', p.text)))) : null,
-    decs.length ? h('div.dg-dec', h('h5', icon('question'), '내가 정할 것'),
+    st.now ? h('p.dg-now', st.now) : (!it.state ? h('p.dg-now.faint', t('아직 분석하지 않았습니다.')) : null),
+    pend.length ? h('div.dg-dec.live', h('h5', icon('bell'), t('지금 떠 있는 질문 카드')), h('ul', pend.map((p) => h('li', p.text)))) : null,
+    decs.length ? h('div.dg-dec', h('h5', icon('question'), t('내가 정할 것')),
       h('ul', decs.map((x) => h('li', h('span.q', x.q),
         (x.options || []).length ? h('span.opts', x.options.map((o) => h('span.opt', o))) : null,
         x.why ? h('span.why', x.why) : null)))) : null,
-    (st.next || []).length ? h('div.dg-list', h('h5', '남은 일'), h('ol', st.next.map((x) => h('li', x)))) : null,
-    (st.issues || []).length ? h('div.dg-list.issues', h('h5', icon('alert'), '알아 둘 것'), h('ul', st.issues.map((x) => h('li', x)))) : null,
+    (st.next || []).length ? h('div.dg-list', h('h5', t('남은 일')), h('ol', st.next.map((x) => h('li', x)))) : null,
+    (st.issues || []).length ? h('div.dg-list.issues', h('h5', icon('alert'), t('알아 둘 것')), h('ul', st.issues.map((x) => h('li', x)))) : null,
     (it.done || []).length ? h('div.dg-list.done',
-      h('h5', { onclick: () => { LS.set('digest.done.' + it.sid, !doneOpen); render(); } }, icon(doneOpen ? 'down' : 'chev'), `${RANGE_KO[D.data.range]} 끝낸 일 ${it.done.length}`),
+      h('h5', { onclick: () => { LS.set('digest.done.' + it.sid, !doneOpen); render(); } }, icon(doneOpen ? 'down' : 'chev'), t('{0} 끝낸 일 {1}', RANGE_KO[D.data.range], it.done.length)),
       doneOpen ? h('ul', it.done.map((x) => h('li', x.t, h('span.faint', ' ' + clock(x.at))))) : null) : null,
-    it.updated ? h('div.dg-foot', `${ENG_TAG(it.engine)} · ${ago(it.updated)} 분석`) : null);
+    it.updated ? h('div.dg-foot', t('{0} · {1} 분석', ENG_TAG(it.engine), ago(it.updated))) : null);
 }
 
 // ======================================================================== 프로젝트별 한눈에(12-15)
 // 동시에 여러 프로젝트를 돌리다 돌아왔을 때: 프로젝트마다 가장 최근에 움직인 세션을 중심으로
 // 「지금 어디까지 · 내가 정할 것 · 다음」을 한 화면에. 맨 위 표 한 줄 = 프로젝트 하나, 가장 최근 프로젝트는 펼쳐서.
-const G_KO = { ...ST_KO, new: '분석 전' };
+const G_KO = { ...ST_KO, new: t('분석 전') };
 const G_ORDER = { waiting: 0, blocked: 1, doing: 2, new: 3, done: 4 };
 
 function projGroups(d) {
   const by = new Map();
   for (const it of d.items) {
     const k = it.pid || 'n:' + (it.project || it.cwd || '?');
-    if (!by.has(k)) by.set(k, { key: k, name: it.project || '(폴더 없음)', items: [] });
+    if (!by.has(k)) by.set(k, { key: k, name: it.project || t('(폴더 없음)'), items: [] });
     by.get(k).items.push(it);
   }
   const gs = [...by.values()];
@@ -321,13 +322,13 @@ function glanceEls(d) {
   const fresh = gs.reduce((n, g) => n + g.fresh, 0);
   const out = [];
   if (D.seenPrev) out.push(h('div.gl-away', icon('clock'),
-    h('span', `지난번에 본 때(${ago(D.seenPrev)}) 이후 `, h('b', `${fresh}개 세션`), '이 움직였습니다', fresh ? ' — 「새로 움직임」 표시' : '')));
+    h('span', t('지난번에 본 때({0}) 이후 ', ago(D.seenPrev)), h('b', tn(fresh, '{0}개 세션', '{0} session', '{0} sessions')), L('이 움직였습니다', fresh === 1 ? ' has moved' : ' have moved'), fresh ? t(' — 「새로 움직임」 표시') : '')));
   // 한 줄 = 프로젝트 하나
   out.push(h('div.gl-table',
-    h('div.gl-row.hd', h('span', '프로젝트'), h('span', '상태'), h('span', '가장 최근 세션 — 지금'), h('span.r', '정할 것'), h('span.r', '마지막')),
+    h('div.gl-row.hd', h('span', t('프로젝트')), h('span', t('상태')), h('span', t('가장 최근 세션 — 지금')), h('span.r', t('정할 것')), h('span.r', t('마지막'))),
     gs.map((g) => {
       const st = g.main.state || {};
-      return h('div.gl-row' + (g.fresh ? '.fresh' : ''), { onclick: () => { const el = D.page.body.querySelector(`[data-gk="${CSS.escape(g.key)}"]`); if (el) { el.classList.add('open'); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, title: '아래 카드로' },
+      return h('div.gl-row' + (g.fresh ? '.fresh' : ''), { onclick: () => { const el = D.page.body.querySelector(`[data-gk="${CSS.escape(g.key)}"]`); if (el) { el.classList.add('open'); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, title: t('아래 카드로') },
         h('span.pn', g.name, g.items.length > 1 ? h('i', ` ${g.items.length}`) : null),
         h('span.gst', h('i.dg-dot.st-' + g.worst), G_KO[g.worst]),
         h('span.now', h('b', st.topic || g.main.title), st.now ? ' — ' + st.now : ''),
@@ -346,36 +347,36 @@ function projCard(g, lead) {
   const pend = ((it.live || {}).pending || []);
   const body = open ? [
     st.topic || st.goal ? h('div.dg-goal', st.topic ? h('b', st.topic) : null, st.goal ? h('span', st.goal) : null) : null,
-    st.now ? h('p.dg-now', st.now) : h('p.dg-now.faint', it.state ? '' : '아직 분석하지 않았습니다 — 새로 고침을 누르면 읽습니다.'),
-    pend.length ? h('div.dg-dec.live', h('h5', icon('bell'), '지금 떠 있는 카드'), h('ul', pend.map((p) => h('li', p.text)))) : null,
-    decs.length ? h('div.dg-dec', h('h5', icon('question'), '내가 정할 것'),
+    st.now ? h('p.dg-now', st.now) : h('p.dg-now.faint', it.state ? '' : t('아직 분석하지 않았습니다 — 새로 고침을 누르면 읽습니다.')),
+    pend.length ? h('div.dg-dec.live', h('h5', icon('bell'), t('지금 떠 있는 카드')), h('ul', pend.map((p) => h('li', p.text)))) : null,
+    decs.length ? h('div.dg-dec', h('h5', icon('question'), t('내가 정할 것')),
       h('ul', decs.map((x) => h('li', h('span.q', x.q), (x.options || []).length ? h('span.opts', x.options.map((o) => h('span.opt', o))) : null, x.why ? h('span.why', x.why) : null)))) : null,
-    (it.done || []).length ? h('div.dg-list.done', h('h5', '최근 끝낸 일'), h('ul', it.done.slice(-4).map((x) => h('li', x.t, h('span.faint', ' ' + clock(x.at)))))) : null,
-    (st.next || []).length ? h('div.dg-list', h('h5', '다음'), h('ol', st.next.slice(0, 4).map((x) => h('li', x)))) : null,
-    (st.issues || []).length ? h('div.dg-list.issues', h('h5', icon('alert'), '알아 둘 것'), h('ul', st.issues.map((x) => h('li', x)))) : null,
+    (it.done || []).length ? h('div.dg-list.done', h('h5', t('최근 끝낸 일')), h('ul', it.done.slice(-4).map((x) => h('li', x.t, h('span.faint', ' ' + clock(x.at)))))) : null,
+    (st.next || []).length ? h('div.dg-list', h('h5', t('다음')), h('ol', st.next.slice(0, 4).map((x) => h('li', x)))) : null,
+    (st.issues || []).length ? h('div.dg-list.issues', h('h5', icon('alert'), t('알아 둘 것')), h('ul', st.issues.map((x) => h('li', x)))) : null,
   ] : [st.now ? h('p.dg-now.clip', st.now) : null];
   return h('section.gl-card.g-' + g.worst + (open ? '.open' : '') + (lead ? '.lead' : ''), { dataset: { gk: g.key } },
     h('div.gl-band', {
-      onclick: lead ? null : () => { LS.set('digest.gl.' + g.key, !open); render(); }, title: lead ? '가장 최근에 움직인 프로젝트' : (open ? '접기' : '펼치기'),
+      onclick: lead ? null : () => { LS.set('digest.gl.' + g.key, !open); render(); }, title: lead ? t('가장 최근에 움직인 프로젝트') : (open ? t('접기') : t('펼치기')),
     },
-      lead ? h('span.chip.accent', '가장 최근') : icon(open ? 'down' : 'chev'),
+      lead ? h('span.chip.accent', t('가장 최근')) : icon(open ? 'down' : 'chev'),
       h('b.pn', g.name), h('span.gst', h('i.dg-dot.st-' + g.worst), G_KO[g.worst]),
-      g.decisions ? h('span.chip.bad', `정할 것 ${g.decisions}`) : null,
-      g.fresh ? h('span.chip.fresh', '새로 움직임') : null,
+      g.decisions ? h('span.chip.bad', t('정할 것 {0}', g.decisions)) : null,
+      g.fresh ? h('span.chip.fresh', t('새로 움직임')) : null,
       h('span.grow'), h('span.faint', ago(g.last))),
     h('div.gl-main',
       h('div.dg-card-h',
         h('i.dg-dot.st-' + groupOf(it)),
-        h('div.ttl', { onclick: () => openItem(it), title: '세션 열기' }, h('b', it.title), h('span.sub', ago(it.last_ts), it.backend === 'qwen' ? h('span.chip.q4', 'Q4') : null)),
-        liveBadge(it), it.stale ? h('span.chip.fresh', { title: '분석 뒤에 대화가 더 늘었습니다' }, '새 내용') : null),
+        h('div.ttl', { onclick: () => openItem(it), title: t('세션 열기') }, h('b', it.title), h('span.sub', ago(it.last_ts), it.backend === 'qwen' ? h('span.chip.q4', 'Q4') : null)),
+        liveBadge(it), it.stale ? h('span.chip.fresh', { title: t('분석 뒤에 대화가 더 늘었습니다') }, t('새 내용')) : null),
       ...body),
-    others.length ? h('div.gl-others', h('h5', `같은 프로젝트의 다른 세션 ${others.length}`),
+    others.length ? h('div.gl-others', h('h5', t('같은 프로젝트의 다른 세션 {0}', others.length)),
       others.map((o) => {
         const os = o.state || {}, og = groupOf(o);
-        return h('div.gl-o', { onclick: () => openItem(o), title: (os.now || '') + '\n— 눌러서 세션 열기' },
+        return h('div.gl-o', { onclick: () => openItem(o), title: (os.now || '') + '\n' + t('— 눌러서 세션 열기') },
           h('i.dg-dot.st-' + og), h('span.t', os.topic || o.title), h('span.n', os.now || ''),
-          (os.decisions || []).length ? h('span.chip.bad', `정할 것 ${os.decisions.length}`) : null,
-          liveBadge(o), (o.last_ts || 0) > D.seenPrev ? h('span.chip.fresh', '새') : null, h('span.faint', ago(o.last_ts)));
+          (os.decisions || []).length ? h('span.chip.bad', t('정할 것 {0}', os.decisions.length)) : null,
+          liveBadge(o), (o.last_ts || 0) > D.seenPrev ? h('span.chip.fresh', t('새')) : null, h('span.faint', ago(o.last_ts)));
       })) : null);
 }
 

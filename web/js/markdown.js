@@ -1,5 +1,6 @@
 // 마크다운 → 안전한 HTML(marked + DOMPurify + highlight.js)
 import { h, icon, copyText } from './util.js';
+import { t } from './i18n.js';
 
 const { marked, DOMPurify, hljs } = window;
 
@@ -53,16 +54,16 @@ function enhance(el, ctx) {
       } catch { }
     }
     if (lang) pre.appendChild(h('span.code-lang', lang));
-    pre.appendChild(h('button.icon-btn.sm.copy', { title: '복사', onclick: () => copyText(code.textContent) }, icon('copy')));
+    pre.appendChild(h('button.icon-btn.sm.copy', { title: t('복사'), onclick: () => copyText(code.textContent) }, icon('copy')));
   }
   if (ctx.onPath) {
     for (const c of el.querySelectorAll('code')) {
       if (c.parentElement && c.parentElement.tagName === 'PRE') continue;
-      const t = c.textContent.trim();
-      if (/^(\/|~\/|\.\/)[^\s]*[^\s.,:;)]$/.test(t) || (/^[\w.-]+\/[\w./-]+\.\w+(:\d+)?$/.test(t) && t.length < 200)) {
+      const p = c.textContent.trim();
+      if (/^(\/|~\/|\.\/)[^\s]*[^\s.,:;)]$/.test(p) || (/^[\w.-]+\/[\w./-]+\.\w+(:\d+)?$/.test(p) && p.length < 200)) {
         c.classList.add('path');
-        c.title = '파일 판에서 열기';
-        c.addEventListener('click', () => ctx.onPath(t));
+        c.title = t('파일 판에서 열기');
+        c.addEventListener('click', () => ctx.onPath(p));
       }
     }
   }

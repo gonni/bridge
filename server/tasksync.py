@@ -19,7 +19,7 @@ import traceback
 import urllib.request
 import uuid
 
-from . import config, store, taskconv, tasks
+from . import config, i18n, store, taskconv, tasks
 
 LLM_URL = os.environ.get("BRIDGE_TASKS_LLM_URL", config.LLM_URL)
 LLM_MODEL = os.environ.get("BRIDGE_TASKS_LLM_MODEL", config.QWEN_MODEL)
@@ -130,7 +130,7 @@ def _has_hanja(obj):
 def call_llm(system, user, temperature=0.3, max_tokens=6000):
     body = {
         "model": LLM_MODEL,
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "messages": [{"role": "system", "content": system + i18n.llm_rule()}, {"role": "user", "content": user + i18n.user_rule()}],   # 화면이 영어면 답도 영어로
         "response_format": {"type": "json_object"},
         "chat_template_kwargs": {"enable_thinking": False},
         "temperature": temperature, "max_tokens": max_tokens,

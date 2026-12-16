@@ -2,6 +2,7 @@
 // 높이는 위 경계선을 끌어 정하고(LS termH), 최대화하면 대화를 가리고 가운데 전체를 쓴다. 숨겨도 셸은 서버에서 계속 돈다.
 import { h, icon, api, toastErr, confirmDlg, LS, $, U, narrow } from './util.js';
 import { S, on, emit } from './state.js';
+import { t } from './i18n.js';
 
 let A, dock, tabsEl, box, keysEl, center;
 let term = null;     // 붙어 있는 터미널 {id, x, ws, fit, ro}
@@ -19,8 +20,8 @@ export function initTermDock(actions) {
   keysEl = h('div.term-keys', termKeys());
   dock.replaceChildren(resizer(),
     h('div.td-head', icon('term', 'td-ic'), tabsEl,
-      h('button.icon-btn.sm', { title: '최대화/되돌리기 — 대화를 가리고 가운데 전체를 씁니다', onclick: toggleMax }, icon('max')),
-      h('button.icon-btn.sm', { title: '숨기기 (Ctrl+`) — 셸은 계속 돕니다', onclick: hideTerm }, icon('down'))),
+      h('button.icon-btn.sm', { title: t('최대화/되돌리기 — 대화를 가리고 가운데 전체를 씁니다'), onclick: toggleMax }, icon('max')),
+      h('button.icon-btn.sm', { title: t('숨기기 (Ctrl+`) — 셸은 계속 돕니다'), onclick: hideTerm }, icon('down'))),
     box, keysEl);
   applyHeight();
   on('state', () => { if (termOpen()) renderTabs(); });
@@ -28,7 +29,7 @@ export function initTermDock(actions) {
   addEventListener('keydown', (e) => {
     if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '`' || e.code === 'Backquote')) { e.preventDefault(); e.stopPropagation(); toggleTerm(); }
   }, true);
-  if (LS.get('termOpen', false) && !narrow() && S.terms.some((t) => !t.exited)) showTerm();
+  if (LS.get('termOpen', false) && !narrow() && S.terms.some((x) => !x.exited)) showTerm();
   else LS.set('termOpen', false);
 }
 
@@ -47,7 +48,7 @@ function toggleMax() {
 }
 
 function resizer() {
-  const el = h('div.td-resize', { title: '끌어서 높이 조절 · 두 번 누르면 기본 높이' });
+  const el = h('div.td-resize', { title: t('끌어서 높이 조절 · 두 번 누르면 기본 높이') });
   let y0 = 0, h0 = 0;
   const move = (e) => { dock.style.height = Math.min(Math.max(H_MIN, h0 + (y0 - e.clientY)), hMax()) + 'px'; };
   el.addEventListener('pointerdown', (e) => {
@@ -78,15 +79,15 @@ export function showTerm(pid) {
   dock.hidden = false;
   LS.set('termOpen', true);
   applyHeight();
-  const alive = S.terms.filter((t) => !t.exited);
-  if (pid && !alive.some((t) => t.project === pid)) { newTerm(pid); emit('term'); return; }
-  const want = (pid && alive.find((t) => t.project === pid)) || (curId && alive.find((t) => t.id === curId)) || alive[0];
+  const alive = S.terms.filter((x) => !x.exited);
+  if (pid && !alive.some((x) => x.project === pid)) { newTerm(pid); emit('term'); return; }
+  const want = (pid && alive.find((x) => x.project === pid)) || (curId && alive.find((x) => x.id === curId)) || alive[0];
   renderTabs();
   if (want) { if (!term || term.id !== want.id) attach(want.id); else term.x.focus(); }
   else {
     detach();
-    box.replaceChildren(h('div.empty-s', { style: { color: '#aaa' } }, '열린 터미널이 없습니다. ',
-      h('a', { href: '#', onclick: (e) => { e.preventDefault(); pickNew(e); } }, '프로젝트 폴더에서 셸 열기')));
+    box.replaceChildren(h('div.empty-s', { style: { color: '#aaa' } }, t('열린 터미널이 없습니다. '),
+      h('a', { href: '#', onclick: (e) => { e.preventDefault(); pickNew(e); } }, t('프로젝트 폴더에서 셸 열기'))));
   }
   emit('term');
 }
@@ -104,7 +105,7 @@ export function toggleTerm() {
   if (termOpen()) return hideTerm();
   const s = S.cur && S.sessions.get(S.cur);
   const pid = (s && s.project) || (S.draft && S.draft.project) || null;
-  showTerm(S.terms.some((t) => !t.exited) ? undefined : pid || undefined);
+  showTerm(S.terms.some((x) => !x.exited) ? undefined : pid || undefined);
 }
 
 function pickNew(e) {
@@ -114,28 +115,28 @@ function pickNew(e) {
 function renderTabs() {
   if (!tabsEl) return;
   tabsEl.replaceChildren(
-    ...S.terms.map((t) => h('span.term-tab' + (t.id === curId ? '.on' : '') + (t.exited ? '.dead' : ''), { onclick: () => { if (!t.exited) attach(t.id); }, title: t.cwd },
-      t.title, h('button.icon-btn.sm', { title: '닫기', onclick: (e) => { e.stopPropagation(); closeTerm(t); } }, icon('x')))),
-    h('button.icon-btn.sm', { title: '새 터미널', onclick: pickNew }, icon('plus')));
+    ...S.terms.map((tm) => h('span.term-tab' + (tm.id === curId ? '.on' : '') + (tm.exited ? '.dead' : ''), { onclick: () => { if (!tm.exited) attach(tm.id); }, title: tm.cwd },
+      tm.title, h('button.icon-btn.sm', { title: t('닫기'), onclick: (e) => { e.stopPropagation(); closeTerm(tm); } }, icon('x')))),
+    h('button.icon-btn.sm', { title: t('새 터미널'), onclick: pickNew }, icon('plus')));
 }
 
 export async function newTerm(pid) {
   try {
-    const t = await api('/api/terms', { project: pid });
-    S.terms = [...S.terms.filter((x) => x.id !== t.id), t];
-    curId = t.id;
+    const tm = await api('/api/terms', { project: pid });
+    S.terms = [...S.terms.filter((x) => x.id !== tm.id), tm];
+    curId = tm.id;
     if (!termOpen()) { dock.hidden = false; LS.set('termOpen', true); applyHeight(); }
     renderTabs();
-    attach(t.id);
+    attach(tm.id);
     emit('term');
   } catch (e) { toastErr(e); }
 }
 
-async function closeTerm(t) {
-  if (!t.exited && !await confirmDlg('터미널 닫기', `「${t.title}」 셸을 끝냅니다. 돌고 있는 명령도 함께 멈춥니다.`, { ok: '닫기', danger: true })) return;
-  await api(`/api/terms/${t.id}/close`, {}).catch(() => { });
-  S.terms = S.terms.filter((x) => x.id !== t.id);
-  if (curId === t.id) { detach(); curId = null; }
+async function closeTerm(tm) {
+  if (!tm.exited && !await confirmDlg(t('터미널 닫기'), t('「{0}」 셸을 끝냅니다. 돌고 있는 명령도 함께 멈춥니다.', tm.title), { ok: t('닫기'), danger: true })) return;
+  await api(`/api/terms/${tm.id}/close`, {}).catch(() => { });
+  S.terms = S.terms.filter((x) => x.id !== tm.id);
+  if (curId === tm.id) { detach(); curId = null; }
   if (S.terms.some((x) => !x.exited)) showTerm(); else hideTerm();
 }
 
@@ -165,18 +166,18 @@ function attach(id) {
   x.open(box);
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${U(`/api/terms/${id}/ws`)}`);
   ws.binaryType = 'arraybuffer';
-  const t = { id, x, ws, fit };
-  term = t;
+  const tm = { id, x, ws, fit };
+  term = tm;
   const sendSize = () => { if (ws.readyState === 1) ws.send(JSON.stringify({ r: [x.cols, x.rows] })); };
   ws.onopen = () => { retry[id] = 0; try { fit.fit(); } catch { } sendSize(); x.focus(); };
   // 유지 신호(12-12): 출력 없는 긴 명령(git add 등) 동안 Cloudflare가 쉬는 웹소켓을 100초에 끊었다 — 25초마다 빈 메시지(서버는 무시)
-  t.ka = setInterval(() => { if (ws.readyState === 1) ws.send('{"p":1}'); }, 25000);
+  tm.ka = setInterval(() => { if (ws.readyState === 1) ws.send('{"p":1}'); }, 25000);
   ws.onmessage = (e) => {
     if (typeof e.data === 'string') {
       try {
         const o = JSON.parse(e.data);
         if (o.t === 'exit') {
-          x.write(`\r\n\x1b[90m[셸이 끝났습니다 (${o.code})]\x1b[0m\r\n`);
+          x.write('\r\n\x1b[90m[' + t('셸이 끝났습니다 ({0})', o.code) + ']\x1b[0m\r\n');
           const it = S.terms.find((q) => q.id === id);
           if (it) it.exited = { code: o.code };
           renderTabs();
@@ -188,16 +189,16 @@ function attach(id) {
     x.write(new Uint8Array(e.data));
   };
   ws.onclose = () => {
-    clearInterval(t.ka);
-    if (term !== t) return;
+    clearInterval(tm.ka);
+    if (term !== tm) return;
     const it = S.terms.find((q) => q.id === id);
     const n = retry[id] = (retry[id] || 0) + 1;
     // 셸이 살아 있으면 스스로 다시 붙는다(최근 출력 300KB를 다시 받음) — 연달아 5번 실패하면 멈춤
     if (it && !it.exited && n <= 5) {
-      x.write(`\r\n\x1b[90m[연결이 끊겼습니다 — ${n * 2}초 뒤 다시 붙습니다]\x1b[0m\r\n`);
-      t.re = setTimeout(() => { if (term === t) attach(id); }, n * 2000);
+      x.write('\r\n\x1b[90m[' + t('연결이 끊겼습니다 — {0}초 뒤 다시 붙습니다', n * 2) + ']\x1b[0m\r\n');
+      tm.re = setTimeout(() => { if (term === tm) attach(id); }, n * 2000);
     } else {
-      x.write('\r\n\x1b[90m[연결이 끊겼습니다 — 탭을 다시 누르면 이어 붙습니다]\x1b[0m\r\n');
+      x.write('\r\n\x1b[90m[' + t('연결이 끊겼습니다 — 탭을 다시 누르면 이어 붙습니다') + ']\x1b[0m\r\n');
     }
   };
   x.onData((d) => {
@@ -211,8 +212,8 @@ function attach(id) {
     if (ws.readyState === 1) ws.send(JSON.stringify({ i: d }));
   });
   x.onResize(sendSize);
-  t.ro = new ResizeObserver(() => { try { fit.fit(); } catch { } });
-  t.ro.observe(box);
+  tm.ro = new ResizeObserver(() => { try { fit.fit(); } catch { } });
+  tm.ro.observe(box);
 }
 
 function termKeys() {

@@ -9,6 +9,7 @@ import { digestPill } from './digest.js';
 import { personaPill } from './persona.js';
 import { mcpPill } from './mcp.js';
 import { openSummary, openHandoff } from './sumup.js';
+import { t, tn, L } from './i18n.js';
 
 let A = {};       // 앱이 넘겨주는 동작들
 let scrollEl, barEl;
@@ -33,14 +34,14 @@ function navBtn(pill, short) {
 export function initSidebar(actions) {
   A = actions;
   const side = $('#side');
-  const search = h('input', { placeholder: '대화 찾기 — 보관된 것도  (⌘K 빠른 전환)', value: S.filter, oninput: (e) => { S.filter = e.target.value; renderList(); } });
+  const search = h('input', { placeholder: t('대화 찾기 — 보관된 것도  (⌘K 빠른 전환)'), value: S.filter, oninput: (e) => { S.filter = e.target.value; renderList(); } });
   scrollEl = h('div.side-scroll');
   barEl = h('div.list-bar');
   side.replaceChildren(
     h('div.side-head',
       h('div.brand', h('span.brand-mark'), h('span.grow', 'Bridge'),
-        h('button.icon-btn', { title: '새 프로젝트(폴더) 추가', onclick: () => A.newProject() }, icon('plus'))),
-      h('div.side-nav', navBtn(tasksPill(), '업무 지도'), navBtn(digestPill(), '한눈에'), navBtn(personaPill(), '페르소나'), navBtn(mcpPill(), 'MCP')),
+        h('button.icon-btn', { title: t('새 프로젝트(폴더) 추가'), onclick: () => A.newProject() }, icon('plus'))),
+      h('div.side-nav', navBtn(tasksPill(), t('업무 지도')), navBtn(digestPill(), t('한눈에')), navBtn(personaPill(), t('페르소나')), navBtn(mcpPill(), 'MCP')),
       h('div.search-box', icon('search'), search)),
     barEl,
     scrollEl);
@@ -101,7 +102,7 @@ async function saveOrder(ids) {
   renderList();
   try {
     await api('/api/projects/order', { order: ids });
-    if (wasAct) { await api('/api/settings', { project_sort: 'manual' }); toast('순서를 직접 정하도록 바꿨습니다'); }
+    if (wasAct) { await api('/api/settings', { project_sort: 'manual' }); toast(t('순서를 직접 정하도록 바꿨습니다')); }
   } catch (e) { toastErr(e); }
 }
 function moveProject(pid, delta) {
@@ -141,17 +142,17 @@ function renderBar() {
   const days = (S.settings && S.settings.auto_archive_days) || 0;
   barEl.replaceChildren(
     h('div.seg',
-      h('button' + (lm === 'active' && !f ? '.on' : ''), { title: '지금 쓰는 대화', onclick: () => setMode('active') }, '활성 ', h('i', nAct)),
+      h('button' + (lm === 'active' && !f ? '.on' : ''), { title: t('지금 쓰는 대화'), onclick: () => setMode('active') }, t('활성') + ' ', h('i', nAct)),
       h('button' + (lm === 'archive' && !f ? '.on' : ''), {
-        title: '보관 영역 — 보관한 프로젝트와 대화. ' + (days ? `${days}일 넘게 열지 않은 대화가 저절로 옮겨집니다(고정·작업 중인 것은 빼고).` : '자동 보관은 꺼져 있습니다.') + '\n대화 기록은 그대로이고 목록에서만 물러납니다. 찾기(⌘K)로 열면 활성으로 돌아옵니다.',
+        title: t('보관 영역 — 보관한 프로젝트와 대화.') + ' ' + (days ? t('{0}일 넘게 열지 않은 대화가 저절로 옮겨집니다(고정·작업 중인 것은 빼고).', days) : t('자동 보관은 꺼져 있습니다.')) + '\n' + t('대화 기록은 그대로이고 목록에서만 물러납니다. 찾기(⌘K)로 열면 활성으로 돌아옵니다.'),
         onclick: () => setMode('archive'),
-      }, '보관 ', h('i', nArc))),
-    f ? h('span.faint', '찾는 중 — 보관 포함') : null,
+      }, L('보관', 'Archive') + ' ', h('i', nArc))),
+    f ? h('span.faint', t('찾는 중 — 보관 포함')) : null,
     h('span.grow'),
     !f && lm === 'active' && orderedProjects().length > 1 ? h('div.seg',
-      h('button' + (md === 'manual' ? '.on' : ''), { title: '직접 정한 순서 — 프로젝트 줄을 끌어 옮기거나 메뉴의 위로/아래로', onclick: () => md !== 'manual' && setSort('manual') }, '직접'),
-      h('button' + (md === 'activity' ? '.on' : ''), { title: `최근 많이 쓴 순 — 날마다 보낸 메시지 수와 최근에 움직인 세션(${HALF}일마다 절반으로 줄임), 작업 중이면 위로`, onclick: () => md !== 'activity' && setSort('activity') }, '활동순')) : null,
-    !f && lm === 'archive' ? h('button.btn.ghost.small', { title: '대화 기록 파일을 SSD로 옮겨 둔 세션 — 용량·경로', onclick: () => openArchive(A.open) }, icon('archive'), 'SSD') : null);
+      h('button' + (md === 'manual' ? '.on' : ''), { title: t('직접 정한 순서 — 프로젝트 줄을 끌어 옮기거나 메뉴의 위로/아래로'), onclick: () => md !== 'manual' && setSort('manual') }, L('직접', 'Manual')),
+      h('button' + (md === 'activity' ? '.on' : ''), { title: t('최근 많이 쓴 순 — 날마다 보낸 메시지 수와 최근에 움직인 세션({0}일마다 절반으로 줄임), 작업 중이면 위로', HALF), onclick: () => md !== 'activity' && setSort('activity') }, t('활동순'))) : null,
+    !f && lm === 'archive' ? h('button.btn.ghost.small', { title: t('대화 기록 파일을 SSD로 옮겨 둔 세션 — 용량·경로'), onclick: () => openArchive(A.open) }, icon('archive'), 'SSD') : null);
 }
 
 export function renderList() {
@@ -161,8 +162,8 @@ export function renderList() {
   if (!f && S.listMode === 'archive') return renderArchive();
   const frag = [];
   if (!S.projects.length) {
-    frag.push(h('div.side-empty', h('p', '아직 프로젝트가 없습니다.'), h('button.btn.primary', { onclick: () => A.newProject() }, icon('folder'), '폴더 추가'),
-      h('p', { style: { marginTop: '14px' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); A.importSessions(); } }, '기존 Claude 세션 가져오기'))));
+    frag.push(h('div.side-empty', h('p', t('아직 프로젝트가 없습니다.')), h('button.btn.primary', { onclick: () => A.newProject() }, icon('folder'), t('폴더 추가')),
+      h('p', { style: { marginTop: '14px' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); A.importSessions(); } }, t('기존 Claude 세션 가져오기')))));
   }
   for (const p of orderedProjects(!!f)) {
     const list = sessionsOf(p.id, f ? 'all' : false).filter(matches);
@@ -172,23 +173,23 @@ export function renderList() {
     const gs = groupState(list.filter((s) => !s.archived));
     // 이름을 누르면 토큰 사용량, 나머지(화살표·빈 곳)를 누르면 접기/펴기
     const head = h('div.proj-head', {
-      title: p.path + '\n이름: 메모·토큰 사용량 · 화살표: 접기/펴기 · 끌어서 순서 바꾸기' + (p.note ? '\n\n메모: ' + p.note : ''),
+      title: p.path + '\n' + t('이름: 메모·토큰 사용량 · 화살표: 접기/펴기 · 끌어서 순서 바꾸기') + (p.note ? '\n\n' + t('메모: {0}', p.note) : ''),
       draggable: f ? 'false' : 'true', onclick: () => toggle(p), oncontextmenu: (e) => { e.preventDefault(); projMenu(e, p); },
       ondragstart: (e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.name); },
       ondragend: () => { dragPid = null; },
     },
-      icon('down', 'caret'), h('span.st-dot.grp.' + gs, { title: '이 프로젝트의 상태: ' + stLabel(gs) }),
+      icon('down', 'caret'), h('span.st-dot.grp.' + gs, { title: t('이 프로젝트의 상태: {0}', stLabel(gs)) }),
       projArchived(p) ? icon('archive', 'arc-ic') : null,
       h('span.name', { onclick: (e) => { e.stopPropagation(); projectUsage(p.id, A.open); } }, h('span.nm', p.name)),
-      p.note ? h('span.pnote', { title: '메모\n' + p.note, onclick: (e) => { e.stopPropagation(); projectUsage(p.id, A.open); } }, icon('edit')) : null,
-      h('span.cnt', cnt.busy ? h('span.pc.busy', { title: '처리 중' }, h('i'), cnt.busy) : null,
-        cnt.ask ? h('span.pc.ask', { title: '응답 필요' }, '!', cnt.ask) : null,
-        cnt.error ? h('span.pc.error', { title: '오류' }, '×', cnt.error) : null,
-        cnt.unread ? h('span.pc.unread', { title: '완료 — 아직 확인 안 함' }, '✓', cnt.unread) : null,
+      p.note ? h('span.pnote', { title: t('메모') + '\n' + p.note, onclick: (e) => { e.stopPropagation(); projectUsage(p.id, A.open); } }, icon('edit')) : null,
+      h('span.cnt', cnt.busy ? h('span.pc.busy', { title: t('처리 중') }, h('i'), cnt.busy) : null,
+        cnt.ask ? h('span.pc.ask', { title: t('응답 필요') }, '!', cnt.ask) : null,
+        cnt.error ? h('span.pc.error', { title: t('오류') }, '×', cnt.error) : null,
+        cnt.unread ? h('span.pc.unread', { title: t('완료 — 아직 확인 안 함') }, '✓', cnt.unread) : null,
         cnt.busy + cnt.ask + cnt.error + cnt.unread ? null : h('span.pc', list.length || '')),
       h('span.acts',
-        h('button.icon-btn.sm', { title: '새 세션', onclick: (e) => { e.stopPropagation(); A.newDraft(p.id); } }, icon('plus')),
-        h('button.icon-btn.sm', { title: '프로젝트 메뉴', onclick: (e) => { e.stopPropagation(); projMenu(e, p); } }, icon('more'))));
+        h('button.icon-btn.sm', { title: t('새 세션'), onclick: (e) => { e.stopPropagation(); A.newDraft(p.id); } }, icon('plus')),
+        h('button.icon-btn.sm', { title: t('프로젝트 메뉴'), onclick: (e) => { e.stopPropagation(); projMenu(e, p); } }, icon('more'))));
     // 보이는 세션(12-09 사용자 요청): 가장 최근 대화 하나 + 활성(작업 중·응답 필요·오류·확인 안 한 결과) + 고정 + 지금 연 것.
     // 나머지는 「N개 더 보기」로. 프로젝트를 접어도 활성 세션은 보인다. 찾기 중이면 모두(보관된 것까지).
     const collapsed = p.collapsed && !f;
@@ -198,9 +199,9 @@ export function renderList() {
     const shown = f || (open && !collapsed) ? list : list.filter(keep);
     const items = h('div.sess-list', shown.map(item));
     const more = list.length - shown.length;
-    if (!collapsed && !f && more > 0) items.appendChild(h('div.sess-more', { onclick: () => expand(p.id, true) }, icon('down'), `${more}개 더 보기`));
-    else if (!collapsed && !f && open && list.filter(keep).length < list.length) items.appendChild(h('div.sess-more.less', { onclick: () => expand(p.id, false) }, icon('down'), '접기'));
-    if (!list.length && !f) items.appendChild(h('div.sess', { onclick: () => A.newDraft(p.id) }, h('div.body', h('div.t.faint', '+ 첫 세션 시작'))));
+    if (!collapsed && !f && more > 0) items.appendChild(h('div.sess-more', { onclick: () => expand(p.id, true) }, icon('down'), tn(more, '{0}개 더 보기', 'Show {0} more', 'Show {0} more')));
+    else if (!collapsed && !f && open && list.filter(keep).length < list.length) items.appendChild(h('div.sess-more.less', { onclick: () => expand(p.id, false) }, icon('down'), L('접기', 'Show less')));
+    if (!list.length && !f) items.appendChild(h('div.sess', { onclick: () => A.newDraft(p.id) }, h('div.body', h('div.t.faint', '+ ' + t('첫 세션 시작')))));
     frag.push(h('div.proj' + (collapsed ? '.collapsed' : ''), {
       dataset: { pid: p.id },
       ondragover: (e) => {
@@ -214,8 +215,8 @@ export function renderList() {
     }, head, items));
   }
   const orphans = [...S.sessions.values()].filter((s) => (!s.project || !S.projects.find((p) => p.id === s.project)) && (f || !s.archived) && matches(s));
-  if (orphans.length) frag.push(h('div.proj', h('div.proj-head', h('span.name', '프로젝트 없음')), h('div.sess-list', orphans.map(item))));
-  if (f && !frag.length) frag.push(h('div.side-empty', '맞는 대화가 없습니다'));
+  if (orphans.length) frag.push(h('div.proj', h('div.proj-head', h('span.name', t('프로젝트 없음'))), h('div.sess-list', orphans.map(item))));
+  if (f && !frag.length) frag.push(h('div.side-empty', t('맞는 대화가 없습니다')));
   scrollEl.replaceChildren(...frag);
 }
 
@@ -234,19 +235,19 @@ function renderArchive() {
     const closed = !!LS.get('sideArcClosed', {})[key];
     frag.push(h('div.proj' + (closed ? '.collapsed' : ''),
       h('div.proj-head' + (whole ? '.whole' : ''), {
-        title: (p ? p.path : '') + (whole ? `\n프로젝트째 보관됨 · ${ago(p.archived)}` : ''),
+        title: (p ? p.path : '') + (whole ? '\n' + t('프로젝트째 보관됨 · {0}', ago(p.archived)) : ''),
         oncontextmenu: p ? (e) => { e.preventDefault(); projMenu(e, p); } : null,
         onclick: () => { const m = LS.get('sideArcClosed', {}); if (closed) delete m[key]; else m[key] = 1; LS.set('sideArcClosed', m); renderList(); } },
-        icon('down', 'caret'), icon('archive', 'arc-ic'), h('span.name', h('span.nm', p ? p.name : '프로젝트 없음')),
-        whole ? h('span.tag', '프로젝트') : null,
+        icon('down', 'caret'), icon('archive', 'arc-ic'), h('span.name', h('span.nm', p ? p.name : t('프로젝트 없음'))),
+        whole ? h('span.tag', L('프로젝트', 'Project')) : null,
         h('span.cnt', h('span.pc', list.length)),
-        whole ? h('button.btn.small.out', { title: '프로젝트를 활성 목록으로 되돌리기', onclick: (e) => { e.stopPropagation(); setProjArchived(p, false); } }, '꺼내기') : null),
-      closed ? null : h('div.sess-list', list.length ? list.map(item) : h('div.sess-more', '대화 없음'))));
+        whole ? h('button.btn.small.out', { title: t('프로젝트를 활성 목록으로 되돌리기'), onclick: (e) => { e.stopPropagation(); setProjArchived(p, false); } }, t('꺼내기')) : null),
+      closed ? null : h('div.sess-list', list.length ? list.map(item) : h('div.sess-more', t('대화 없음')))));
   }
   if (!frag.length) {
     const days = (S.settings && S.settings.auto_archive_days) || 0;
-    frag.push(h('div.side-empty', h('p', '보관된 대화가 없습니다.'),
-      h('p.faint', days ? `${days}일 넘게 열지 않은 대화는 저절로 여기로 옵니다(고정·작업 중인 것은 빼고).` : '자동 보관은 꺼져 있습니다 — 설정에서 켤 수 있습니다.')));
+    frag.push(h('div.side-empty', h('p', t('보관된 대화가 없습니다.')),
+      h('p.faint', days ? t('{0}일 넘게 열지 않은 대화는 저절로 여기로 옵니다(고정·작업 중인 것은 빼고).', days) : t('자동 보관은 꺼져 있습니다 — 설정에서 켤 수 있습니다.'))));
   }
   scrollEl.replaceChildren(...frag);
 }
@@ -277,28 +278,28 @@ function fill(el, s) {
   const r = s.run || {};
   // 한 줄: 상태 점 · 제목 · 때. 둘째 줄은 지금 움직이는 것(처리 중·응답 필요·오류)에만 — 줄 간격을 줄이려고(12-15)
   let sub = null;
-  if (st === 'busy') sub = r.activity || '처리 중';
-  else if (st === 'ask') sub = r.activity || '응답이 필요합니다';
-  else if (st === 'error') sub = '오류: ' + (r.exit_info || '').split('\n')[0];
+  if (st === 'busy') sub = r.activity || t('처리 중');
+  else if (st === 'ask') sub = r.activity || t('응답이 필요합니다');
+  else if (st === 'error') sub = t('오류: {0}', (r.exit_info || '').split('\n')[0]);
   el.className = 'sess s-' + st + (S.cur === s.id ? ' cur' : '') + (s.unread ? ' unread' : '') + (s.archived ? ' arch' : '');
-  el.title = [s.title || '새 세션', `${stLabel(st)} · ${ago(s.updated)}` + (s.archived ? (s.archive ? ' · SSD 보관' : s.auto_archived ? ' · 자동 보관' : ' · 보관') : ''),
-    s.needs_action || s.summary || '', s.note ? '메모: ' + s.note : ''].filter(Boolean).join('\n');
+  el.title = [s.title || t('새 세션'), `${stLabel(st)} · ${ago(s.updated)}` + (s.archived ? ' · ' + (s.archive ? t('SSD 보관') : s.auto_archived ? t('자동 보관') : t('보관')) : ''),
+    s.needs_action || s.summary || '', s.note ? t('메모: {0}', s.note) : ''].filter(Boolean).join('\n');
   el.replaceChildren(
     h('span.st-dot.' + st),
     h('div.body',
       h('div.t', s.pinned ? icon('pin', 'pin') : null, TK.board && TK.board.sidx && TK.board.sidx[s.id] ? icon('map', 'pin') : null, s.note ? icon('edit', 'pin') : null,
-        s.archived ? icon('archive', 'pin') : null, h('span.tt', s.title || '새 세션')),
+        s.archived ? icon('archive', 'pin') : null, h('span.tt', s.title || t('새 세션'))),
       sub ? h('div.sub', h('span.ell', sub)) : null),
-    s.backend === 'qwen' ? h('span.q4m', { title: 'Qwen4 세션' }, 'Q4') : null,
+    s.backend === 'qwen' ? h('span.q4m', { title: t('Qwen4 세션') }, 'Q4') : null,
     h('span.when', agoShort(s.updated)),
-    s.archived && !S.filter.trim() ? h('button.btn.small.out', { title: '활성 목록으로 되돌리기', onclick: (e) => { e.stopPropagation(); unarchive(s.id); } }, '꺼내기') : null,
-    h('button.icon-btn.sm.more', { title: '메뉴', onclick: (e) => { e.stopPropagation(); sessMenu(e, s.id); } }, icon('more')));
+    s.archived && !S.filter.trim() ? h('button.btn.small.out', { title: t('활성 목록으로 되돌리기'), onclick: (e) => { e.stopPropagation(); unarchive(s.id); } }, t('꺼내기')) : null,
+    h('button.icon-btn.sm.more', { title: t('메뉴'), onclick: (e) => { e.stopPropagation(); sessMenu(e, s.id); } }, icon('more')));
 }
 
-const unarchive = (sid) => api(`/api/sessions/${sid}`, { archived: false }).then(() => toast('활성 목록으로 꺼냈습니다')).catch(toastErr);
+const unarchive = (sid) => api(`/api/sessions/${sid}`, { archived: false }).then(() => toast(t('활성 목록으로 꺼냈습니다'))).catch(toastErr);
 
 function stLabel(st) {
-  return { busy: '처리 중', ask: '응답 필요', error: '오류', unread: '완료 — 아직 확인 안 함', idle: '쉼(프로세스 켜짐)', stopped: '꺼짐' }[st] || st;
+  return { busy: t('처리 중'), ask: t('응답 필요'), error: t('오류'), unread: t('완료 — 아직 확인 안 함'), idle: t('쉼(프로세스 켜짐)'), stopped: L('꺼짐', 'Stopped') }[st] || st;
 }
 
 export function updateItem(sid) {
@@ -322,22 +323,22 @@ async function toggle(p) {
 function projMenu(e, p) {
   menu(e, [
     { head: p.path },
-    { icon: 'plus', label: '새 세션', fn: () => A.newDraft(p.id) },
-    { icon: 'clock', label: '이전 대화 이어 하기 (/resume)', fn: () => A.resume(p.id) },
-    { icon: 'inbox', label: '이 폴더의 기존 세션 가져오기', fn: () => A.importSessions(p.id) },
-    { icon: 'term', label: '터미널 열기 (아래 도크)', fn: () => A.openTerminal(p.id) },
-    { icon: 'folder', label: '파일 보기', fn: () => A.openPanel('files', p.id) },
-    { icon: 'edit', label: p.note ? '메모 보기·고치기' : '메모 남기기', fn: () => projectUsage(p.id, A.open) },
-    { icon: 'zap', label: '토큰 사용량', fn: () => projectUsage(p.id, A.open) },
+    { icon: 'plus', label: t('새 세션'), fn: () => A.newDraft(p.id) },
+    { icon: 'clock', label: t('이전 대화 이어 하기 (/resume)'), fn: () => A.resume(p.id) },
+    { icon: 'inbox', label: t('이 폴더의 기존 세션 가져오기'), fn: () => A.importSessions(p.id) },
+    { icon: 'term', label: t('터미널 열기 (아래 도크)'), fn: () => A.openTerminal(p.id) },
+    { icon: 'folder', label: t('파일 보기'), fn: () => A.openPanel('files', p.id) },
+    { icon: 'edit', label: p.note ? t('메모 보기·고치기') : t('메모 남기기'), fn: () => projectUsage(p.id, A.open) },
+    { icon: 'zap', label: t('토큰 사용량'), fn: () => projectUsage(p.id, A.open) },
     '-',
-    { icon: 'move', label: '위로 옮기기', fn: () => moveProject(p.id, -1) },
-    { icon: 'move', label: '아래로 옮기기', fn: () => moveProject(p.id, 1) },
+    { icon: 'move', label: t('위로 옮기기'), fn: () => moveProject(p.id, -1) },
+    { icon: 'move', label: t('아래로 옮기기'), fn: () => moveProject(p.id, 1) },
     '-',
-    { icon: 'gear', label: '프로젝트 설정', fn: () => A.projectSettings(p) },
-    projArchived(p) ? { icon: 'archive', label: '보관 영역에서 꺼내기', fn: () => setProjArchived(p, false) }
-      : { icon: 'archive', label: '프로젝트를 보관 영역으로', fn: () => setProjArchived(p, true) },
-    { icon: 'trash', label: '목록에서 지우기', danger: true, fn: async () => {
-      if (!await confirmDlg('프로젝트 지우기', `「${p.name}」을 목록에서 지웁니다.\n폴더와 Claude 대화 기록은 그대로 남습니다(세션은 보관함으로).`, { ok: '지우기', danger: true })) return;
+    { icon: 'gear', label: t('프로젝트 설정'), fn: () => A.projectSettings(p) },
+    projArchived(p) ? { icon: 'archive', label: t('보관 영역에서 꺼내기'), fn: () => setProjArchived(p, false) }
+      : { icon: 'archive', label: t('프로젝트를 보관 영역으로'), fn: () => setProjArchived(p, true) },
+    { icon: 'trash', label: t('목록에서 지우기'), danger: true, fn: async () => {
+      if (!await confirmDlg(t('프로젝트 지우기'), t('「{0}」을 목록에서 지웁니다.\n폴더와 Claude 대화 기록은 그대로 남습니다(세션은 보관함으로).', p.name), { ok: L('지우기', 'Remove'), danger: true })) return;
       await api(`/api/projects/${p.id}/delete`, {}).catch(toastErr);
     } },
   ]);
@@ -347,14 +348,14 @@ function projMenu(e, p) {
 async function setProjArchived(p, on) {
   if (on) {
     const live = sessionsOf(p.id, false).filter((s) => ['busy', 'ask'].includes(runState(s)));
-    if (live.length && !await confirmDlg('프로젝트 보관', `「${p.name}」에 지금 작업 중이거나 답을 기다리는 대화가 ${live.length}개 있습니다.\n그래도 보관 영역으로 보낼까요? (작업은 멈추지 않습니다)`, { ok: '보관' })) return;
+    if (live.length && !await confirmDlg(t('프로젝트 보관'), t('「{0}」에 지금 작업 중이거나 답을 기다리는 대화가 {1}개 있습니다.\n그래도 보관 영역으로 보낼까요? (작업은 멈추지 않습니다)', p.name, live.length), { ok: t('보관') })) return;
   }
   try {
     await api(`/api/projects/${p.id}`, { archived: on });
     p.archived = on ? Date.now() / 1000 : false;
     renderList();
-    if (on) toast(`「${p.name}」을 보관 영역으로 옮겼습니다`, { action: { label: '되돌리기', fn: () => setProjArchived(p, false) } });
-    else toast(`「${p.name}」을 활성 목록으로 꺼냈습니다`);
+    if (on) toast(t('「{0}」을 보관 영역으로 옮겼습니다', p.name), { action: { label: t('되돌리기'), fn: () => setProjArchived(p, false) } });
+    else toast(t('「{0}」을 활성 목록으로 꺼냈습니다', p.name));
   } catch (e) { toastErr(e); }
 }
 
@@ -363,24 +364,24 @@ export function sessMenu(e, sid) {
   if (!s) return;
   const alive = s.run && s.run.pid;
   menu(e, [
-    { icon: 'rename', label: '이름 바꾸기', fn: async () => { const t = await promptDlg('세션 이름', s.title || ''); if (t != null) api(`/api/sessions/${sid}`, { title: t }).catch(toastErr); } },
-    { icon: 'sparkle', label: s.title_by === 'user' ? '제목을 자동으로 되돌리기' : '제목 다시 짓기(자동)', fn: () => api(`/api/sessions/${sid}`, { title_auto: true }).then(() => toast('1분 안에 대화 내용에 맞춰 제목을 다시 짓습니다')).catch(toastErr) },
-    { icon: 'info', label: s.note ? '세션 정보·메모' : '세션 정보·메모 남기기', fn: () => sessionUsage(sid) },
-    { icon: 'pin', label: s.pinned ? '고정 풀기' : '맨 위에 고정', fn: () => api(`/api/sessions/${sid}`, { pinned: !s.pinned }).catch(toastErr) },
-    { icon: 'move', label: '다른 프로젝트로 옮기기', fn: () => moveMenu(e, s) },
-    { icon: 'monitor', label: 'Mac 데스크톱 앱에서 열기', fn: () => A.handoff(sid) },
-    { icon: 'copy', label: '터미널에서 이어 하는 명령 복사', fn: () => A.copyResume(sid) },
-    { icon: 'clock', label: '이 폴더의 이전 대화 이어 하기 (/resume)', fn: () => A.resume(s.project, sid) },
+    { icon: 'rename', label: t('이름 바꾸기'), fn: async () => { const v = await promptDlg(t('세션 이름'), s.title || ''); if (v != null) api(`/api/sessions/${sid}`, { title: v }).catch(toastErr); } },
+    { icon: 'sparkle', label: s.title_by === 'user' ? t('제목을 자동으로 되돌리기') : t('제목 다시 짓기(자동)'), fn: () => api(`/api/sessions/${sid}`, { title_auto: true }).then(() => toast(t('1분 안에 대화 내용에 맞춰 제목을 다시 짓습니다'))).catch(toastErr) },
+    { icon: 'info', label: s.note ? t('세션 정보·메모') : t('세션 정보·메모 남기기'), fn: () => sessionUsage(sid) },
+    { icon: 'pin', label: s.pinned ? t('고정 풀기') : t('맨 위에 고정'), fn: () => api(`/api/sessions/${sid}`, { pinned: !s.pinned }).catch(toastErr) },
+    { icon: 'move', label: t('다른 프로젝트로 옮기기'), fn: () => moveMenu(e, s) },
+    { icon: 'monitor', label: t('Mac 데스크톱 앱에서 열기'), fn: () => A.handoff(sid) },
+    { icon: 'copy', label: t('터미널에서 이어 하는 명령 복사'), fn: () => A.copyResume(sid) },
+    { icon: 'clock', label: t('이 폴더의 이전 대화 이어 하기 (/resume)'), fn: () => A.resume(s.project, sid) },
     '-',
-    { icon: 'list', label: '대화 흐름 요약 (Qwen)', fn: () => openSummary(sid) },
-    { icon: 'ext', label: '맥락 이어 새 세션', fn: () => openHandoff(sid) },
-    alive ? { icon: 'power', label: '프로세스 끄기(대화는 남음)', fn: () => api(`/api/sessions/${sid}/stop`, {}).catch(toastErr) } : null,
+    { icon: 'list', label: t('대화 흐름 요약 (Qwen)'), fn: () => openSummary(sid) },
+    { icon: 'ext', label: t('맥락 이어 새 세션'), fn: () => openHandoff(sid) },
+    alive ? { icon: 'power', label: t('프로세스 끄기(대화는 남음)'), fn: () => api(`/api/sessions/${sid}/stop`, {}).catch(toastErr) } : null,
     '-',
-    s.archived ? { icon: 'archive', label: '보관 영역에서 꺼내기', fn: () => unarchive(sid) }
-      : { icon: 'archive', label: '보관 영역으로 (목록에서만)', fn: () => api(`/api/sessions/${sid}`, { archived: true, light: true }).then(() => toast('보관 영역으로 옮겼습니다', { action: { label: '되돌리기', fn: () => unarchive(sid) } })).catch(toastErr) },
-    s.archived ? null : { icon: 'download', label: 'SSD로 옮겨 보관 (기록 파일 이동)', fn: () => archiveSession(sid, confirmDlg) },
-    { icon: 'trash', label: '목록에서 지우기', danger: true, fn: async () => {
-      if (!await confirmDlg('세션 지우기', '이 세션을 Bridge 목록에서 지웁니다(메모·요약 연결도 사라짐).\nClaude 대화 기록 파일은 남아 있어 「가져오기」로 다시 불러올 수 있습니다.\n\n나중에 다시 볼 수도 있다면 「보관 영역으로」가 낫습니다 — 목록에서만 물러나고 찾기로 언제든 되돌릴 수 있습니다.', { ok: '지우기', danger: true })) return;
+    s.archived ? { icon: 'archive', label: t('보관 영역에서 꺼내기'), fn: () => unarchive(sid) }
+      : { icon: 'archive', label: t('보관 영역으로 (목록에서만)'), fn: () => api(`/api/sessions/${sid}`, { archived: true, light: true }).then(() => toast(t('보관 영역으로 옮겼습니다'), { action: { label: t('되돌리기'), fn: () => unarchive(sid) } })).catch(toastErr) },
+    s.archived ? null : { icon: 'download', label: t('SSD로 옮겨 보관 (기록 파일 이동)'), fn: () => archiveSession(sid, confirmDlg) },
+    { icon: 'trash', label: t('목록에서 지우기'), danger: true, fn: async () => {
+      if (!await confirmDlg(t('세션 지우기'), t('이 세션을 Bridge 목록에서 지웁니다(메모·요약 연결도 사라짐).\nClaude 대화 기록 파일은 남아 있어 「가져오기」로 다시 불러올 수 있습니다.\n\n나중에 다시 볼 수도 있다면 「보관 영역으로」가 낫습니다 — 목록에서만 물러나고 찾기로 언제든 되돌릴 수 있습니다.'), { ok: L('지우기', 'Remove'), danger: true })) return;
       await api(`/api/sessions/${sid}/delete`, {}).catch(toastErr);
       if (S.cur === sid) A.home();
     } },
@@ -388,5 +389,5 @@ export function sessMenu(e, sid) {
 }
 
 function moveMenu(e, s) {
-  setTimeout(() => menu(e, [{ head: '옮길 프로젝트' }, ...S.projects.filter((p) => p.id !== s.project).map((p) => ({ icon: 'folder', label: p.name, fn: () => api(`/api/sessions/${s.id}`, { project: p.id }).catch(toastErr) }))]), 10);
+  setTimeout(() => menu(e, [{ head: t('옮길 프로젝트') }, ...S.projects.filter((p) => p.id !== s.project).map((p) => ({ icon: 'folder', label: p.name, fn: () => api(`/api/sessions/${s.id}`, { project: p.id }).catch(toastErr) }))]), 10);
 }

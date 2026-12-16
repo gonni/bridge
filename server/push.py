@@ -19,7 +19,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from . import config
+from . import config, i18n
 
 DIR = os.path.join(config.DATA, "push")
 _lock = threading.Lock()
@@ -257,5 +257,5 @@ def on_event(ev, project_name=lambda pid: ""):
     _last[key] = time.time()
     if not subs():
         return
-    notify("%s — %s" % (s.get("title") or "세션", TEXT[ev["why"]]), project_name(s.get("project")) or "",
+    notify("%s — %s" % (s.get("title") or i18n.tr("세션"), i18n.tr(TEXT[ev["why"]])), project_name(s.get("project")) or "",
            url="#/s/%s" % sid, tag=sid)

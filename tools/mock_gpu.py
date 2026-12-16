@@ -3,7 +3,7 @@
 Mock GPU server — try Bridge's GPU panel without real hardware, or use it as a reference when writing the two
 small HTTP APIs Bridge expects from your own GPU box (see docs/gpu-api.md).
 
-  python3 tools/mock_gpu.py [--port 8394]
+  python3 tools/mock_gpu.py [--port 8394] [--lang en]
 
   BRIDGE_GPUQ=http://127.0.0.1:8394            # 작업 줄(스케줄러):  GET /api/state · /api/log   POST /api/approve · /api/cancel
   BRIDGE_GPU_STATUS=http://127.0.0.1:8394      # 장비 상태:           GET /api/status
@@ -12,6 +12,7 @@ small HTTP APIs Bridge expects from your own GPU box (see docs/gpu-api.md).
 표준 라이브러리만 쓴다. 값은 시각에서 계산하므로(같은 시각 = 같은 값) 상태 파일이 없다. 승인·취소만 메모리에 둔다.
 """
 import argparse
+import sys
 import hashlib
 import json
 import math
@@ -20,6 +21,27 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 START = time.time()
+LANG_EN = "--lang" in sys.argv and sys.argv[sys.argv.index("--lang") + 1:][:1] == ["en"]   # --lang en: 작업 메모·까닭·기록을 영어로
+EN = {
+    "상품 썸네일 48장 다시 만들기": "Regenerate 48 product thumbnails",
+    "문서 1,240개 임베딩 갱신": "Refresh embeddings for 1,240 docs",
+    "가구 12개 AO 굽기": "Bake AO for 12 furniture models",
+    "회귀 시험 묶음": "Regression test batch",
+    "화풍 6종 × 시드 8": "6 styles × 8 seeds",
+    "소품 원화 32장 배경 오리기": "Cut out backgrounds of 32 prop sketches",
+    "화풍 LoRA 학습 2,000스텝 — GPU1 전체 필요": "Style LoRA training, 2,000 steps — needs all of GPU1",
+    "GPU0 VRAM 이 빌 때까지 기다림": "waiting for GPU0 VRAM to free up",
+    "상주 모델(Qwen4)을 내려야 합니다 — 승인을 기다리는 중": "the resident model (Qwen4) must be unloaded — waiting for approval",
+    "받음 %s [%s] GPU %s · VRAM %g · RAM %gGB · %s": "received %s [%s] GPU %s · VRAM %g · RAM %gGB · %s",
+    "시작 %s GPU %s · 기다림 %d초": "started %s GPU %s · waited %ds",
+    "끝 %s done rc=%d · %d초 · 최고 VRAM %.1f RAM %.1fGB": "finished %s done rc=%d · %ds · peak VRAM %.1f RAM %.1fGB",
+}
+
+
+def _(ko):
+    return EN.get(ko, ko) if LANG_EN else ko
+
+
 PERIOD = 1800.0                       # 작업 일정이 되풀이되는 주기(초)
 GPUS = {
     "0": {"name": "NVIDIA GeForce RTX 5070 Ti", "total": 15.92, "limit": 250.0},
@@ -31,16 +53,16 @@ COMFY = {"label": "ComfyUI :8188", "gpu": 0, "vram": 6.4, "ram": 1.4}
 
 # 주기 안에서: (제출 시각, 기다림, 걸림, 이름, 프로필, gpu, vram, ram, 요청자, 메모, 종료 코드)
 TEMPLATES = [
-    (60, 0, 380, "thumbs-batch", "comfy", 0, 14.0, 8.0, "claude-code:shop-web", "상품 썸네일 48장 다시 만들기", 0),
-    (300, 140, 170, "embed-reindex", "cutout", 0, 4.0, 6.0, "script:search", "문서 1,240개 임베딩 갱신", 0),
-    (520, 0, 240, "blender-bake", "blender", "cpu", 0.0, 8.0, "claude-code:game-art", "가구 12개 AO 굽기", 0),
-    (900, 0, 95, "eval-regression", "cpu", "cpu", 0.0, 4.0, "ci:nightly", "회귀 시험 묶음", 1),
-    (1010, 0, 420, "sdxl-style-sweep", "comfy", 0, 14.0, 8.0, "claude-code:shop-web", "화풍 6종 × 시드 8", 0),
-    (1500, 0, 130, "cutout-props", "cutout", 0, 4.0, 6.0, "claude-code:game-art", "소품 원화 32장 배경 오리기", 0),
+    (60, 0, 380, "thumbs-batch", "comfy", 0, 14.0, 8.0, "claude-code:shop-web", _("상품 썸네일 48장 다시 만들기"), 0),
+    (300, 140, 170, "embed-reindex", "cutout", 0, 4.0, 6.0, "script:search", _("문서 1,240개 임베딩 갱신"), 0),
+    (520, 0, 240, "blender-bake", "blender", "cpu", 0.0, 8.0, "claude-code:game-art", _("가구 12개 AO 굽기"), 0),
+    (900, 0, 95, "eval-regression", "cpu", "cpu", 0.0, 4.0, "ci:nightly", _("회귀 시험 묶음"), 1),
+    (1010, 0, 420, "sdxl-style-sweep", "comfy", 0, 14.0, 8.0, "claude-code:shop-web", _("화풍 6종 × 시드 8"), 0),
+    (1500, 0, 130, "cutout-props", "cutout", 0, 4.0, 6.0, "claude-code:game-art", _("소품 원화 32장 배경 오리기"), 0),
 ]
 # 상주 모델을 내려야 하는 큰 작업 — 승인할 때까지 줄에서 기다린다
 BIG = {"id": "b16f00d5", "name": "lora-train-style", "profile": "gpu1-full", "gpu": 1, "vram": 46.0, "ram": 24.0,
-       "client": "claude-code:game-art", "note": "화풍 LoRA 학습 2,000스텝 — GPU1 전체 필요", "dur": 600}
+       "client": "claude-code:game-art", "note": _("화풍 LoRA 학습 2,000스텝 — GPU1 전체 필요"), "dur": 600}
 STATE = {"big_submitted": START - 260, "big_approved": None, "big_cancelled": False, "cancelled": set()}
 
 
@@ -83,7 +105,7 @@ def view(j, now):
         "id": j["id"], "name": j["name"], "kind": "cmd", "client": j["client"], "prio": 50, "profile": j["profile"],
         "note": j["note"], "gpu": j["gpu"], "on": on, "vram": j["vram"], "ram": j["ram"], "exclusive": False,
         "comfy": j["profile"] == "comfy", "evict": [], "needs": [], "state": state,
-        "why": "GPU0 VRAM 이 빌 때까지 기다림" if state == "queued" else "",
+        "why": _("GPU0 VRAM 이 빌 때까지 기다림") if state == "queued" else "",
         "rc": (j["rc_final"] if state == "done" else None), "approved": False, "oom_kills": 0,
         "peak": {"vram": round(j["vram"] * 0.93, 2), "ram": round(j["ram"] * 0.72, 2)} if state != "queued" else None,
         "waited": round(min(now, j["start"]) - j["sub"]), "ran": None if ran is None else round(ran),
@@ -99,7 +121,7 @@ def big_view(now):
              note=BIG["note"], gpu=BIG["gpu"], on=None, vram=BIG["vram"], ram=BIG["ram"], exclusive=True, comfy=False,
              evict=["qwen4"], needs=[], rc=None, approved=bool(ap), oom_kills=0, peak=None, usage=None, ended=None)
     if not ap:
-        j.update(state="queued", why="상주 모델(Qwen4)을 내려야 합니다 — 승인을 기다리는 중", ran=None,
+        j.update(state="queued", why=_("상주 모델(Qwen4)을 내려야 합니다 — 승인을 기다리는 중"), ran=None,
                  waited=round(now - STATE["big_submitted"]))
     elif now < ap + BIG["dur"]:
         j.update(state="running", why="", on=BIG["gpu"], ran=round(now - ap), waited=round(ap - STATE["big_submitted"]),
@@ -147,11 +169,11 @@ def events(s):
         if j["id"] == BIG["id"]:
             continue
         sub = (j["ended"] or s["now"]) - (j["ran"] or 0) - (j["waited"] or 0)
-        ev.append((sub, "받음 %s [%s] GPU %s · VRAM %g · RAM %gGB · %s" % (j["name"], j["profile"], j["gpu"], j["vram"], j["ram"], j["client"])))
+        ev.append((sub, _("받음 %s [%s] GPU %s · VRAM %g · RAM %gGB · %s") % (j["name"], j["profile"], j["gpu"], j["vram"], j["ram"], j["client"])))
         if j["state"] != "queued":
-            ev.append((sub + (j["waited"] or 0), "시작 %s GPU %s · 기다림 %d초" % (j["name"], "-" if j["on"] is None else j["on"], j["waited"] or 0)))
+            ev.append((sub + (j["waited"] or 0), _("시작 %s GPU %s · 기다림 %d초") % (j["name"], "-" if j["on"] is None else j["on"], j["waited"] or 0)))
         if j["state"] == "done":
-            ev.append((j["ended"], "끝 %s done rc=%d · %d초 · 최고 VRAM %.1f RAM %.1fGB" % (j["name"], j["rc"], j["ran"], j["peak"]["vram"], j["peak"]["ram"])))
+            ev.append((j["ended"], _("끝 %s done rc=%d · %d초 · 최고 VRAM %.1f RAM %.1fGB") % (j["name"], j["rc"], j["ran"], j["peak"]["vram"], j["peak"]["ram"])))
     ev.sort()
     return [time.strftime("%m-%d %H:%M:%S ", time.localtime(t)) + m for t, m in ev if t <= s["now"]][-30:]
 
@@ -255,6 +277,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8394)
     ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--lang", default="ko", choices=["ko", "en"])
     a = ap.parse_args()
     print("mock GPU server → http://%s:%d  (BRIDGE_GPUQ · BRIDGE_GPU_STATUS)" % (a.host, a.port), flush=True)
     ThreadingHTTPServer((a.host, a.port), H).serve_forever()

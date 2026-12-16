@@ -20,6 +20,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import i18n
 from . import archive, auth, btw, config, deep, digest, mcpman, persona, preview, files, kofix, gpu2, links, push, qsum, relay, runner, sessref, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, tidy, transcript, usage, window
 from .runner import HUB, RATE
 
@@ -70,10 +71,11 @@ def human(n):
 
 
 class ApiError(Exception):
-    def __init__(self, code, msg):
+    def __init__(self, code, msg, why=None):
         super().__init__(msg)
         self.code = code
         self.msg = msg
+        self.why = why   # 화면이 비교에 쓰는 언어와 무관한 표식(오류 글은 화면 언어로 바뀜)
 
 
 class H(BaseHTTPRequestHandler):
@@ -129,6 +131,8 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Security-Policy", csp)
 
     def send_json(self, obj, code=200, headers=None, close=False):
+        if isinstance(obj, dict) and isinstance(obj.get("error"), str):
+            obj = dict(obj, error=i18n.tr(obj["error"]))     # 화면이 영어면 오류 글도 영어로
         b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -238,7 +242,7 @@ class H(BaseHTTPRequestHandler):
                 return
             self.route_get()
         except ApiError as e:
-            self.send_json({"error": e.msg}, e.code)
+            self.send_json(dict({"error": e.msg}, **({"why": e.why} if e.why else {})), e.code)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as e:
@@ -272,7 +276,7 @@ class H(BaseHTTPRequestHandler):
                 raise ApiError(403, "X-Bridge 머리글이 없습니다")
             self.route_post(path)
         except ApiError as e:
-            self.send_json({"error": e.msg}, e.code, close=not done)
+            self.send_json(dict({"error": e.msg}, **({"why": e.why} if e.why else {})), e.code, close=not done)
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
         except Exception as e:
@@ -335,7 +339,7 @@ class H(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
             if n:
                 self.rfile.read(min(n, self.BODY_MAX))
-            self.send_bytes(str(e).encode("utf-8"), "text/plain; charset=utf-8", 404, csp=None)
+            self.send_bytes(i18n.tr(str(e)).encode("utf-8"), "text/plain; charset=utf-8", 404, csp=None)
         return True
 
     def redirect(self, loc):
@@ -396,7 +400,11 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/push/key":
             return self.send_json({"key": push.public_key(), "subs": push.public_list()})
         if path == "/api/relay/ports":     # 이 Mac에서 듣고 있는 포트(개발 서버 후보)
-            return self.send_json({"items": relay.listening(exclude={config.PORT}), "self": config.PORT})
+            items = relay.listening(exclude={config.PORT})
+            if config.USAGE_KNOWN_ONLY:   # 시연·공유 화면: Bridge 프로젝트 폴더에서 띄운 서버만
+                roots = [os.path.realpath(p["path"]).rstrip(os.sep) + os.sep for p in store.projects()]
+                items = [x for x in items if x.get("cwd") and any((os.path.realpath(x["cwd"]) + os.sep).startswith(r) for r in roots)]
+            return self.send_json({"items": items, "self": config.PORT})
         if path == "/api/relay-token":
             try:
                 port = int(q.get("port") or 0)
@@ -423,7 +431,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/digest":   # 오늘의 진행 현황(server/digest.py) — 만들어 둔 것 + 새 내용 표시, 모델은 부르지 않음
             return self.send_json(digest.view(q.get("range") or "today"))
         if path == "/api/persona":  # 업무 페르소나(server/persona.py) — 수치 통계 + 만들어 둔 모델, 모델은 부르지 않음
-            return self.send_json(persona.view())
+            return self.send_json(i18n.deep(persona.view(), {"label", "left", "right", "name", "entry", "kind_ko", "error", "api_off"}))
         if path == "/api/mcp":      # MCP 서버 관리(server/mcpman.py) — Claude Code 설정 읽기(값은 가림) + 지난 연결 시험 결과
             return self.send_json(mcpman.listing())
         if path == "/api/events":
@@ -533,7 +541,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 txt = gpu2.log(q.get("ref", ""), int(q.get("n") or 200))
             except Exception as e:
-                txt = "기록을 가져오지 못했습니다: %s" % e
+                txt = i18n.tr("기록을 가져오지 못했습니다: %s" % e)
             return self.send_bytes(txt.encode("utf-8"), "text/plain; charset=utf-8")
         if path == "/api/terms":
             return self.send_json({"items": [t.info() for t in term.TERMS.values()]})
@@ -584,6 +592,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "seq": HUB.seq})
         if path == "/api/settings":
             b = self.body()
+            if "lang" in b and b["lang"] not in ("ko", "en"):
+                b.pop("lang")
             if "auto_archive_days" in b:
                 try:
                     b["auto_archive_days"] = max(0, min(365, float(b["auto_archive_days"] or 0)))
@@ -665,7 +675,7 @@ class H(BaseHTTPRequestHandler):
             push.unsubscribe(b.get("endpoint"), b.get("id"))
             return self.send_json({"ok": True})
         if path == "/api/push/test":
-            n = push.notify("Bridge 시험 알림", "이 기기에서 알림이 보이면 설정이 끝난 것입니다", url="#/", tag="test", force=True)
+            n = push.notify(i18n.tr("Bridge 시험 알림"), i18n.tr("이 기기에서 알림이 보이면 설정이 끝난 것입니다"), url="#/", tag="test", force=True)
             return self.send_json({"ok": True, "sent": n})
         if path == "/api/files/put":
             return self.put_file()
@@ -730,6 +740,7 @@ class H(BaseHTTPRequestHandler):
     def index(self):
         with open(os.path.join(config.WEB, "index.html"), encoding="utf-8") as f:
             html = f.read().replace("__V__", build_id()).replace("__BASE__", self.base()).replace("__USER__", html_mod.escape(config.LOGIN_NAME, quote=True))
+        html = i18n.page(html)
         self.send_bytes(html.encode("utf-8"), "text/html; charset=utf-8", extra={"X-Frame-Options": "DENY"})
 
     def static(self, rel):
@@ -752,7 +763,7 @@ class H(BaseHTTPRequestHandler):
         try:
             p = preview.resolve(tok, urllib.parse.unquote(rel))
         except preview.Denied as e:
-            return self.send_bytes(str(e).encode("utf-8"), "text/plain; charset=utf-8", 404, csp=preview.CSP)
+            return self.send_bytes(i18n.tr(str(e)).encode("utf-8"), "text/plain; charset=utf-8", 404, csp=preview.CSP)
         ct = preview.ctype(p)
         if urllib.parse.urlparse(self.path).query == "dl=1":
             return self.send_file(p, download=True)
@@ -793,7 +804,7 @@ class H(BaseHTTPRequestHandler):
             self.sec_headers()
             self.end_headers()
             return
-        self.send_bytes(("링크가 만료되었거나 이미 쓰였습니다. <a href='%s/'>처음으로</a>" % self.base()).encode("utf-8"),
+        self.send_bytes(i18n.tr("링크가 만료되었거나 이미 쓰였습니다. <a href='%s/'>처음으로</a>" % self.base()).encode("utf-8"),
                         "text/html; charset=utf-8", 403)
 
     # ------------------------------------------------------------ 상태·SSE
@@ -1375,7 +1386,7 @@ class H(BaseHTTPRequestHandler):
         if os.path.isdir(dest):
             raise ApiError(409, "같은 이름의 폴더가 있습니다")
         if os.path.exists(dest) and q.get("overwrite") != "1":
-            raise ApiError(409, "이미 있습니다")
+            raise ApiError(409, "이미 있습니다", "exists")
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         tmp = dest + ".bridge-part"
         left = n

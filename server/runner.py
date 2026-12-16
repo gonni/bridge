@@ -21,6 +21,9 @@ import traceback
 from collections import deque
 
 from . import config, saferm, store, tasksync, transcript
+from . import i18n
+
+_NO_TR = {"d", "msg", "blk", "think", "partial_clear", "sess", "state", "hello", "qwen", "rate", "models", "commands", "init"}
 
 # ---------------------------------------------------------------- 사건 허브
 
@@ -42,6 +45,10 @@ class Hub:
         self.hooks = []       # 사건마다 부르는 함수(푸시 알림 등) — 발행을 막지 않게 밖에서 처리
 
     def publish(self, ev, sid=None):
+        if ev.get("t") not in _NO_TR:            # 화면이 영어면 서버가 만든 알림 글도 영어로(server/i18n.py)
+            for k in ("text", "note", "error", "reason"):
+                if isinstance(ev.get(k), str):
+                    ev[k] = i18n.tr(ev[k])
         with self.cond:
             self.seq += 1
             ev["seq"] = self.seq
@@ -502,10 +509,10 @@ class Run:
         return {
             "state": st,
             "pending": len(self.pending),
-            "activity": self.activity,
+            "activity": i18n.tr(self.activity),
             "turn_started": self.turn_started if self.state == "busy" else 0,
             "queued": max(0, self.unechoed - (1 if self.turn_active else 0)),
-            "exit_info": ex,
+            "exit_info": i18n.tr(ex),
             "model_now": self.model_now,
             "pid": self.proc.pid if self.proc and self.proc.poll() is None else None,
         }
@@ -1264,7 +1271,7 @@ def public_session(sid):
     else:
         st, ex = _interrupted(sid, "stopped", "")
         d["run"] = {"state": st, "pending": 0, "activity": "", "turn_started": 0,
-                    "queued": 0, "exit_info": ex, "model_now": "", "pid": None}
+                    "queued": 0, "exit_info": i18n.tr(ex), "model_now": "", "pid": None}
     return d
 
 

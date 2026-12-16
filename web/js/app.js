@@ -13,6 +13,7 @@ import { initStatusBar } from './statusbar.js';
 import { initPush } from './push.js';
 import { initDialogs, newProject, projectSettings, importSessions, settings, switcher, pickProject } from './dialogs.js';
 import { initNet } from './net.js';
+import { t } from './i18n.js';
 
 const actions = {
   open: (sid) => go('#/s/' + sid),
@@ -33,7 +34,7 @@ const actions = {
   toggleSide: () => $('#app').classList.toggle('side-open'),
   insertText: (t) => {
     const ta = $('.composer textarea');
-    if (!ta || $('.composer-wrap').hidden) { toast('열린 입력창이 없습니다', { err: true }); return; }
+    if (!ta || $('.composer-wrap').hidden) { toast(t('열린 입력창이 없습니다'), { err: true }); return; }
     const s = ta.selectionStart ?? ta.value.length;
     ta.value = ta.value.slice(0, s) + t + ta.value.slice(ta.selectionEnd ?? s);
     ta.dispatchEvent(new Event('input'));
@@ -72,7 +73,7 @@ function route() {
   let m;
   if ((m = hsh.match(/^#\/s\/([0-9a-f-]{36})$/))) {
     if (S.sessions.has(m[1])) openSession(m[1]);
-    else { toast('없는 세션입니다', { err: true }); history.replaceState(null, '', '#/'); showHome(); }
+    else { toast(t('없는 세션입니다'), { err: true }); history.replaceState(null, '', '#/'); showHome(); }
   } else if ((m = hsh.match(/^#\/new\/(p[0-9a-f]+)$/))) openDraft(m[1]);
   else if ((m = hsh.match(/^#\/tasks(?:\/(.+))?$/))) showTasksPage(m[1] ? decodeURIComponent(m[1]) : null);
   else if (hsh === '#/today') showDigestPage();
@@ -90,7 +91,7 @@ async function boot() {
   let me;
   try { me = await api('/api/me', undefined, { noAuthRedirect: true }); }
   catch (e) {
-    $('#boot').replaceChildren(h('div', { style: { textAlign: 'center', color: 'var(--mute)' } }, h('p', '서버에 닿지 않습니다: ' + e.message), h('button.btn', { onclick: () => location.reload() }, '다시 시도')));
+    $('#boot').replaceChildren(h('div', { style: { textAlign: 'center', color: 'var(--mute)' } }, h('p', t('서버에 닿지 않습니다: {0}', e.message)), h('button.btn', { onclick: () => location.reload() }, t('다시 시도'))));
     return;
   }
   if (!me.authed) return showLogin(me);
@@ -103,7 +104,7 @@ function showLogin(me) {
   const box = $('#login');
   box.hidden = false;
   const hint = $('#login-hint');
-  hint.textContent = me && me.has_password === false ? '아직 비밀번호가 없습니다. Mac 터미널에서 bridge passwd 로 정하거나 bridge login-link 로 1회용 주소를 받으세요.' : '';
+  hint.textContent = me && me.has_password === false ? t('아직 비밀번호가 없습니다. Mac 터미널에서 bridge passwd 로 정하거나 bridge login-link 로 1회용 주소를 받으세요.') : '';
   const pw = $('#login-pw');
   setTimeout(() => pw.focus(), 30);
   $('#login-form').onsubmit = async (e) => {
@@ -159,7 +160,7 @@ async function start() {
   on('state', updateTitle);
   on('conn', (ok) => { document.body.classList.toggle('offline', !ok); });
   keys();
-  if (!S.hasPassword) toast('아직 비밀번호가 없습니다 — 설정에서 정해 두세요', { action: { label: '설정', fn: settings }, ms: 9000 });
+  if (!S.hasPassword) toast(t('아직 비밀번호가 없습니다 — 설정에서 정해 두세요'), { action: { label: t('설정'), fn: settings }, ms: 9000 });
 }
 
 // ======================================================================== gpu2 상태(주기적으로)
@@ -169,7 +170,7 @@ async function refreshGpu(force) {
   if (gpuBusy && !force) return;
   gpuBusy = true;
   try { S.gpu = await api('/api/gpu2' + (force ? '?force=1' : '')); }
-  catch (e) { if (!S.gpu) S.gpu = { ok: false, verdict: { level: 'down', text: '확인 실패' }, ts: Date.now() / 1000 }; }
+  catch (e) { if (!S.gpu) S.gpu = { ok: false, verdict: { level: 'down', text: t('확인 실패') }, ts: Date.now() / 1000 }; }
   finally { gpuBusy = false; }
   emit('gpu');
 }
@@ -189,10 +190,10 @@ function onSessEvent({ sid, sess, why, quiet, prev }) {
   const key = sid + why;
   if (Date.now() - (notified.get(key) || 0) < 4000) return;
   notified.set(key, Date.now());
-  const title = sess.title || '세션';
-  const text = why === 'done' ? '끝났습니다' : why === 'ask' ? '응답을 기다립니다' : why === 'error' ? '오류로 멈췄습니다' : null;
+  const title = sess.title || t('세션');
+  const text = why === 'done' ? t('끝났습니다') : why === 'ask' ? t('응답을 기다립니다') : why === 'error' ? t('오류로 멈췄습니다') : null;
   if (!text) return;
-  if (sid !== S.cur) toast(`「${title}」 ${text}`, { action: { label: '열기', fn: () => actions.open(sid) }, ms: 6000, err: why === 'error' });
+  if (sid !== S.cur) toast(t('「{0}」 {1}', title, text), { action: { label: t('열기'), fn: () => actions.open(sid) }, ms: 6000, err: why === 'error' });
   if (document.hidden && LS.get('notify', true) && 'Notification' in window && Notification.permission === 'granted') {
     try {
       const n = new Notification(`${title} — ${text}`, { body: sess.summary || (project(sess.project) || {}).name || '', tag: sid, icon: U('/favicon.svg') });
@@ -205,7 +206,7 @@ function updateTitle() {
   let n = 0;
   for (const s of S.sessions.values()) { const st = runState(s); if (st === 'ask' || (st === 'unread' && s.id !== S.cur)) n++; }
   const cur = S.cur && S.sessions.get(S.cur);
-  document.title = (n ? `(${n}) ` : '') + (cur ? (cur.title || '세션') + ' · ' : '') + 'Bridge';
+  document.title = (n ? `(${n}) ` : '') + (cur ? (cur.title || t('세션')) + ' · ' : '') + 'Bridge';
 }
 
 // ======================================================================== 데스크톱으로 넘기기
@@ -214,14 +215,14 @@ async function handoff(sid) {
   const s = S.sessions.get(sid);
   if (!s) return;
   if (s.backend === 'qwen') {
-    toast('Qwen4 세션은 데스크톱 앱으로 넘길 수 없습니다 — 「터미널에서 이어 하는 명령 복사」를 쓰세요', { err: true, ms: 7000 });
+    toast(t('Qwen4 세션은 데스크톱 앱으로 넘길 수 없습니다 — 「터미널에서 이어 하는 명령 복사」를 쓰세요'), { err: true, ms: 7000 });
     return;
   }
-  if (!await confirmDlg('Mac 데스크톱 앱에서 열기', '여기서 돌던 Claude Code 프로세스를 멈추고, Mac의 Claude 데스크톱 앱(Code 탭)에서 이 대화를 이어 엽니다.\n나중에 여기서 다시 보내면 웹에서 이어집니다 — 그때는 데스크톱 쪽을 먼저 멈춰 주세요.', { ok: '넘기기' })) return;
+  if (!await confirmDlg(t('Mac 데스크톱 앱에서 열기'), t('여기서 돌던 Claude Code 프로세스를 멈추고, Mac의 Claude 데스크톱 앱(Code 탭)에서 이 대화를 이어 엽니다.\n나중에 여기서 다시 보내면 웹에서 이어집니다 — 그때는 데스크톱 쪽을 먼저 멈춰 주세요.'), { ok: t('넘기기') })) return;
   try {
     const r = await api(`/api/sessions/${sid}/handoff`, {});
-    if (r.ok) toast('데스크톱 앱으로 넘겼습니다');
-    else modal({ title: '넘기기 결과', body: h('pre.out-pre', r.output || '(출력 없음)') });
+    if (r.ok) toast(t('데스크톱 앱으로 넘겼습니다'));
+    else modal({ title: t('넘기기 결과'), body: h('pre.out-pre', r.output || t('(출력 없음)')) });
   } catch (e) { toastErr(e); }
 }
 

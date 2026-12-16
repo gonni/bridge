@@ -10,9 +10,10 @@ For every session you choose which model drives it — Claude, or a model served
 the conversation you get the things you would otherwise SSH in for: GPU and job-queue status, a terminal, files, git,
 and a task map that keeps track of what all those sessions are actually working on.
 
-![Bridge: a coding session on the left, the GPU box on the right](docs/images/hero.png)
+![Bridge: a coding session on the left, the GPU box on the right](docs/images/en/hero.png)
 
-> The UI is currently Korean only. The captions below explain what each screen shows.
+> The UI comes in **English and Korean** — pick one under Settings → Language (or `BRIDGE_LANG=en`). Every screenshot
+> here is the English UI on a demo project; the [Korean README](README.ko.md) shows the Korean UI.
 
 ## Why
 
@@ -37,23 +38,23 @@ Bridge replaces that chain with one page:
 
 | | |
 | --- | --- |
-| ![Composer with model, permission and effort selectors](docs/images/composer.png) | The composer carries four selectors: **backend** (Claude or the local model), **model**, **permission mode** and **effort**. The Claude model list and the effort levels each model supports are read from the Claude Code CLI itself, so new models appear without a Bridge update. The local backend runs the same Claude Code CLI pointed at your gateway (for example LiteLLM in front of vLLM). |
+| ![Composer with model, permission and effort selectors](docs/images/en/composer.png) | The composer carries four selectors: **backend** (Claude or the local model), **model**, **permission mode** and **effort**. The Claude model list and the effort levels each model supports are read from the Claude Code CLI itself, so new models appear without a Bridge update. The local backend runs the same Claude Code CLI pointed at your gateway (for example LiteLLM in front of vLLM). |
 
 Permission modes: *allow all*, *auto-accept edits*, *ask every time*, *plan first*, *review only* (read-only — edit
 tools are blocked), and *auto*. With "ask every time", tool calls wait for you in a card:
 
-![A permission request card for a shell command](docs/images/permission.png)
+![A permission request card for a shell command](docs/images/en/permission.png)
 
 Sessions on the local model get a few extras, because a self-hosted model is free to call again:
 **deep** effort adds an automatic self-review turn, **ultra** first runs three read-only branches (direct, critical,
 alternative) and lets the main session merge them. A "clean up Korean" button rewrites stray CJK/Kana tokens that
 quantised multilingual models sometimes leak into Korean text.
 
-![A session running on the local Qwen4 model](docs/images/qwen-session.png)
+![A session running on the local Qwen4 model](docs/images/en/qwen-session.png)
 
 ### GPU and local-LLM monitoring
 
-<img src="docs/images/gpu-panel.png" width="420" align="right" alt="GPU panel">
+<img src="docs/images/en/gpu-panel.png" width="420" align="right" alt="GPU panel">
 
 The GPU panel answers "can I start something heavy right now?" at a glance:
 
@@ -77,12 +78,12 @@ here were taken against it.
 
 ### Task map
 
-![Task map overview: one card per topic](docs/images/tasks-overview.png)
+![Task map overview: one card per topic](docs/images/en/tasks-overview.png)
 
 Every topic is a card with progress, a strip of steps, what is blocked, what can start next, and how many
 conversations are attached. Open a topic to get its graph:
 
-![A topic graph with its text view and prompt bar](docs/images/tasks-graph.png)
+![A topic graph with its text view and prompt bar](docs/images/en/tasks-graph.png)
 
 - Steps form a tree; arrows mean "after", siblings without arrows run in parallel. Status rolls up from the leaves.
 - The **text pane** shows the same graph as Markdown or JSON. Edit the text and the graph previews the change;
@@ -93,14 +94,14 @@ conversations are attached. Open a topic to get its graph:
   step, deserves a new topic (and drafts its graph), or is a one-off. When a linked conversation finishes a turn, the
   step's status and log are synced. Everything it does can be reverted, or switched to "propose only".
 
-![Step details: status, order, linked conversations, log](docs/images/tasks-node.png)
+![Step details: status, order, linked conversations, log](docs/images/en/tasks-node.png)
 
 A `tb` command-line client (`tb next`, `tb show`, `tb add`, `tb set`, …) gives agents and scripts the same board.
 
 ### Today's progress
 
 With several sessions running at once it is easy to miss which one is waiting for you. **Today's progress** (sidebar
-"오늘 진행") has the local model read the conversations that moved today and lay out, per session, **where it stands ·
+"At a glance") has the local model read the conversations that moved today and lay out, per session, **where it stands ·
 what you need to decide (with the options offered) · what is left · what got done today**, plus a ranked **look at
 these first** list across sessions. Open permission/question cards and "working" badges are added live, without a model.
 
@@ -115,7 +116,7 @@ these first** list across sessions. Open permission/question cards and "working"
 
 ### Work persona
 
-**Work persona** (sidebar "내 페르소나") reads every conversation you have had and models **how you work**. Numbers come
+**Work persona** (sidebar "Persona") reads every conversation you have had and models **how you work**. Numbers come
 straight from the transcripts; anything that needs reading for meaning is done by the local model only (there is no
 Claude option — the volume is large).
 
@@ -132,6 +133,13 @@ Claude option — the volume is large).
 - Transcripts are read incrementally and the model only ever sees **new messages**. Extracted numbers and observations
   are stored separately, so the long-term picture survives after old transcripts are deleted. Messages copied into a
   resumed session are counted once.
+
+### Language
+
+The interface is available in English and Korean. Choose it under **Settings → Language** (shared by all your
+devices) or set the default with `BRIDGE_LANG=en|ko`. The choice also applies to error and notification text from the
+server and to everything the local model writes for the UI — conversation titles, prompt summaries, flow summaries,
+task-map updates and progress reports — and the context handoff message that starts a follow-up session.
 
 ### MCP servers
 
@@ -154,15 +162,18 @@ pick them up.
 
 | | |
 | --- | --- |
-| ![Terminal tab](docs/images/terminal.png) | **Terminal** — a real shell in the project folder (pty over WebSocket). It opens as a dock under the conversation (Ctrl+`), resizable and maximisable, with an extra key row for phones. |
-| ![Changed files with diff](docs/images/git-diff.png) | **Changed files** — git status, history and diffs for the session's folder. |
-| ![File browser and viewer](docs/images/files.png) | **Files** — browse, preview, and drop a file into the prompt as an `@` reference. HTML files open as the **rendered page** (with the folder's CSS, JS and images, auto-reload on change, phone and tablet widths, and a link for a new tab). |
-| ![Side chat](docs/images/btw.png) | **Side chat** — ask a question about the conversation without interrupting the running turn. It forks the session read-only and leaves no trace in the transcript. |
-| ![Links tab](docs/images/links.png) | **Links** — every URL that appeared in the conversation, in order, with its source (you, the model, a tool). Tokens in query strings are masked. |
-| ![Conversation summary](docs/images/summary.png) | **Flow summary and handoff** — the local model summarises a long session into overview, decisions, rules and open items; pick what to carry over and start a fresh session with that context. |
-| ![Token usage](docs/images/usage.png) | **Token usage** — context size per session, and input/output/cache totals per project and per model, read from Claude Code's own transcripts. |
-| ![Network status](docs/images/network.png) | **Connection status** — round-trip time every 5 s, split into "your side" and "home side" when served through Cloudflare. |
-| ![Review-only mode](docs/images/readonly-review.png) | **Review only** — a read-only mode for both backends: the model can read and search, edit tools are refused. |
+| ![Terminal tab](docs/images/en/terminal.png) | **Terminal** — a real shell in the project folder (pty over WebSocket). It opens as a dock under the conversation (Ctrl+`), resizable and maximisable, with an extra key row for phones. |
+| ![Changed files with diff](docs/images/en/git-diff.png) | **Changed files** — git status, history and diffs for the session's folder. |
+| ![File browser and viewer](docs/images/en/files.png) | **Files** — browse, preview, and drop a file into the prompt as an `@` reference. HTML files open as the **rendered page** (with the folder's CSS, JS and images, auto-reload on change, phone and tablet widths, and a link for a new tab). |
+| ![Side chat](docs/images/en/btw.png) | **Side chat** — ask a question about the conversation without interrupting the running turn. It forks the session read-only and leaves no trace in the transcript. |
+| ![Links tab](docs/images/en/links.png) | **Links** — every URL that appeared in the conversation, in order, with its source (you, the model, a tool). Tokens in query strings are masked. |
+| ![Conversation summary](docs/images/en/summary.png) | **Flow summary and handoff** — the local model summarises a long session into overview, decisions, rules and open items; pick what to carry over and start a fresh session with that context. |
+| ![Token usage](docs/images/en/usage.png) | **Token usage** — context size per session, and input/output/cache totals per project and per model, read from Claude Code's own transcripts. |
+| ![Network status](docs/images/en/network.png) | **Connection status** — round-trip time every 5 s, split into "your side" and "home side" when served through Cloudflare. |
+| ![Review-only mode](docs/images/en/readonly-review.png) | **Review only** — a read-only mode for both backends: the model can read and search, edit tools are refused. |
+| ![Claude limits and 5-hour usage](docs/images/en/limits.png) | **Plan limits** — the Claude 5-hour and 7-day windows with reset times, and which projects and conversations used the current 5-hour window, ranked by share. |
+| ![Dev server relay](docs/images/en/devserver.png) | **Dev server** — a dev server running on the Mac (localhost:5173 and the like), relayed under a `/l/<key>/` address so it also opens on a phone. |
+| ![Settings](docs/images/en/settings.png) | **Settings** — defaults for new sessions, interface language, app push for this device, and list upkeep (automatic titles, auto-archive). |
 
 **List and layout:** a status bar at the bottom shows latency, per-GPU core and VRAM use, the Claude 5-hour and 7-day
 limits, the local model's tokens today, and how many sessions are working, waiting for you, or done. The dot on each
@@ -186,11 +197,11 @@ a message queue while the model is working, `/command` and `@file` completion, r
 in the folder (including ones started in the terminal or desktop app), session archiving to another disk with
 checksum verification, per-project and per-session notes, browser notifications, and light and dark themes.
 
-![Dark theme](docs/images/dark.png)
+![Dark theme](docs/images/en/dark.png)
 
 ### On a phone
 
-![Chat, session list, task map and GPU panel on a phone](docs/images/mobile.png)
+![Chat, session list, task map and GPU panel on a phone](docs/images/en/mobile.png)
 
 ## How it works
 
@@ -253,7 +264,9 @@ To reach it from outside, put an HTTPS reverse proxy in front of `127.0.0.1:8198
 - **Single user, your own machine.** Whoever logs in can run commands as your macOS user. Treat the password and the
   URL accordingly.
 - **macOS only** for now (launchd, `caffeinate`, zsh login environment).
-- **Korean UI.** Strings are not yet externalised.
+- **Two UI languages, English and Korean.** The language setting also switches server messages and what the local
+  model writes (titles, summaries, progress reports). Text already stored — older titles and summaries — stays in the
+  language it was written in.
 - The local backend is labelled **Qwen4** in the UI because that is what it was built around; the model name, gateway
   and endpoints are settings, so any model your gateway serves will work. Effort mapping (`low / high / xhigh`) follows
   Qwen4's reasoning levels.

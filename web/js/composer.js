@@ -1,16 +1,17 @@
 // 입력창: 글·첨부(끌어 놓기·붙여 넣기·고르기)·/명령과 @파일·@대화 자동 완성·모델/권한 고르기
 import { h, icon, api, size, agoShort, toast, toastErr, debounce, isTouch, LS, U } from './util.js';
 import { S, project } from './state.js';
+import { t, L } from './i18n.js';
 
 // 모델·effort 목록은 CLI가 initialize 응답으로 알려 주는 것 그대로(서버가 받아 /api/state의 models로 준다).
 // 이름·판 번호(Opus 5.5 등)·설명·모델마다 되는 effort 단계가 들어 있다. 아직 못 받았을 때만 아래 예비 목록.
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const BRIDGE_CMDS = [
-  { name: 'btw', description: '곁 질문 — 본 작업을 멈추지 않고 지금까지의 대화를 보고 답함, 기록에 안 남음 (Bridge)', hint: '<질문>' },
-  { name: 'resume', description: '이 폴더의 이전 대화를 골라 이어 하기 (Bridge)', hint: '' },
-  { name: 'continue', description: '끊기거나 멈춘 앞 턴을 이어서 진행 (Bridge)', hint: '' },
+  { name: 'btw', description: t('곁 질문 — 본 작업을 멈추지 않고 지금까지의 대화를 보고 답함, 기록에 안 남음 (Bridge)'), hint: t('<질문>') },
+  { name: 'resume', description: t('이 폴더의 이전 대화를 골라 이어 하기 (Bridge)'), hint: '' },
+  { name: 'continue', description: t('끊기거나 멈춘 앞 턴을 이어서 진행 (Bridge)'), hint: '' },
 ];
-export const CONTINUE_TEXT = '앞 턴이 중간에 끊겼습니다. 끊기기 전 하던 작업을 확인하고 이어서 계속 진행해 주세요.';
+export const CONTINUE_TEXT = '앞 턴이 중간에 끊겼습니다. 끊기기 전 하던 작업을 확인하고 이어서 계속 진행해 주세요.';   // i18n-ok 모델에 보내는 문장
 const FALLBACK_MODELS = [
   { value: 'default', displayName: 'Default', description: '' },
   { value: 'opus', displayName: 'Opus' }, { value: 'fable', displayName: 'Fable' },
@@ -18,7 +19,7 @@ const FALLBACK_MODELS = [
 ].map((m) => ({ supportsEffort: true, supportedEffortLevels: EFFORT_LEVELS, ...m }));
 const ONE_M = ['opus', 'sonnet'];   // [1m] = 맥락 100만 토큰판(CLI 2.1.337에서 opus[1m] 확인)
 const EFFORT_HINT = {
-  low: '가장 가볍게·빠르게', medium: '보통', high: '깊게', xhigh: '아주 깊게', max: '가장 깊게(가장 느리고 사용량이 많음)',
+  low: t('가장 가볍게·빠르게'), medium: t('보통'), high: t('깊게'), xhigh: t('아주 깊게'), max: t('가장 깊게(가장 느리고 사용량이 많음)'),
 };
 
 const models = () => (S.models && S.models.length ? S.models : FALLBACK_MODELS);
@@ -33,7 +34,7 @@ export function modelLabel(v) {
   if (!v) {
     const d = findModel('');
     const name = d && (d.description || '').split(' · ')[0];
-    return name ? `기본 (${name})` : '기본 모델';
+    return name ? t('기본 ({0})', name) : t('기본 모델');
   }
   const m = findModel(v);
   return (m ? m.displayName : v) + (/\[1m\]$/i.test(v) ? ' · 1M' : '');
@@ -43,21 +44,21 @@ export function modelOptions(cur) {
   const ms = models();
   const has = (v) => ms.some((m) => m.value === v);
   const groups = [
-    { items: [['', modelLabel(''), ((findModel('') || {}).description || '').split(' · ').slice(1).join(' · ') || 'CLI 기본 모델']] },
-    { label: '모델', items: ms.filter((m) => m.value !== 'default' && !m.overflow).map((m) => [m.value, m.displayName, m.description || '']) },
-    { label: '1M 맥락', items: ONE_M.filter(has).map((v) => [v + '[1m]', modelLabel(v + '[1m]'), '맥락 100만 토큰판']) },
-    { label: '이전 모델', items: ms.filter((m) => m.overflow).map((m) => [m.value, m.displayName, m.description || '']) },
+    { items: [['', modelLabel(''), ((findModel('') || {}).description || '').split(' · ').slice(1).join(' · ') || t('CLI 기본 모델')]] },
+    { label: t('모델'), items: ms.filter((m) => m.value !== 'default' && !m.overflow).map((m) => [m.value, m.displayName, m.description || '']) },
+    { label: t('1M 맥락'), items: ONE_M.filter(has).map((v) => [v + '[1m]', modelLabel(v + '[1m]'), t('맥락 100만 토큰판')]) },
+    { label: t('이전 모델'), items: ms.filter((m) => m.overflow).map((m) => [m.value, m.displayName, m.description || '']) },
   ];
   const all = groups.flatMap((g) => g.items.map((x) => x[0]));
-  if (cur && !all.includes(cur)) groups.push({ label: '지금 값', items: [[cur, modelLabel(cur), '']] });
+  if (cur && !all.includes(cur)) groups.push({ label: t('지금 값'), items: [[cur, modelLabel(cur), '']] });
   return groups;
 }
 // Qwen4 단계(모델의 reasoning_effort): low · high · xhigh, 기본 high. off는 CLI로 보낼 수 없어 뺐다.
 // 기본값 설정에서 물려받은 medium·max는 서버가 high·xhigh로 바꿔 보낸다(runner.QWEN_EFFORT).
 // 심층·울트라는 Bridge가 만든 단계(server/deep.py): 모델에는 xhigh로 보내고 호출 횟수를 늘린다.
 export const QWEN_EFFORT = { low: 'low', medium: 'high', high: 'high', xhigh: 'xhigh', max: 'xhigh', deep: 'deep', ultra: 'ultra' };
-const QWEN_EFFORT_OPTS = [['', '기본', 'Qwen4 기본값 = high'], ['low', 'low', '짧게 생각'], ['high', 'high', '보통(기본)'], ['xhigh', 'xhigh', '모델의 가장 깊은 단계'],
-  ['deep', '심층', 'xhigh + 끝나면 자동 검토 1번'], ['ultra', '울트라', 'xhigh + 갈래 3개가 먼저 따로 분석 + 자동 검토']];
+const QWEN_EFFORT_OPTS = [['', t('기본'), t('Qwen4 기본값 = high')], ['low', 'low', t('짧게 생각')], ['high', 'high', t('보통(기본)')], ['xhigh', 'xhigh', t('모델의 가장 깊은 단계')],
+  ['deep', t('심층'), t('xhigh + 끝나면 자동 검토 1번')], ['ultra', t('울트라'), t('xhigh + 갈래 3개가 먼저 따로 분석 + 자동 검토')]];
 /** effort 고르기 목록 — 그 모델이 되는 단계만. 모델이 effort를 받지 않으면 null */
 export function effortOptions(model, backend) {
   if (backend === 'qwen') return QWEN_EFFORT_OPTS;
@@ -65,7 +66,7 @@ export function effortOptions(model, backend) {
   if (m && m.supportsEffort === false) return null;
   if (m && !m.supportsEffort && !m.supportedEffortLevels) return null;
   const levels = (m && m.supportedEffortLevels) || EFFORT_LEVELS;
-  return [['', '기본', '모델 기본값'], ...levels.map((l) => [l, l, EFFORT_HINT[l] || ''])];
+  return [['', t('기본'), t('모델 기본값')], ...levels.map((l) => [l, l, EFFORT_HINT[l] || ''])];
 }
 /** <option>·<optgroup> 만들기(평평한 [[값, 이름, 설명]] 또는 묶음 둘 다) */
 export function optionEls(opts, val) {
@@ -75,12 +76,12 @@ export function optionEls(opts, val) {
       : o.label ? h('optgroup', { label: o.label }, o.items.map(one)) : o.items.map(one)));
 }
 export const MODE_OPTS = [
-  ['bypassPermissions', '모두 허용', 'zap'],
-  ['acceptEdits', '편집 자동 허용', 'edit'],
-  ['default', '매번 묻기', 'shield'],
-  ['plan', '계획 먼저', 'plan'],
-  ['readonly', '검토만', 'read'],
-  ['auto', '자동 판단', 'sparkle'],
+  ['bypassPermissions', t('모두 허용'), 'zap'],
+  ['acceptEdits', t('편집 자동 허용'), 'edit'],
+  ['default', t('매번 묻기'), 'shield'],
+  ['plan', t('계획 먼저'), 'plan'],
+  ['readonly', t('검토만'), 'read'],
+  ['auto', t('자동 판단'), 'sparkle'],
 ];
 const BACKENDS = () => [['claude', 'Claude'], ['qwen', `Qwen4 (${S.where})`]];
 
@@ -101,10 +102,10 @@ function upload(sid, file, onProg) {
       if (x.status >= 200 && x.status < 300) res(d);
       else {
         if (x.status === 401) window.dispatchEvent(new Event('bridge:unauth'));
-        rej(new Error(d.error || (x.status === 413 ? '파일이 너무 큽니다' : `올리기 실패 (HTTP ${x.status})`)));
+        rej(new Error(d.error || (x.status === 413 ? t('파일이 너무 큽니다') : t('올리기 실패 (HTTP {0})', x.status))));
       }
     };
-    x.onerror = () => rej(new Error('올리기 실패(연결 끊김)'));
+    x.onerror = () => rej(new Error(t('올리기 실패(연결 끊김)')));
     x.send(file);
   });
 }
@@ -117,7 +118,7 @@ export class Composer {
     this.ctx = {};
     this.store = new Map();     // 세션별 쓰던 글·첨부
     this.ta = h('textarea', {
-      rows: 1, placeholder: '메시지를 입력하세요 — 파일은 끌어 놓거나 붙여 넣기  ( / 명령 · @ 파일·대화 )',
+      rows: 1, placeholder: t('메시지를 입력하세요 — 파일은 끌어 놓거나 붙여 넣기  ( / 명령 · @ 파일·대화 )'),
       oninput: () => { this.autosize(); this.saveText(); this.acCheck(); this.updateSend(); },
       onkeydown: (e) => this.onKey(e),
       onpaste: (e) => this.onPaste(e),
@@ -127,12 +128,12 @@ export class Composer {
     this.fileInp = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => { this.addFiles([...e.target.files]); e.target.value = ''; } });
     this.pillsEl = h('div', { style: { display: 'contents' } });
     this.ctxEl = h('span.faint', { style: { fontSize: '11.5px', marginRight: '4px' } });
-    this.sendBtn = h('button.send-btn', { title: '보내기 (Enter)', onclick: () => this.send() }, icon('send'));
-    this.stopBtn = h('button.stop-btn', { title: '중단 (Esc)', hidden: true, onclick: () => this.onStop() }, icon('stop'));
+    this.sendBtn = h('button.send-btn', { title: t('보내기 (Enter)'), onclick: () => this.send() }, icon('send'));
+    this.stopBtn = h('button.stop-btn', { title: t('중단 (Esc)'), hidden: true, onclick: () => this.onStop() }, icon('stop'));
     this.acEl = h('div.ac', { hidden: true });
     this.box = h('div.composer', this.acEl, this.attsEl, this.ta,
       h('div.bar',
-        h('button.icon-btn', { title: '파일 첨부', onclick: () => this.fileInp.click() }, icon('clip')),
+        h('button.icon-btn', { title: t('파일 첨부'), onclick: () => this.fileInp.click() }, icon('clip')),
         this.pillsEl, h('span.sp'), this.ctxEl, this.stopBtn, this.sendBtn),
       this.fileInp);
     this.noteEl = h('div.composer-note', { hidden: true });
@@ -167,7 +168,7 @@ export class Composer {
 
   setBusy(b) {
     this.stopBtn.hidden = !b;
-    this.sendBtn.title = b ? '보내기 — 지금 작업이 끝나면 이어서 처리합니다' : '보내기 (Enter)';
+    this.sendBtn.title = b ? t('보내기 — 지금 작업이 끝나면 이어서 처리합니다') : t('보내기 (Enter)');
   }
   setNote(kind, content, action) {
     if (!content) { this.noteEl.hidden = true; return; }
@@ -196,35 +197,35 @@ export class Composer {
     const canBackend = !c.started;
     kids.push(pill(c.backend === 'qwen' ? '.q4' : '', c.backend === 'qwen' ? 'gpu' : 'sparkle',
       c.backend === 'qwen' ? 'Qwen4' : 'Claude', BACKENDS(), c.backend, 'backend', !canBackend,
-      canBackend ? '어느 모델로 돌릴지 — 첫 메시지 전에만 바꿀 수 있습니다' : (c.backend === 'qwen' ? `Claude Code + ${S.where} Qwen4` : 'Claude Code + Anthropic')));
+      canBackend ? t('어느 모델로 돌릴지 — 첫 메시지 전에만 바꿀 수 있습니다') : (c.backend === 'qwen' ? `Claude Code + ${S.where} Qwen4` : 'Claude Code + Anthropic')));
     if (c.backend !== 'qwen') {
       const cur = c.model || '';
       kids.push(pill('', 'brain', c.modelNow && !cur ? modelShort(c.modelNow) : modelLabel(cur), modelOptions(cur), cur, 'model', false,
-        '모델(다음 요청부터) — 목록은 Claude Code CLI가 알려 주는 그대로'));
+        t('모델(다음 요청부터) — 목록은 Claude Code CLI가 알려 주는 그대로')));
     }
     const m = c.mode || 'bypassPermissions';
     const mo = MODE_OPTS.find((x) => x[0] === m) || MODE_OPTS[0];
     kids.push(pill(m === 'bypassPermissions' ? '.bypass' : m === 'plan' ? '.plan' : m === 'readonly' ? '.readonly' : '', mo[2], mo[1], MODE_OPTS.map(([v, l]) => [v, l]), m, 'mode', false,
-      '권한 방식 — 모두 허용: 묻지 않고 실행 · 편집 자동: 파일 고치기만 바로 · 매번 묻기: 도구마다 확인 · 계획 먼저: 읽기만 하고 계획을 제출(승인하면 실행) · 검토만: 읽기 전용 — 파일을 고치지 않고 검토 의견·수정 제안만 답함(편집 도구 막힘)'));
+      t('권한 방식 — 모두 허용: 묻지 않고 실행 · 편집 자동: 파일 고치기만 바로 · 매번 묻기: 도구마다 확인 · 계획 먼저: 읽기만 하고 계획을 제출(승인하면 실행) · 검토만: 읽기 전용 — 파일을 고치지 않고 검토 의견·수정 제안만 답함(편집 도구 막힘)')));
     const qwen = c.backend === 'qwen';
     const eopts = effortOptions(c.model || '', c.backend);
     if (eopts) {
       const ev = c.effort || '';
       const mapped = qwen && ev && QWEN_EFFORT[ev] !== ev ? QWEN_EFFORT[ev] : '';
       const eo = eopts.some((x) => x[0] === ev) ? eopts
-        : [...eopts, [ev, mapped ? `${ev}→${mapped}` : ev, mapped ? `Qwen4에는 없는 단계 — ${mapped}로 보냄` : '이 모델 목록에 없는 단계']];
+        : [...eopts, [ev, mapped ? `${ev}→${mapped}` : ev, mapped ? t('Qwen4에는 없는 단계 — {0}로 보냄', mapped) : t('이 모델 목록에 없는 단계')]];
       const levels = eopts.slice(1).map((x) => x[0]).join(' · ');
       const evLabel = (eopts.find((x) => x[0] === ev) || [])[1] || ev;
-      kids.push(pill('', 'zap', 'effort: ' + (ev ? (mapped ? `${ev}→${mapped}` : evLabel) : '기본'), eo, ev, 'effort', false,
-        (qwen ? `effort(생각 세기) — Qwen4 단계 low · high · xhigh(모델의 끝 단계). 그 위 심층 = xhigh + 자동 검토, 울트라 = 갈래 3개 먼저 분석 + 종합 + 자동 검토(시간이 2~3배)`
-          : `effort(생각 세기) — Claude Code 공식 단계 ${levels}(max가 가장 높음)`) + '. 바꾸면 쉬고 있는 프로세스를 다시 띄웁니다'));
+      kids.push(pill('', 'zap', 'effort: ' + (ev ? (mapped ? `${ev}→${mapped}` : evLabel) : t('기본')), eo, ev, 'effort', false,
+        (qwen ? t('effort(생각 세기) — Qwen4 단계 low · high · xhigh(모델의 끝 단계). 그 위 심층 = xhigh + 자동 검토, 울트라 = 갈래 3개 먼저 분석 + 종합 + 자동 검토(시간이 2~3배)')
+          : t('effort(생각 세기) — Claude Code 공식 단계 {0}(max가 가장 높음)', levels)) + t('. 바꾸면 쉬고 있는 프로세스를 다시 띄웁니다')));
     }
     this.pillsEl.replaceChildren(...kids);
   }
 
   // ---------- 첨부 ----------
   addFiles(files) {
-    if (!this.key || !this.ctx.uploadSid) { toast('먼저 세션을 고르세요', { err: true }); return; }
+    if (!this.key || !this.ctx.uploadSid) { toast(t('먼저 세션을 고르세요'), { err: true }); return; }
     for (const f of files) {
       if (!f) continue;
       const a = { id: Math.random().toString(36).slice(2), name: f.name || 'file', size: f.size, type: f.type, status: 'up', prog: 0 };
@@ -245,11 +246,11 @@ export class Composer {
   renderAtt(a) {
     if (!a.el) return;
     const th = h('div.th', a.thumb ? { style: { backgroundImage: `url("${a.thumb}")` } } : null, a.thumb ? null : icon(/pdf$/.test(a.type) ? 'read' : 'file'));
-    const st = a.status === 'up' ? `올리는 중 ${Math.round(a.prog * 100)}%` : a.status === 'err' ? (a.err || '실패') : size(a.size);
+    const st = a.status === 'up' ? t('올리는 중 {0}%', Math.round(a.prog * 100)) : a.status === 'err' ? (a.err || t('실패')) : size(a.size);
     a.el.className = 'att' + (a.status === 'err' ? ' err' : '');
     a.el.title = a.path || a.name;
     a.el.replaceChildren(th, h('div.inf', h('span.n', a.name), h('span.s', st)),
-      h('button.icon-btn.sm.x', { title: '빼기', onclick: () => this.removeAtt(a) }, icon('x')),
+      h('button.icon-btn.sm.x', { title: t('빼기'), onclick: () => this.removeAtt(a) }, icon('x')),
       a.status === 'up' ? h('i.prog', { style: { width: Math.round(a.prog * 100) + '%' } }) : null);
   }
   removeAtt(a) {
@@ -264,7 +265,8 @@ export class Composer {
     if (!files.length) return;
     e.preventDefault();
     const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
-    this.addFiles(files.map((f, i) => (f.name && f.name !== 'image.png') ? f : new File([f], `붙여넣기-${stamp}${i ? '-' + i : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type })));
+    const pre = L('붙여넣기', 'pasted');
+    this.addFiles(files.map((f, i) => (f.name && f.name !== 'image.png') ? f : new File([f], `${pre}-${stamp}${i ? '-' + i : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type })));
   }
 
   // ---------- 보내기 ----------
@@ -328,7 +330,7 @@ export class Composer {
       .sort((a, b) => (a.name.toLowerCase().startsWith(ql) ? 0 : 1) - (b.name.toLowerCase().startsWith(ql) ? 0 : 1))
       .slice(0, 40);
     this.acShow(list.map((c) => ({ label: '/' + c.name, desc: (c.hint ? c.hint + ' — ' : '') + (c.description || ''), insert: () => this.replaceBefore(/^\/[^\s]*$/, '/' + c.name + ' ') })),
-      cmds.length ? '맞는 명령 없음' : '명령 목록은 세션을 한 번 시작하면 채워집니다');
+      cmds.length ? t('맞는 명령 없음') : t('명령 목록은 세션을 한 번 시작하면 채워집니다'));
   }
   // @ 뒤 글자로 다른 대화 찾기(제목) — 고르면 `@세션(제목 · id앞8자)`가 들어가고, 보낼 때 서버가 그 대화의 요약(또는 전체)을
   // 참고 자료로 붙인다(server/sessref.py). 파일 찾기 결과는 조금 뒤 아래에 이어 붙는다.
@@ -340,9 +342,10 @@ export class Composer {
     const here = this.ctx.project || (S.sessions.get(cur) || {}).project;
     hit.sort((a, b) => ((b.project === here) - (a.project === here)) * (ql ? 0 : 1) || (b.updated || 0) - (a.updated || 0));
     return hit.slice(0, ql ? 6 : 4).map((x) => {
-      const mark = (full) => `@세션${full ? '전체' : ''}(${(x.title || '').replace(/[()\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)} · ${x.id.slice(0, 8)}) `;
+      const mark = (full) => `@세션${full ? '전체' : ''}(${(x.title || '').replace(/[()\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)} · ${x.id.slice(0, 8)}) `;   // i18n-ok 서버(sessref.py)가 읽는 표식
+      const arch = x.archived ? t(' · 보관됨') : '';
       return {
-        sess: true, label: x.title, desc: `${(project(x.project) || {}).name || ''} · ${agoShort(x.updated)}${x.archived ? ' · 보관됨' : ''}`,
+        sess: true, label: x.title, desc: `${(project(x.project) || {}).name || ''} · ${agoShort(x.updated)}${arch}`,
         insert: (full) => { this.replaceBefore(/@[^\s@]*$/, mark(full)); if (!full) this.warmSummary(x.id); },
       };
     });
@@ -357,7 +360,7 @@ export class Composer {
       const r = await api(`/api/sessions/${sid}/summary`);
       if (r.result || r.running) return;
       await api(`/api/sessions/${sid}/summary`, {});
-      toast('참조할 대화의 요약을 만들기 시작했습니다 — 끝나기 전에 보내면 발췌가 대신 붙습니다', { ms: 4500 });
+      toast(t('참조할 대화의 요약을 만들기 시작했습니다 — 끝나기 전에 보내면 발췌가 대신 붙습니다'), { ms: 4500 });
     } catch { }
   }
   acAt = debounce(async (q) => {
@@ -372,7 +375,7 @@ export class Composer {
       if (!m || m[1] !== q) return;
       const keep = this.acItems && !this.acEl.hidden ? this.acIdx : 0;
       const sess = this.sessItems(q);
-      this.acShow([...sess, ...(r.items || []).map((p) => ({ label: p.split('/').pop(), desc: p, insert: () => this.replaceBefore(/@[^\s@]*$/, '@' + p + ' ') }))], '맞는 파일·대화 없음');
+      this.acShow([...sess, ...(r.items || []).map((p) => ({ label: p.split('/').pop(), desc: p, insert: () => this.replaceBefore(/@[^\s@]*$/, '@' + p + ' ') }))], t('맞는 파일·대화 없음'));
       if (keep && keep < sess.length) this.acMove(keep);
     } catch { }
   }, 120);
@@ -393,11 +396,11 @@ export class Composer {
     if (!items.length) { this.acEl.replaceChildren(h('div.it', h('span', emptyText))); this.acItems = []; return; }
     const firstFile = items.findIndex((it) => !it.sess);
     this.acEl.replaceChildren(...items.map((it, i) => [
-      it.sess && i === 0 ? h('div.ac-h', '다른 대화 참조', h('span', 'Enter 요약 · ⌥Enter 전체')) : null,
-      !it.sess && i === firstFile && firstFile > 0 ? h('div.ac-h', '파일') : null,
+      it.sess && i === 0 ? h('div.ac-h', t('다른 대화 참조'), h('span', t('Enter 요약 · ⌥Enter 전체'))) : null,
+      !it.sess && i === firstFile && firstFile > 0 ? h('div.ac-h', t('파일')) : null,
       h('div.it' + (it.sess ? '.ac-sess' : '') + (i === 0 ? '.on' : ''), { onmousedown: (e) => { e.preventDefault(); this.acPick(i, e.altKey); } },
         it.sess ? icon('chat') : null, h('b', it.label), h('span', it.desc || ''),
-        it.sess ? h('button.ac-full', { title: '요약이 아니라 대화 글 전체를 붙입니다(길면 끝부분 8만 자 + 기록 파일 경로)', onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); this.acPick(i, true); } }, '전체') : null)]));
+        it.sess ? h('button.ac-full', { title: t('요약이 아니라 대화 글 전체를 붙입니다(길면 끝부분 8만 자 + 기록 파일 경로)'), onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); this.acPick(i, true); } }, L('전체', 'Full')) : null)]));
   }
   acMove(d) {
     const n = this.acItems.length;
@@ -416,7 +419,7 @@ export class Composer {
 
 /** CLI가 실제로 쓰는 모델 id(claude-opus-5-5, …[1m]) → 보이는 이름 */
 export function modelShort(m) {
-  if (!m) return '기본';
+  if (!m) return t('기본');
   const hit = findModel(m);
   if (hit && hit.value !== 'default') return hit.displayName + (/\[1m\]$/i.test(m) ? ' · 1M' : '');
   const x = m.replace(/^claude-/, '').replace(/-\d{8}$/, '').replace(/-(\d+)-(\d+)(\[1m\])?$/, ' $1.$2$3').replace(/\[1m\]$/i, ' · 1M');
@@ -426,7 +429,7 @@ export function modelShort(m) {
 /** 끌어 놓기: 대상 영역에 막을 씌우고 놓으면 콜백 */
 export function dropZone(el, onFiles) {
   let n = 0;
-  const veil = h('div.drop-veil', { hidden: true }, h('div', icon('upload'), '여기에 놓으면 첨부합니다'));
+  const veil = h('div.drop-veil', { hidden: true }, h('div', icon('upload'), t('여기에 놓으면 첨부합니다')));
   el.appendChild(veil);
   const hasFiles = (e) => [...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files');
   el.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); n++; veil.hidden = false; });
@@ -439,7 +442,7 @@ export function dropZone(el, onFiles) {
     veil.hidden = true;
     const items = [...(e.dataTransfer.items || [])];
     const dirs = items.filter((i) => i.webkitGetAsEntry && i.webkitGetAsEntry() && i.webkitGetAsEntry().isDirectory);
-    if (dirs.length) toast('폴더는 그대로 올릴 수 없습니다 — 압축(zip)해서 올려 주세요', { err: true });
+    if (dirs.length) toast(t('폴더는 그대로 올릴 수 없습니다 — 압축(zip)해서 올려 주세요'), { err: true });
     const files = [...e.dataTransfer.files].filter((f, i) => !(items[i] && items[i].webkitGetAsEntry && items[i].webkitGetAsEntry() && items[i].webkitGetAsEntry().isDirectory));
     if (files.length) onFiles(files);
   });
