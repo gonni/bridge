@@ -2,7 +2,7 @@
    app.css 뒤에 불려서 같은 선택자를 덮어쓴다. */
 
 /* ---------- 틀: 위 = 사이드바 | 가운데(대화 + 터미널 도크) | 오른쪽 판, 아래 = 상태 표시줄 ---------- */
-:root { --sbar-h: 26px; }
+:root { --sbar-h: 34px; }   /* 12-16 사용자: 중요한 정보라 크게(26 → 34px, 글자 11.5 → 13px) */
 .app { grid-template-rows: minmax(0, 1fr) auto; }
 .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .center > .main { flex: 1; }
@@ -12,7 +12,7 @@
 /* ---------- 상태 표시줄 ---------- */
 .sbar {
   display: flex; align-items: stretch; gap: 2px; height: calc(var(--sbar-h) + env(safe-area-inset-bottom)); padding: 0 6px env(safe-area-inset-bottom);
-  border-top: 1px solid var(--line); background: var(--bg); font-size: 11.5px; color: var(--ink-2); white-space: nowrap; min-width: 0; z-index: 61; position: relative;
+  border-top: 1px solid var(--line); background: var(--bg); font-size: 13px; color: var(--ink-2); white-space: nowrap; min-width: 0; z-index: 61; position: relative;
 }
 .sb-l, .sb-m, .sb-r, .sb-sess { display: flex; align-items: stretch; min-width: 0; }
 .sb-m { flex: 1; padding-left: 6px; overflow: hidden; }
@@ -20,49 +20,52 @@
   display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 0; background: transparent; color: inherit; font: inherit;
   cursor: pointer; border-radius: 0; flex: none; height: 100%;
 }
+.sb-item { padding: 0 10px; gap: 6px; }
 .sb-item:hover { background: var(--bg-hover); color: var(--ink); }
 .sb-item > b { font-weight: 650; }
-.sb-item svg { width: 13px; height: 13px; }
-.sb-item .dot { width: 7px; height: 7px; }
+.sb-item svg { width: 15px; height: 15px; }
+.sb-item .dot { width: 9px; height: 9px; }
 .sb-t { color: var(--mute); }
-.sb-num { font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 11px; }
-.sb-k { color: var(--faint); font-size: 10.5px; }
+.sb-num { font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 12.5px; }
+.sb-k { color: var(--faint); font-size: 12px; }
 .sb-btn.on { color: var(--accent); background: var(--accent-soft); }
-.sb-btn > b { font-size: 10px; background: var(--bg-3); border-radius: 8px; padding: 0 5px; font-variant-numeric: tabular-nums; }
-.sbar .net-badge { border: 0; background: transparent; height: 100%; border-radius: 0; padding: 0 8px; }
+.sb-btn > b { font-size: 11.5px; background: var(--bg-3); border-radius: 8px; padding: 0 5px; font-variant-numeric: tabular-nums; }
+.sbar .net-badge { border: 0; background: transparent; height: 100%; border-radius: 0; padding: 0 10px; font-size: 13px; }
+.sbar .net-badge i { width: 9px; height: 9px; }
 .sbar .net-badge:hover { background: var(--bg-hover); }
 .sbar .net-badge.poor, .sbar .net-badge.bad { background: var(--bad-soft); }
 .sb-gcell { display: inline-flex; align-items: center; gap: 3px; margin-left: 3px; }
-.sb-gl { color: var(--faint); font-size: 10px; font-weight: 700; }
-.sb-vb { width: 5px; height: 13px; background: var(--bg-3); border-radius: 2px; display: inline-flex; align-items: flex-end; overflow: hidden; }
+.sb-gl { color: var(--faint); font-size: 11.5px; font-weight: 700; }
+.sb-vb { width: 7px; height: 17px; background: var(--bg-3); border-radius: 2px; display: inline-flex; align-items: flex-end; overflow: hidden; }
 .sb-vb i { display: block; width: 100%; background: var(--info); border-radius: 2px; }
 .sb-vb i.v { background: var(--q4); }
 .sb-vb i.hi { background: var(--bad); }
 .sb-gcell .sb-num { min-width: 4ch; text-align: right; }
-.sb-chip { font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 8px; line-height: 15px; }
+.sb-chip { font-size: 11.5px; font-weight: 700; padding: 0 7px; border-radius: 9px; line-height: 19px; }
 .sb-chip.warn { color: var(--warn); background: var(--warn-soft); }
 .sb-meter { display: inline-flex; align-items: center; gap: 4px; }
-.sb-bar { width: 42px; height: 5px; background: var(--bg-3); border-radius: 3px; overflow: hidden; display: inline-block; }
+.sb-bar { width: 56px; height: 7px; background: var(--bg-3); border-radius: 4px; overflow: hidden; display: inline-block; }
 .sb-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 .sb-bar i.hi { background: var(--warn); } .sb-bar i.max { background: var(--bad); } .sb-bar i.rec { background: var(--ok); }
 .sb-meter .sb-num { min-width: 3.5ch; text-align: right; }
 .sb-st > b { font-variant-numeric: tabular-nums; }
 .sb-st.busy { color: var(--bad); } .sb-st.ask { color: var(--warn); } .sb-st.error { color: var(--bad); } .sb-st.unread { color: var(--ok); }
-.sb-st .st-dot { width: 9px; height: 9px; }
+.sb-st .st-dot { width: 11px; height: 11px; }
 @media (max-width: 1100px) { .sbar .hide-md { display: none; } }
 @media (max-width: 860px) {
   .sbar { overflow-x: auto; scrollbar-width: none; }
   .sbar::-webkit-scrollbar { display: none; }
-  .sb-item { padding: 0 6px; }
+  :root { --sbar-h: 32px; }
+  .sb-item { padding: 0 7px; }
   .sb-gl, .sb-gcell .sb-num, .sb-k { display: none; }
-  .sb-bar { width: 26px; }
+  .sb-bar { width: 32px; }
 }
 /* 자세히(위로 뜨는 칸) */
-.sb-pop { position: fixed; z-index: 200; width: min(360px, calc(100vw - 16px)); max-height: 70vh; overflow-y: auto; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 12px 14px; font-size: 12px; }
+.sb-pop { position: fixed; z-index: 200; width: min(400px, calc(100vw - 16px)); max-height: 70vh; overflow-y: auto; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 14px 16px; font-size: 13px; }
 .sbp { display: flex; flex-direction: column; gap: 8px; }
-.sbp-t { font-weight: 700; font-size: 12.5px; }
-.sbp-s { color: var(--mute); font-size: 11px; font-weight: 400; line-height: 1.5; white-space: normal; }
-.sbp-h { display: flex; justify-content: space-between; gap: 8px; color: var(--ink-2); font-size: 11.5px; }
+.sbp-t { font-weight: 700; font-size: 14px; }
+.sbp-s { color: var(--mute); font-size: 12px; font-weight: 400; line-height: 1.5; white-space: normal; }
+.sbp-h { display: flex; justify-content: space-between; gap: 8px; color: var(--ink-2); font-size: 12.5px; }
 .sbp-h b { font-variant-numeric: tabular-nums; }
 .sbp-row { display: flex; flex-direction: column; gap: 4px; }
 .sbp-bar { height: 6px; border-radius: 3px; background: var(--bg-3); overflow: hidden; }
@@ -74,7 +77,7 @@
 .sbp-hbars { display: flex; align-items: flex-end; gap: 2px; height: 38px; }
 .sbp-hbars i { flex: 1; background: var(--line-2); border-radius: 1px; }
 .sbp-hbars i.now { background: var(--accent); }
-.sbp-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.sbp-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12.5px; }
 .sbp-tbl th { text-align: left; font-weight: 500; color: var(--mute); padding: 2px 0; }
 .sbp-tbl td { text-align: right; padding: 2px 0 2px 8px; }
 .sbp-tbl tr.pk td, .sbp-tbl tr.pk th { color: var(--ok); font-weight: 600; }
@@ -271,3 +274,5 @@ button.sbw-row:hover { background: var(--bg-hover); }
   .qpin-q.sum, .qpin-q.full { max-height: 26vh; overflow: auto; overscroll-behavior: contain; }
   .qpin-pts { font-size: 12px; }
 }
+/* 아래 알림 상자는 상태 표시줄 위로(표시줄을 덮지 않게) — 좁은 화면은 app.css 가 위쪽으로 옮긴다 */
+@media (min-width: 861px) { .toasts { bottom: calc(var(--sbar-h) + 14px + env(safe-area-inset-bottom)); } }
