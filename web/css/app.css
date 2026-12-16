@@ -1037,3 +1037,6 @@ p.setup-sub { font-size: 12.5px; line-height: 1.55; margin-bottom: 0; }
 /* 결정 도우미 단추 — 머리줄에서 글자와 함께(좁은 화면에서는 아이콘만) */
 .head .decide-btn { margin: 0 2px; }
 @media (max-width: 860px) { .head .decide-btn .lbl { display: none; } .head .decide-btn { padding: 0 6px; } }
+.nb-meta { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
+.nb-meta .nb-dc { margin-left: auto; height: 22px; padding: 0 7px; font-size: 11.5px; gap: 4px; }
+.nb-meta .nb-dc svg { width: 13px; height: 13px; color: inherit; margin: 0; }

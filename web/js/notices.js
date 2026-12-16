@@ -14,14 +14,15 @@ const ICON = { done: 'check', ask: 'bell', error: 'alert' };
 
 let area = null;                // 머리줄과 본문 사이 막대 자리(chat.js 가 붙인다)
 let bellEl = null, badgeEl = null, pop = null;
-let openFn = () => { };
+let openFn = () => { }, decideFn = null;
 
 const list = () => LS.get(KEY, []);
 const unread = () => { const seen = LS.get(SEEN, 0); return list().filter((n) => n.ts > seen).length; };
 
-/** chat.js: 막대 자리 · 세션 열기 함수 */
-export function initNotices({ open }) {
+/** chat.js: 막대 자리 · 세션 열기 함수 · 결정 도우미 열기 함수(기록 창의 항목마다 단추) */
+export function initNotices({ open, decide }) {
   openFn = open || openFn;
+  decideFn = decide || null;
   area = h('div.notice-area');
   return area;
 }
@@ -100,7 +101,12 @@ function renderPop() {
       ? h('div.nb-list', items.map((n) => h('div.nb-item.' + n.kind, {
         title: n.sid ? t('누르면 그 세션을 엽니다') : '',
         onclick: () => { if (n.sid) { closePop(); openFn(n.sid); } },
-      }, icon(ICON[n.kind] || 'info'), h('div.grow', h('div.nt', n.text), h('small.faint', ago(n.ts / 1000)))))
+      }, icon(ICON[n.kind] || 'info'), h('div.grow', h('div.nt', n.text),
+        h('div.nb-meta', h('small.faint', ago(n.ts / 1000)),
+          n.sid && decideFn && n.kind !== 'error' ? h('button.btn.small.nb-dc', {
+            title: t('이 세션의 마지막 답에서 내가 정할 것을 객관식으로 — 고른 것만 그 세션에 보냅니다'),
+            onclick: (e) => { e.stopPropagation(); closePop(); decideFn(n.sid); },
+          }, icon('checks'), t('결정 도우미')) : null))))
       )
       : h('p.nb-empty', L('아직 알림이 없습니다', 'No notifications yet')));
 }

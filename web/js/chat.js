@@ -24,7 +24,7 @@ export function initChat(actions) {
   bodyEl = h('div.convo-wrap');
   queueEl = h('div.queue-area');
   composer = new Composer({ onSend: send, onStop: stop, onOpt: setOpt });
-  const noticeEl = initNotices({ open: (sid) => A.open(sid) });     // 다른 세션 알림 막대 — 머리줄 바로 아래(notices.js)
+  const noticeEl = initNotices({ open: (sid) => A.open(sid), decide: (sid) => decide(sid) });     // 다른 세션 알림 막대 — 머리줄 바로 아래(notices.js)
   main.replaceChildren(headEl, noticeEl, statusEl, bodyEl, queueEl, composer.el);
   dropZone(main, (files) => { if (V && (V.sid || V.draft)) composer.addFiles(files); else toast(t('먼저 세션을 열거나 새로 만드세요'), { err: true }); });
   // 화면 밖에 떨어뜨려도 브라우저가 파일을 열지 않게
@@ -816,9 +816,9 @@ function renderHead() {
       h('div.t', { title: s.title_by === 'user' ? t('이름 바꾸기 — 직접 정한 제목이라 자동으로 바뀌지 않습니다') : t('이름 바꾸기 — 지금은 대화 내용에 맞춰 자동으로 짓습니다(직접 정하면 고정)'), onclick: rename }, s.title || t('새 세션')),
       h('div.s', { title: s.cwd || '' }, sub)),
     tools(s.project),
-    h('button.btn.small.decide-btn', { title: t('결정 도우미 — 마지막 답에서 내가 정할 것을 객관식으로 (/decide)'), onclick: () => decide() }, icon('checks'), h('span.lbl', t('결정 도우미'))),
     h('button.icon-btn', { title: t('대화 흐름 요약 (Qwen) · 맥락 이어 새 세션'), onclick: () => openSummary(s.id) }, icon('list')),
-    bell(),
+    h('button.btn.small.decide-btn', { title: t('결정 도우미 — 마지막 답에서 내가 정할 것을 객관식으로 (/decide)'), onclick: () => decide() }, icon('checks'), h('span.lbl', t('결정 도우미'))),
+    bell(),   // 결정 도우미 바로 옆 — 알림 기록 창에서도 항목마다 결정 도우미를 연다
     h('span.sep'),
     h('button.icon-btn', { title: t('세션 메뉴'), onclick: (e) => sessMenu(e, s.id) }, icon('more')));
 }
@@ -987,13 +987,22 @@ async function send(text, atts, force) {
   addQueued(text, atts);
 }
 
-function decide() {
-  if (!V || !V.sid) return;
-  const sid = V.sid;
+/** 결정 도우미 — sid 를 주면 그 세션(알림 기록 창에서), 없으면 지금 보는 세션 */
+function decide(target) {
+  const sid = target || (V && V.sid);
+  if (!sid) return;
   const here = () => V && V.sid === sid;      // 창을 연 사이 다른 대화로 옮겼으면 그 세션에 직접 보낸다
   openDecide(sid, {
     send: (text) => here() ? send(text, [], false) : api(`/api/sessions/${sid}/send`, { text, attachments: [] }).catch((e) => { toastErr(e); throw e; }),
-    fill: (text) => { if (here()) composer.setText(text); else toast(t('다른 대화로 옮겨 가서 입력창에 넣지 못했습니다'), { err: true }); },
+    fill: (text) => {             // 다른 세션이면(알림 기록 창에서 연 경우) 그 세션을 열고, 다 불러온 뒤 입력창에 넣는다
+      if (here()) { composer.setText(text); return; }
+      A.open(sid);
+      let n = 0;
+      const iv = setInterval(() => {
+        if (here() && !V.loading) { clearInterval(iv); composer.setText(text); }
+        else if (++n > 50) { clearInterval(iv); toast(t('다른 대화로 옮겨 가서 입력창에 넣지 못했습니다'), { err: true }); }
+      }, 100);
+    },
     setup: () => A.envSetup(),
   });
 }
