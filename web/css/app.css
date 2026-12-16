@@ -1040,3 +1040,18 @@ p.setup-sub { font-size: 12.5px; line-height: 1.55; margin-bottom: 0; }
 /* 입력창 폭으로 판단 — 오른쪽 패널을 열어 좁아져도 보내기 단추가 다음 줄로 밀리지 않게 아이콘만 */
 .composer-wrap { container-type: inline-size; container-name: composer; }
 @container composer (max-width: 760px) { .composer .decide-btn .lbl { display: none; } .composer .decide-btn { padding: 0 6px; } }
+/* 결정 도우미 — 페르소나 선택(Qwen 예측) */
+.dc-pbar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; background: var(--bg-3); font-size: 12.5px; color: var(--ink-2); }
+.dc-pbar svg { width: 15px; height: 15px; flex: none; color: #b07cf0; }
+.dc-pbar.off svg { color: var(--mute); }
+.dc-opt .chip.persona { background: rgba(176, 124, 240, .16); color: #b07cf0; gap: 3px; }
+.dc-opt .chip.persona svg { width: 11px; height: 11px; }
+.dc-ps { border-left: 3px solid rgba(176, 124, 240, .55); padding: 4px 0 4px 10px; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; }
+.dc-ps-h { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; line-height: 1.5; }
+.dc-ps-h svg { width: 13px; height: 13px; color: #b07cf0; flex: none; }
+.dc-ps-h .chip { font-size: 10.5px; height: 17px; }
+.dc-ps-h .chip.high { background: var(--ok-soft); color: var(--ok); }
+.dc-ps-h .chip.low { background: var(--bg-3); color: var(--mute); }
+.dc-ps-a { display: flex; align-items: center; gap: 8px; color: var(--ink-2); line-height: 1.5; }
+.dc-ps-a i { font-style: normal; color: var(--ink); }
+.dc-ps.reply { margin-top: 2px; }

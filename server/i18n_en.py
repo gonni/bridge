@@ -421,4 +421,9 @@ EN = {
     "읽을 답이 없습니다 — 답이 온 뒤에 쓸 수 있습니다": "There is no answer to read yet",
     "결정 항목을 만들지 못했습니다(보조 모델): {}": "Could not build the decision list (helper model): {}",
     "결정 항목을 만들지 못했습니다": "Could not build the decision list",
+    "결정 항목을 먼저 만들어야 합니다": "Build the decision list first",
+    "페르소나 분석이 아직 없습니다 — 페르소나 화면에서 먼저 분석하세요": "No persona analysis yet — run it on the Persona page first",
+    "Qwen 주소(BRIDGE_LLM_URL)가 정해지지 않았습니다": "No Qwen endpoint (BRIDGE_LLM_URL) is set",
+    "Qwen({})에 닿지 못했습니다: {}": "Could not reach Qwen ({}): {}",
+    "페르소나 예측을 만들지 못했습니다(Qwen): {}": "Could not build the persona prediction (Qwen): {}",
 }

@@ -69,25 +69,79 @@ export function openDecide(sid, { send, fill, setup }) {
     };
     extra.oninput = sync;
 
+    const refs = [];          // 질문마다 {opts, own, chips, pslot} — 페르소나 예측이 오면 채운다
+    const paint = (i) => refs[i].opts.forEach((x, j) => x.classList.toggle('on', picks[i].sel.has(j)));
+    const setOwn = (i, text) => { refs[i].own.value = text; picks[i].text = text; sync(); };
     const qEls = qs.map((q, i) => {
       const p = picks[i];
       const own = h('input.input', { type: 'text', placeholder: t('직접 쓰기(선택)'), oninput: (e) => { p.text = e.target.value; sync(); } });
+      const chips = [];
       const opts = q.options.map((o, k) => {
-        const el = h('button.dc-opt', {
+        const pc = h('span.chip.persona', { hidden: true }, icon('brain'), t('페르소나 선택'));
+        chips.push(pc);
+        return h('button.dc-opt', {
           type: 'button',
           onclick: () => {
             if (p.sel.has(k)) p.sel.delete(k);
             else { if (!q.multi) p.sel.clear(); p.sel.add(k); }
-            opts.forEach((x, j) => x.classList.toggle('on', p.sel.has(j)));
+            paint(i);
             sync();
           },
-        }, h('span.dc-mark' + (q.multi ? '.multi' : '')), h('span.grow', h('b', o.label), q.recommend === k ? h('span.chip.ok', t('답이 권한 것')) : null,
+        }, h('span.dc-mark' + (q.multi ? '.multi' : '')), h('span.grow', h('b', o.label), q.recommend === k ? h('span.chip.ok', t('답이 권한 것')) : null, pc,
           o.detail ? h('small', o.detail) : null));
-        return el;
       });
+      const pslot = h('div.dc-ps', { hidden: true });
+      refs.push({ opts, own, chips, pslot });
       return h('section.dc-q', h('div.dc-qh', h('span.dc-n', String(i + 1)), h('div.grow', h('b', q.q), q.why ? h('small', q.why) : null),
-        q.multi ? h('span.chip', t('여러 개 고르기')) : null), h('div.dc-opts', opts), own);
+        q.multi ? h('span.chip', t('여러 개 고르기')) : null), h('div.dc-opts', opts), pslot, own);
     });
+
+    // ---- 페르소나 선택(Qwen 전용, server/decide.py persona_pick) — 질문을 그린 뒤 따로 불러 채운다 ----
+    const pbar = h('div.dc-pbar');
+    const preply = h('div.dc-ps.reply', { hidden: true });
+    const SURE = { high: L('확신 높음', 'confident'), mid: L('확신 보통', 'fairly sure'), low: L('확신 낮음', 'unsure') };
+    const applyAll = (pr) => {
+      pr.questions.forEach((x, i) => {
+        if (!refs[i]) return;
+        if (x.pick.length) { picks[i].sel = new Set(x.pick); paint(i); }
+        if (x.answer) setOwn(i, x.answer);
+      });
+      if (!qs.length && pr.reply) { extra.value = pr.reply; }
+      sync();
+    };
+    const drawPersona = (pr) => {
+      pr.questions.forEach((x, i) => {
+        const r = refs[i];
+        if (!r) return;
+        r.chips.forEach((c, k) => { c.hidden = !x.pick.includes(k); });
+        r.pslot.hidden = !(x.why || x.answer);
+        r.pslot.replaceChildren(
+          h('div.dc-ps-h', icon('brain'), h('b', t('페르소나')), h('span.chip.' + x.sure, SURE[x.sure] || x.sure), x.why ? h('span.faint', x.why) : null),
+          x.answer ? h('div.dc-ps-a', h('span.grow', t('예상 답변: '), h('i', x.answer)),
+            h('button.btn.small', { type: 'button', title: t('「직접 쓰기」 칸에 넣습니다 — 고쳐서 보내도 됩니다'), onclick: () => setOwn(i, x.answer) }, t('넣기'))) : null);
+      });
+      preply.hidden = !pr.reply;
+      preply.replaceChildren(
+        h('div.dc-ps-h', icon('brain'), h('b', t('페르소나가 이어 보낼 법한 글')), pr.reply_why ? h('span.faint', pr.reply_why) : null),
+        h('div.dc-ps-a', h('span.grow', h('i', pr.reply)),
+          h('button.btn.small', { type: 'button', title: t('「덧붙일 말」 칸에 넣습니다'), onclick: () => { extra.value = pr.reply; sync(); } }, t('넣기'))));
+      pbar.replaceChildren(icon('brain'), h('span.grow', t('페르소나 예측 — {0}', pr.model || 'Qwen') + (pr.cached ? ' · ' + t('저장해 둔 결과') : '')),
+        qs.length ? h('button.btn.small.primary', { type: 'button', title: t('페르소나가 고른 선택지와 예상 답변을 모두 채웁니다 — 보내기 전에 고칠 수 있습니다'), onclick: () => applyAll(pr) }, t('페르소나대로 채우기')) : null,
+        h('button.btn.small.ghost', { type: 'button', title: t('Qwen에게 다시 예측시킵니다'), onclick: () => loadPersona(true) }, icon('refresh')));
+    };
+    const loadPersona = async (fresh) => {
+      pbar.className = 'dc-pbar';
+      pbar.replaceChildren(h('span.spin'), h('span.grow', t('페르소나가 무엇을 고를지 Qwen이 예측하는 중…')));
+      try {
+        const pr = await api(`/api/sessions/${sid}/decide-persona`, { fresh: !!fresh });
+        if (alive) drawPersona(pr);
+      } catch (e) {
+        if (!alive) return;
+        pbar.className = 'dc-pbar off';
+        pbar.replaceChildren(icon(e.status === 409 ? 'info' : 'alert'), h('span.grow', e.message || String(e)),
+          e.status === 409 ? null : h('button.btn.small.ghost', { type: 'button', onclick: () => loadPersona(true) }, icon('refresh'), t('다시')));
+      }
+    };
 
     const when = d.answer_ts ? new Date(d.answer_ts).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }) : '';
     body.replaceChildren(
@@ -96,7 +150,9 @@ export function openDecide(sid, { send, fill, setup }) {
       (d.points || []).length ? h('div.dc-sum', h('div.sect-h', { style: { padding: '0' } }, t('고려할 점')), h('ul', d.points.map((x) => h('li', x)))) : null,
       (d.todo || []).length ? h('div.dc-sum', h('div.sect-h', { style: { padding: '0' } }, t('내가 직접 할 일')), h('ul', d.todo.map((x) => h('li', x)))) : null,
       qs.length ? h('div.sect-h', { style: { padding: '4px 0 0' } }, t('정할 것'), h('span.chip', qs.length)) : h('p.dc-none', icon('check'), t('이 답에는 따로 정할 것이 없습니다. 하고 싶은 말이 있으면 아래에 적어 보내세요.')),
+      pbar,
       ...qEls,
+      preply,
       extra,
       h('div.sect-h', { style: { padding: '4px 0 0' } }, t('보낼 글')),
       preview,
@@ -109,6 +165,7 @@ export function openDecide(sid, { send, fill, setup }) {
     };
     fillBtn.onclick = () => { const text = compose(); if (text) { fill(text); m.close(); } };
     sync();
+    loadPersona(false);
   }
 
   load(false);

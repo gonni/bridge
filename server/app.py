@@ -1180,6 +1180,17 @@ class H(BaseHTTPRequestHandler):
                 raise ApiError(503, str(e), why="helper_off")
             except Exception as e:
                 raise ApiError(503, "결정 항목을 만들지 못했습니다(보조 모델): %s" % e)
+        if act == "decide-persona":   # 결정 도우미의 질문마다 「내 페르소나라면」 고를 것·직접 쓸 답(server/decide.py, Qwen 전용)
+            try:
+                return self.send_json(decide.persona_pick(sid, s.get("cwd"), fresh=bool(self.body().get("fresh"))))
+            except decide.NoPersona as e:
+                raise ApiError(409, str(e), why="no_persona")
+            except decide.NoAnswer as e:
+                raise ApiError(404, str(e))
+            except decide.QwenOff as e:
+                raise ApiError(503, str(e), why="qwen_off")
+            except Exception as e:
+                raise ApiError(503, "페르소나 예측을 만들지 못했습니다(Qwen): %s" % e)
         if act == "summary":   # 대화 흐름 요약 시작(server/sumup.py, gpu2 Qwen4)
             audit("summary %s ip=%s" % (sid, self.client_ip()))
             return self.send_json({"running": sumup.start(sid, s.get("title") or "")})
