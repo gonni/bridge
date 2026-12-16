@@ -1,9 +1,9 @@
 // 대화상자: 프로젝트 추가·설정, 세션 가져오기, 설정, 빠른 전환(⌘K), 프로젝트 고르기
 import { h, icon, api, ago, size, toast, toastErr, modal, menu, confirmDlg, debounce, LS } from './util.js';
-import { S, project, runState } from './state.js';
+import { S, project, runState, engineChip, engineMark, engineName } from './state.js';
 import { reviveOpen } from './archive.js';
 import { pushSection } from './push.js';
-import { MODE_OPTS, modelOptions, optionEls, EFFORT_LEVELS } from './composer.js';
+import { MODE_OPTS, optionEls, BACKENDS, engineModelOptions, effortOptions } from './composer.js';
 import { t, tn } from './i18n.js';
 
 let A;
@@ -11,9 +11,24 @@ export function initDialogs(actions) { A = actions; }
 
 const sel = (opts, val, attrs = {}) => h('select.input', attrs, optionEls(opts, val));
 const field = (label, ctrl, hint) => h('label.field', h('span', label), ctrl, hint ? h('small.muted', hint) : null);
-const BACKEND_OPTS = () => [['claude', 'Claude (Anthropic)'], ['qwen', `Qwen4 (${S.where})`]];
-// 모델·effort 목록은 CLI가 알려 주는 것(composer.js modelOptions·effortOptions). 기본값 칸에서는 모든 단계를 보인다.
-const EFFORT_ALL = [['', t('기본'), t('모델 기본값')], ...EFFORT_LEVELS.map((l) => [l, l])];
+const BACKEND_OPTS = () => BACKENDS().map(([v, l]) => [v, l]);
+const fill = (el, opts, val) => { el.replaceChildren(...sel(opts, val).childNodes); el.value = val || ''; };
+/** 기본값 칸 셋(엔진 · 모델 · effort) — 엔진을 바꾸면 그 엔진의 모델 목록으로, 모델을 바꾸면 그 모델이 받는 effort 단계로 다시 채운다.
+ *  inherit: 프로젝트 설정 — 엔진 칸에 「전체 설정 따름」을 둔다(그때 모델·effort 목록은 전체 설정의 엔진 것) */
+function engineSelects(cur, inherit) {
+  const backend = sel(inherit ? [['', t('전체 설정 따름')], ...BACKEND_OPTS()] : BACKEND_OPTS(), cur.backend || (inherit ? '' : 'claude'));
+  const model = h('select.input'), effort = h('select.input');
+  const be = () => backend.value || (S.settings || {}).default_backend || 'claude';
+  const fillEffort = (val) => {
+    const eo = effortOptions(model.value, be()) || [['', t('기본'), t('이 모델은 effort를 받지 않습니다')]];
+    fill(effort, !val || eo.some((x) => x[0] === val) ? eo : [...eo, [val, val, t('이 모델에 없는 단계 — 가장 가까운 단계로 보냅니다')]], val);
+  };
+  fill(model, engineModelOptions(be(), cur.model || ''), cur.model || '');
+  fillEffort(cur.effort || '');
+  backend.onchange = () => { fill(model, engineModelOptions(be(), ''), ''); fillEffort(effort.value); };
+  model.onchange = () => fillEffort(effort.value);
+  return { backend, model, effort };
+}
 const MODE_SEL = MODE_OPTS.map(([v, l]) => [v, l]);
 
 // ======================================================================== 프로젝트 고르기
@@ -83,7 +98,7 @@ export function newProject(initialPath) {
       h('p.muted', { style: { margin: '0', fontSize: '13px' } }, t('Mac의 폴더 하나를 프로젝트로 묶습니다. 세션은 이 폴더에서 Claude Code를 띄웁니다.')),
       field(t('폴더 경로'), h('div', pathInp, ac, info)),
       field(t('이름'), nameInp),
-      field(t('기본 모델'), backend)),
+      field(t('기본 엔진'), backend)),
     foot: [h('button.btn', { onclick: () => m.close() }, t('취소')), h('button.btn.primary', { onclick: go }, t('추가'))],
   });
   setTimeout(() => { pathInp.focus(); pathInp.setSelectionRange(pathInp.value.length, pathInp.value.length); suggest(); }, 50);
@@ -95,11 +110,8 @@ export function projectSettings(p) {
   const d = p.defaults || {};
   const name = h('input.input', { value: p.name });
   const path = h('input.input.mono', { value: p.path });
-  const backend = sel(BACKEND_OPTS(), d.backend || '');
-  backend.insertBefore(h('option', { value: '', selected: !d.backend }, t('전체 설정 따름')), backend.firstChild);
-  const model = sel(modelOptions(d.model || ''), d.model || '');
+  const { backend, model, effort } = engineSelects(d, true);
   const mode = sel([['', t('전체 설정 따름')], ...MODE_SEL], d.mode || '');
-  const effort = sel(EFFORT_ALL, d.effort || '');
   const note = h('textarea.input', { rows: 2, placeholder: t('메모(나만 봄)') }, p.note || '');
   const save = async () => {
     try {
@@ -114,7 +126,7 @@ export function projectSettings(p) {
       field(t('이름'), name), field(t('폴더'), path, t('옮겼을 때만 바꾸세요. 기존 세션은 원래 폴더 기록을 씁니다.')),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, t('새 세션 기본값')),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' } },
-        field(t('모델'), backend), field(t('Claude 모델'), model), field(t('권한'), mode), field(t('effort(생각 세기)'), effort)),
+        field(t('엔진'), backend), field(t('모델'), model), field(t('권한'), mode), field(t('effort(생각 세기)'), effort, t('그 모델이 받는 단계만 보입니다'))),
       field(t('메모'), note)),
     foot: [h('button.btn', { onclick: () => m.close() }, t('취소')), h('button.btn.primary', { onclick: save }, t('저장'))],
   });
@@ -162,7 +174,7 @@ export async function importSessions(pid, { resume = false, cur = null } = {}) {
       return h('div.imp',
         h('div.b',
           h('div.t', it.bridge_title || it.title || it.first_prompt || it.last_prompt || it.id),
-          h('div.s', [ago(it.mtime), size(it.size), resume ? (it.known ? (it.backend === 'qwen' ? 'Bridge · Qwen4' : 'Bridge') + (it.archived ? ' · ' + t('보관함') : '') : t('데스크톱·터미널')) : null,
+          h('div.s', [ago(it.mtime), size(it.size), resume ? (it.known ? 'Bridge' + (engineMark(it) ? ' · ' + engineName(it) : '') + (it.archived ? ' · ' + t('보관함') : '') : t('데스크톱·터미널')) : null,
             pid ? null : (it.cwd || '').replace(S.home, '~'), (it.bridge_title || it.title) && it.first_prompt ? it.first_prompt : null].filter(Boolean).join(' · ')),
           resume && it.last_prompt && it.last_prompt !== it.first_prompt ? h('div.s', t('마지막 질문: {0}', it.last_prompt.slice(0, 140))) : null),
         btn);
@@ -176,10 +188,8 @@ export async function importSessions(pid, { resume = false, cur = null } = {}) {
 
 export function settings() {
   const st = S.settings;
-  const backend = sel(BACKEND_OPTS(), st.default_backend || 'claude');
-  const model = sel(modelOptions(st.default_model || ''), st.default_model || '');
+  const { backend, model, effort } = engineSelects({ backend: st.default_backend, model: st.default_model, effort: st.default_effort }, false);
   const mode = sel(MODE_SEL, st.default_mode || 'bypassPermissions');
-  const effort = sel(EFFORT_ALL, st.default_effort || '');
   const idle = h('input.input', { type: 'number', min: 0, max: 1440, value: st.idle_minutes ?? 30, style: { width: '100px' } });
   const enter = h('input', { type: 'checkbox', checked: st.enter_sends !== false });
   const saferm = h('input', { type: 'checkbox', checked: st.auto_safe_rm !== false });
@@ -212,9 +222,11 @@ export function settings() {
   const m = modal({
     title: t('설정'), cls: 'lg',
     body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+      h('button.btn.setup-open', { onclick: () => { m.close(); A.envSetup(); } }, icon('gear'),
+        h('span', h('b', t('환경 설정')), h('small.muted', t('쓸 모델(Claude · 내 모델 · Codex) · 보조 모델 · GPU 등록'))), icon('chev')),
       h('div.sect-h', { style: { padding: '0' } }, t('새 세션 기본값')),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' } },
-        field(t('모델'), backend), field(t('Claude 모델'), model), field(t('권한 방식'), mode, t('모두 허용 = 묻지 않고 실행(지금 CLI 사용 방식과 같음)')), field(t('effort(생각 세기)'), effort)),
+        field(t('엔진'), backend), field(t('모델'), model), field(t('권한 방식'), mode, t('모두 허용 = 묻지 않고 실행(지금 CLI 사용 방식과 같음)')), field(t('effort(생각 세기)'), effort, t('그 모델이 받는 단계만 보입니다'))),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, t('동작')),
       field(t('화면 언어 · Language'), langSel, t('화면과 로컬 모델이 짓는 제목·요약의 언어. 모든 기기에 함께 적용됩니다')),
       h('label.check', enter, t('Enter로 보내기 (Shift+Enter 줄바꿈 · 휴대폰에서는 늘 줄바꿈)')),
@@ -259,11 +271,11 @@ export function switcher() {
     const sess = [...S.sessions.values()].filter((s) => !s.archived || f)
       .filter((s) => !f || (s.title || '').toLowerCase().includes(f) || ((project(s.project) || {}).name || '').toLowerCase().includes(f) || (s.summary || '').toLowerCase().includes(f))
       .sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 40);
-    rows = sess.map((s) => ({ t: s.title || t('새 세션'), p: ((project(s.project) || {}).name || '') + (s.archived ? ' · ' + t('보관됨') : ''), st: runState(s), fn: () => reviveOpen(s.id, A.open), q4: s.backend === 'qwen' }));
+    rows = sess.map((s) => ({ t: s.title || t('새 세션'), p: ((project(s.project) || {}).name || '') + (s.archived ? ' · ' + t('보관됨') : ''), st: runState(s), fn: () => reviveOpen(s.id, A.open), chip: engineChip(s) }));
     for (const p of S.projects) if (!f || p.name.toLowerCase().includes(f)) rows.push({ t: t('새 세션 — {0}', p.name), p: '', ic: 'plus', fn: () => A.newDraft(p.id) });
     idx = 0;
     list.replaceChildren(...rows.map((r, i) => h('div.it' + (i === 0 ? '.on' : ''), { onmousedown: (e) => { e.preventDefault(); pick(i); } },
-      r.ic ? icon(r.ic) : h('span.st-dot.' + r.st), h('span.t', r.t), r.q4 ? h('span.chip.q4', 'Q4') : null, h('span.p', r.p))));
+      r.ic ? icon(r.ic) : h('span.st-dot.' + r.st), h('span.t', r.t), r.chip || null, h('span.p', r.p))));
     if (!rows.length) list.replaceChildren(h('div.empty-s', t('없음')));
   };
   const pick = (i) => { const r = rows[i]; if (!r) return; m.close(); r.fn(); };

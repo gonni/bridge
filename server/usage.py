@@ -128,7 +128,7 @@ def project_usage(pid):
         rows.append({"id": s["id"], "title": s.get("title") or "", "backend": s.get("backend") or "claude",
                      "archived": bool(s.get("archived")), "updated": s.get("updated") or 0,
                      "ctx": u["ctx"] or s.get("ctx_tokens") or 0,
-                     "ctx_window": s.get("ctx_window") or runner.CTX_WIN.get(u["model"]) or 0,
+                     "ctx_window": (runner.public_session(s["id"]) or {}).get("ctx_window") or runner.CTX_WIN.get(u["model"]) or 0,
                      "model": u["model"], "tot": u["tot"], "sub": u["sub"], "found": u["found"]})
     rows.sort(key=lambda r: -(r["updated"] or 0))
     outside = _blank()

@@ -21,7 +21,9 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import i18n
-from . import archive, auth, btw, config, deep, digest, mcpman, persona, preview, files, kofix, gpu2, links, push, qsum, relay, runner, sessref, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, tidy, transcript, usage, window
+from . import decide
+from . import setup as envsetup
+from . import archive, auth, btw, codexuse, config, deep, digest, engines, mcpman, persona, preview, files, kofix, gpu2, links, push, qsum, relay, runner, sessref, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, tidy, transcript, usage, window
 from .runner import HUB, RATE
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -61,6 +63,19 @@ def audit(msg):
             f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
     except Exception:
         pass
+
+
+def setup_watch():
+    """터미널에서 `bridge config set …` 으로 바꾼 환경 설정을 돌고 있는 서버가 따라간다(3초마다 파일 시각만 본다)."""
+    while True:
+        time.sleep(3)
+        try:
+            if config.reload_if_changed():
+                audit("setup reloaded (file changed)")
+                gpu2.reset()
+                HUB.publish({"t": "setup"})
+        except Exception:
+            traceback.print_exc()
 
 
 def human(n):
@@ -488,7 +503,7 @@ class H(BaseHTTPRequestHandler):
             if not s:
                 raise ApiError(404, "세션이 없습니다")
             u = usage.session_usage(s["id"], s.get("cwd"))
-            u["ctx_window"] = s.get("ctx_window") or runner.CTX_WIN.get(u["model"]) or 0
+            u["ctx_window"] = (runner.public_session(s["id"]) or {}).get("ctx_window") or runner.CTX_WIN.get(u["model"]) or 0
             return self.send_json(u)
         if path == "/api/claude-sessions":
             items = transcript.scan_all(limit=int(q.get("limit") or 120))
@@ -537,6 +552,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(self.dir_suggest(q.get("path", "")))
         if path == "/api/gpu2":
             return self.send_json(gpu2.status(force=q.get("force") == "1"))
+        if path == "/api/setup":       # 환경 설정(쓸 모델·보조 모델·GPU) — 열쇠 값은 나가지 않는다
+            return self.send_json(i18n.deep(envsetup.view(), {"why"}))
         if path == "/api/gpu2/log":
             try:
                 txt = gpu2.log(q.get("ref", ""), int(q.get("n") or 200))
@@ -590,6 +607,27 @@ class H(BaseHTTPRequestHandler):
                 store.update_session(sid, unread=False)
                 runner.get_run(sid).publish_sess()
             return self.send_json({"ok": True, "seq": HUB.seq})
+        if path == "/api/usage/rate/refresh":   # Claude 한도를 지금 확인(Haiku 에 한 단어 — runner.probe_rate)
+            ok, why = runner.probe_rate()
+            if not ok:
+                raise ApiError(502, why)
+            return self.send_json({"ok": True, "rate": RATE})
+        if path == "/api/setup":
+            b = self.body()
+            try:
+                changed = envsetup.save(b.get("values") if isinstance(b.get("values"), dict) else None,
+                                        b.get("secrets") if isinstance(b.get("secrets"), dict) else None)
+            except envsetup.Bad as e:
+                raise ApiError(400, str(e))
+            audit("setup %s ip=%s" % (",".join(changed) or "-", self.client_ip()))      # 무엇을 바꿨는지만(값은 남기지 않는다)
+            gpu2.reset()
+            HUB.publish({"t": "setup"})                                                # 열려 있는 화면이 상태를 다시 읽는다
+            return self.send_json(i18n.deep(envsetup.view(), {"why"}))
+        if path == "/api/setup/check":
+            try:
+                return self.send_json(i18n.deep(envsetup.check(str(self.body().get("what") or "")), {"msg"}))
+            except envsetup.Bad as e:
+                raise ApiError(400, str(e))
         if path == "/api/settings":
             b = self.body()
             if "lang" in b and b["lang"] not in ("ko", "en"):
@@ -820,6 +858,7 @@ class H(BaseHTTPRequestHandler):
             "settings": store.settings(),
             "rate": RATE,
             "qwen": qwenuse.summary(),
+            "codex": codexuse.summary(),
             "version": config.VERSION,
             "build": build_id(),
             "has_password": auth.has_password(),
@@ -831,9 +870,13 @@ class H(BaseHTTPRequestHandler):
             "link_domain": config.LINK_DOMAIN,
             "path_strip": config.PATH_STRIP,
             "archive_root": archive.ROOT,
-            "gpu": {"on": bool(config.GPUQ or config.GPU_STATUS), "name": config.GPU_NAME},
-            "models": runner.MODELS,
-            "ctx_windows": runner.CTX_WIN,
+            "gpu": {"on": config.GPU_MODE != "off", "name": config.GPU_NAME, "mode": config.GPU_MODE},
+            "models": engines.claude_models(runner.MODELS),
+            "helper": engines.helper(),
+            "engines": i18n.deep(engines.catalog(), {"why"}),
+            # 모델마다의 맥락 한도: CLI 가 알려 준 값 < 관문이 알려 준 값 < 설정(BRIDGE_QWEN_CTX)
+            "ctx_windows": {**runner.CTX_WIN, **{m: qwenuse.ctx_window(m) for m, _l in config.QWEN_MODELS if qwenuse.ctx_window(m)},
+                            **config.QWEN_CTX},
         }
 
     def sse(self, cid, since):
@@ -969,7 +1012,10 @@ class H(BaseHTTPRequestHandler):
         wt = ""
         if b.get("worktree"):
             wt = re.sub(r"[^A-Za-z0-9._-]", "-", str(b.get("worktree") if b.get("worktree") is not True else "bridge-" + sid[:8]))[:40]
-        s = store.add_session(sid, pid, backend, model=model if backend != "qwen" else "", mode=mode,
+        if not engines.known(backend):
+            backend = "claude"
+        # 기본값에서 물려받은 모델이 이 엔진의 것이 아니면 비운다(= 그 엔진의 기본 모델)
+        s = store.add_session(sid, pid, backend, model=engines.clean_model(backend, model or ""), mode=mode,
                               effort=b.get("effort") or "", title=(b.get("title") or "")[:120], cwd=p["path"], worktree=wt)
         audit("session new %s project=%s backend=%s ip=%s" % (sid, pid, backend, self.client_ip()))
         runner.get_run(sid).publish_sess()
@@ -996,7 +1042,7 @@ class H(BaseHTTPRequestHandler):
             pid = pr["id"]
         title = meta.get("title") or meta.get("first_prompt") or ""
         st = store.settings()
-        s = store.add_session(sid, pid, b.get("backend") or "claude", model="", mode=st.get("default_mode") or "bypassPermissions",
+        s = store.add_session(sid, pid, b.get("backend") if engines.known(b.get("backend")) else "claude", model="", mode=st.get("default_mode") or "bypassPermissions",
                               title=title[:120], cwd=cwd, imported=True)
         store.update_session(sid, updated=meta.get("mtime") or time.time())
         audit("session import %s" % sid)
@@ -1074,20 +1120,30 @@ class H(BaseHTTPRequestHandler):
                             r.relaunch, r.relaunch_why = True, ""
                 except Exception:
                     pass
-            if "model" in b and s.get("backend") != "qwen":
-                upd["model"] = b["model"] or ""
-                try:
-                    r.set_model(b["model"] or "")
-                except Exception:
-                    pass
-            if "effort" in b:
-                upd["effort"] = b["effort"] or ""
-                if r.alive() and r.state == "idle":
-                    r.stop("생각 세기 바꿈 — 다음 메시지에서 다시 시작")
-            if "backend" in b and b["backend"] in ("claude", "qwen") and not s.get("started"):
+            again = ""                # 띄울 때만 들어가는 값이 바뀜 → 쉬고 있으면 바로, 돌고 있으면 턴이 끝난 뒤 내리고 다음 메시지에서 다시 띄움
+            if "backend" in b and engines.known(b["backend"]) and not s.get("started") and b["backend"] != (s.get("backend") or "claude"):
                 upd["backend"] = b["backend"]
-                if b["backend"] == "qwen":
-                    upd["model"] = ""
+                upd["model"] = ""     # 모델 목록이 엔진마다 다르다 — 같은 요청에 model 이 있으면 아래에서 다시 정한다
+            be = upd.get("backend") or s.get("backend") or "claude"
+            if "model" in b:
+                new = engines.clean_model(be, b["model"] or "")
+                if new != (s.get("model") or "") or "backend" in upd:
+                    upd["model"] = new
+                    if engines.kind(be) == "gateway":      # 관문 모델은 환경 변수로 넘긴다
+                        again = "모델 바꿈 — 다음 메시지에서 다시 시작"
+                    else:
+                        try:
+                            r.set_model(new)
+                        except Exception:
+                            pass
+            if "effort" in b and (b["effort"] or "") != (s.get("effort") or ""):
+                upd["effort"] = b["effort"] or ""
+                again = "생각 세기 바꿈 — 다음 메시지에서 다시 시작"
+            if again and r.alive():
+                if r.state == "idle" and not r.unechoed:
+                    r.stop(again)
+                else:
+                    r.relaunch, r.relaunch_why = True, again
             store.update_session(sid, **upd)
             r.publish_sess()
             return self.send_json(runner.public_session(sid))
@@ -1113,6 +1169,17 @@ class H(BaseHTTPRequestHandler):
                 raise ApiError(502, "Qwen4 호출 실패: %s" % e)
             audit("kofix %s found=%s left=%s ip=%s" % (sid, res.get("found"), res.get("left"), self.client_ip()))
             return self.send_json(res)
+        if act == "decide":    # 결정 도우미: 마지막 답 → 정할 것을 객관식으로(server/decide.py, 보조 모델). 대화에는 아무것도 넣지 않는다
+            if runner.activity_of(sid) == "busy":
+                raise ApiError(409, "턴이 도는 중입니다 — 답이 끝난 뒤에 쓸 수 있습니다")
+            try:
+                return self.send_json(decide.make(sid, s.get("cwd"), fresh=bool(self.body().get("fresh"))))
+            except decide.NoAnswer as e:
+                raise ApiError(404, str(e))
+            except config.HelperOff as e:
+                raise ApiError(503, str(e), why="helper_off")
+            except Exception as e:
+                raise ApiError(503, "결정 항목을 만들지 못했습니다(보조 모델): %s" % e)
         if act == "summary":   # 대화 흐름 요약 시작(server/sumup.py, gpu2 Qwen4)
             audit("summary %s ip=%s" % (sid, self.client_ip()))
             return self.send_json({"running": sumup.start(sid, s.get("title") or "")})
@@ -1236,8 +1303,8 @@ class H(BaseHTTPRequestHandler):
     def handoff(self, s, r, b):
         if r.state == "busy" and not b.get("force"):
             raise ApiError(409, "작업 중입니다. 끝나거나 중단한 뒤에 넘기세요")
-        if s.get("backend") == "qwen":
-            raise ApiError(400, "Qwen4 세션은 데스크톱 앱으로 넘길 수 없습니다(터미널 명령을 쓰세요)")
+        if not engines.is_claude(s):
+            raise ApiError(400, "Claude 세션만 데스크톱 앱으로 넘길 수 있습니다(터미널 명령을 쓰세요)")
         if r.alive():
             r.stop("데스크톱으로 넘김")
             for _ in range(40):
@@ -1471,17 +1538,32 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 128
 
 
+def rate_warm():
+    """서버가 뜰 때 Claude 한도 값이 없거나 초기화 시각이 지났으면 한 번 확인한다 — 한도는 Claude 가 응답할 때만 알 수 있어,
+    Bridge 에서 Claude 세션을 아직 안 돌린 Mac(데스크톱 앱·터미널에서만 쓴 경우)은 아래 칸이 비어 있다.
+    Claude 엔진이 켜져 있고 로그인돼 있을 때만, Haiku 에 한 단어를 보낸다. BRIDGE_RATE_PROBE=off 로 끈다."""
+    if config.CLAUDE_OFF or os.environ.get("BRIDGE_RATE_PROBE", "").lower() in ("off", "0", "no", "false"):
+        return
+    time.sleep(8)                       # 로그인 셸 환경(base_env)이 준비될 틈
+    if runner.rate_stale() and engines.claude_login(wait=True):
+        ok, why = runner.probe_rate()
+        print("Claude 한도 확인: %s" % ("됨" if ok else why), flush=True)
+
+
 def main():
     config.ensure_dirs()
     store.load()
     runner.reap_orphans()
     threading.Thread(target=store.flusher, daemon=True).start()
+    threading.Thread(target=setup_watch, daemon=True).start()
     threading.Thread(target=runner.reaper, daemon=True).start()
     threading.Thread(target=runner.base_env, daemon=True).start()   # 로그인 셸 환경을 미리 받아 둠
     threading.Thread(target=runner.refresh_models_if_stale, daemon=True).start()
     threading.Thread(target=gpu2.sampler, daemon=True).start()
     runner.load_rate()
+    threading.Thread(target=rate_warm, daemon=True).start()        # Claude 한도 값이 없거나 지났으면 한 번 확인
     threading.Thread(target=qwenuse.sampler, args=(lambda q: HUB.publish({"t": "qwen", "qwen": q}),), daemon=True).start()
+    threading.Thread(target=codexuse.sampler, args=(lambda c: HUB.publish({"t": "codex", "codex": c}),), daemon=True).start()
     tasksync.PUBLISH = HUB.publish   # 업무 지도: 대화 → Qwen 자동 배치·동기화
     sumup.PUBLISH = HUB.publish      # 대화 흐름 요약(Qwen) 진행
     digest.PUBLISH = HUB.publish     # 오늘의 진행 현황 진행

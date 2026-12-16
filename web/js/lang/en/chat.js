@@ -152,4 +152,5 @@ export default {
   '보냄 · {0} — 끝나면 전달됩니다': 'Sent · {0} — will be delivered when done',
   '보냄 · 지금 하는 일({0})이 끝나는 대로 전달됩니다': 'Sent · will be delivered as soon as the current step ({0}) finishes',
   '중단을 요청했습니다': 'Stop requested',
+  '{0} 가운데 골라 프로젝트 폴더에서 바로 작업합니다.': 'Pick one of {0} and work right in your project folder.',
 };

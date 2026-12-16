@@ -1003,7 +1003,7 @@ def _run(fresh):
     acc = {"calls": 0, "prompt": 0, "completion": 0}
     try:
         if not qwen_ok():
-            raise QwenDown("Qwen4(%s)에 닿지 않습니다" % digest._models_url())
+            raise QwenDown(digest.helper_down())
         scan()
         recs = _humans()
         todo = recs if fresh else _pending(recs)

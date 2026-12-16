@@ -10,6 +10,23 @@
 
 `deploy.env`는 git에 올라가지 않습니다. `deploy.env.example`에서 시작하세요. 고친 뒤에는 `./deploy_mac.sh restart`.
 
+## 화면에서 바꾸는 환경 설정
+
+쓸 모델·보조 모델·GPU는 파일을 고치지 않고 **설정 › 환경 설정**에서 정할 수 있습니다. 아무것도 정하지 않으면 Claude(와, 깔려 있으면
+Codex)만 나옵니다 — 로컬 모델이나 GPU가 없어도 됩니다.
+
+```
+화면(환경 설정) · bridge config   →   자료 폴더의 setup.json   (가장 앞섬, 저장하면 바로 반영)
+deploy.env · 환경 변수            →   설치할 때 정한 값
+아무것도 없음                     →   기본값(Claude만)
+```
+
+- 값 이름은 아래 표의 `BRIDGE_*`와 같습니다. 「엔진과 모델」「GPU」 표의 변수와 `BRIDGE_PUBLIC_URL`·`BRIDGE_LINK_DOMAIN`·`BRIDGE_USD_KRW`가 대상입니다.
+- 열쇠는 `setup.json`이 아니라 따로 둔 파일(권한 600)에 적습니다. 화면에는 끝 네 글자만 보입니다.
+- 터미널에서는 `bridge config`(보기), `bridge config set 이름 값`, `bridge config unset 이름`, `bridge config key qwen|llm`,
+  `bridge config check`(연결 확인). 돌고 있는 서버는 몇 초 안에 따라갑니다.
+- 돌고 있는 세션은 다음에 뜰 때부터 새 값을 씁니다.
+
 ## 서버
 
 | 변수 | 기본값 | 뜻 |
@@ -19,13 +36,13 @@
 | `BRIDGE_DATA` | `~/bridge-data` | 상태·로그인·첨부·기록·실행 폴더 |
 | `BRIDGE_PUBLIC_URL` | *(없음)* | 공개 주소. 로그인 링크와 설정 창에 표시 |
 | `BRIDGE_LOGIN_NAME` | `bridge` | 로그인 창의 숨은 사용자 이름 칸(비밀번호 관리자가 항목을 구분) |
-| `BRIDGE_CLAUDE` | `~/.local/bin/claude` | Claude Code CLI 위치 |
+| `BRIDGE_CLAUDE` | 자동으로 찾음 | Claude Code CLI 위치. `off`면 Claude 엔진을 끔 |
 | `BRIDGE_TMUX_BIN` | 자동으로 찾음 | tmux 위치. 비우면 붙잡이를 분리된 프로세스로 띄움 |
 | `BRIDGE_TMUX` | `bridge`(다른 포트는 `bridge-<포트>`) | tmux 소켓 이름 |
 | `BRIDGE_ARCHIVE` | `~/bridge-archive` | 보관한 세션을 옮기는 곳 |
 | `BRIDGE_LINK_DOMAIN` | *(없음)* | 링크 탭이 기본으로 이 도메인(과 하위 도메인)만 보임. 비우면 모든 주소 |
 | `BRIDGE_PATH_STRIP` | *(없음)* | 업무 지도에서 폴더를 보일 때 떼는 앞부분(예: `/Volumes/Work/`) |
-| `BRIDGE_LANG` | `ko` | 설정 창에서 고르기 전의 기본 화면 언어(`ko` 또는 `en`). 서버 알림·오류 글과 로컬 모델이 화면용으로 쓰는 글의 언어도 정함 |
+| `BRIDGE_LANG` | 시스템 언어 | 설정 창에서 고르기 전의 기본 화면 언어(`ko` 또는 `en`). 서버 알림·오류 글과 로컬 모델이 화면용으로 쓰는 글의 언어도 정함 |
 | `BRIDGE_USAGE_KNOWN_ONLY` | *(없음)* | `1` = 시연·화면 공유용: 5시간 사용처와 개발 서버 목록에 Bridge 프로젝트 폴더만 보임 |
 | `BRIDGE_ENV_FILE` | *(없음)* | `bridge.env` 대신 이 파일에서 설정을 읽음 |
 
@@ -37,14 +54,29 @@
 | `BRIDGE_LABEL` | `io.github.gonni.bridge` | launchd 작업 이름 |
 | `PY` | `/opt/homebrew/bin/python3.13` | launchd 작업이 쓰는 파이썬 |
 
-## 로컬 모델
+## 엔진과 모델
+
+엔진은 세 가지입니다. **Claude**(Claude Code CLI), **관문 모델**(같은 CLI를 내 관문으로 돌림 — Qwen 등), **Codex**(OpenAI Codex CLI).
+지금 무엇을 고를 수 있는지는 `bridge models`로 봅니다.
 
 | 변수 | 기본값 | 뜻 |
 | --- | --- | --- |
-| `BRIDGE_QWEN_BASE_URL` | `http://localhost:4000` | 로컬 세션이 쓰는 Anthropic 형식 관문(`/v1/messages`) |
+| `BRIDGE_CLAUDE_MODELS` | *(없음)* | Claude Code CLI 목록에 없는 모델을 더 등록. `모델 id=화면 이름`을 쉼표로 이음 |
+| `BRIDGE_QWEN` | 주소가 있으면 켬 | 관문 모델 엔진을 `on`/`off`로 직접 정함 |
+| `BRIDGE_QWEN_BASE_URL` | *(없음)* | 관문 모델 세션이 쓰는 Anthropic 형식 관문(`/v1/messages`). 정해야 엔진이 생김 |
 | `BRIDGE_QWEN_KEY` | `~/.config/bridge/local-llm.key` | 관문 API 키가 든 파일 |
-| `BRIDGE_QWEN_MODEL` | `qwen4-35b-a3b` | 관문에 등록한 모델 이름 |
-| `BRIDGE_LLM_URL` | `http://127.0.0.1:8001/v1/chat/completions` | 업무 지도 자동화·요약·한국어 정제가 부르는 OpenAI 형식 주소 |
+| `BRIDGE_QWEN_MODELS` | `qwen4-35b-a3b` | 고를 수 있는 관문 모델. `모델 이름=화면 이름`을 쉼표로 잇고, 맨 앞이 기본. 예전 `BRIDGE_QWEN_MODEL`(하나)도 됨 |
+| `BRIDGE_QWEN_EFFORTS` | *(없음)* | 모델이 받는 effort 단계. `모델=low/high/xhigh, 다른모델=low/medium/high, *=…`. 비우면 `bridge models --probe` 결과 → 이름으로 짐작 순 |
+| `BRIDGE_QWEN_CTX` | *(없음)* | 모델의 맥락 한도(토큰). `모델=262144` 또는 `모델=256K`·`*=131072` 꼴(K·M은 1024배) — 맥락 % 막대의 한도. 관문 모델은 CLI가 한도를 알려 주지 않아 정하지 않으면 %가 100만 토큰 기준으로 나옵니다 |
+| `BRIDGE_QWEN_LABEL` / `BRIDGE_QWEN_WHERE` | `Qwen` / GPU 이름 | 엔진 단추 이름, 어디서 도는지 알리는 말(예: `로컬`, `사내`) |
+| `BRIDGE_CODEX` | PATH의 `codex` → ChatGPT 앱 | Codex CLI 경로. `off`면 Codex 엔진을 끔. 모델·effort 목록은 Codex가 받아 둔 `~/.codex/models_cache.json`에서 읽음 |
+| `BRIDGE_HELPER` | 주소가 있으면 `llm`, 없으면 `off` | 보조 모델(제목·요약·업무 지도·진행 현황)을 무엇으로 할지. `llm` = 아래 주소, `claude` = Claude Code CLI(요금제 한도를 씀), `off` = 쓰지 않음(그 기능만 꺼짐) |
+| `BRIDGE_HELPER_CLAUDE_MODEL` | `haiku` | `claude`일 때 쓸 모델 |
+| `BRIDGE_HELPER_LABEL` | 자동 | 화면에 보일 보조 모델 이름 |
+| `BRIDGE_LLM_URL` | *(없음)* | 보조 모델의 OpenAI 형식 주소(`…/v1/chat/completions`) |
+| `BRIDGE_LLM_MODEL` | 관문 기본 모델 | 그 주소에서 부를 모델 이름 |
+| `BRIDGE_LLM_KEY` | *(없음)* | 그 주소에 쓸 열쇠 파일. 비워도 주소가 관문과 같은 호스트면 관문 열쇠를 씀 |
+| `BRIDGE_LLM_PARALLEL` | *(제한 없음)* | 보조 작업(요약·정제·업무 지도)이 한꺼번에 부르는 최대 수. 열쇠 하나에 동시 호출 한도가 있는 관문에서 씀 |
 | `BRIDGE_TASKS_LLM_URL` / `BRIDGE_TASKS_LLM_MODEL` | `BRIDGE_LLM_URL` / `BRIDGE_QWEN_MODEL` | 업무 지도·요약만 따로 지정 |
 | `BRIDGE_DIGEST_API_MODEL` | `claude-opus-5-5` | 오늘의 진행 현황을 Claude로 분석할 때 먼저 부르는 Messages API 모델. 비우면 API를 쓰지 않음 |
 | `BRIDGE_DIGEST_API_EFFORT` | `medium` | 그 API 호출의 `output_config.effort` |
@@ -52,7 +84,8 @@
 | `BRIDGE_ANT` | PATH의 `ant` | `ant` 명령 경로 |
 | `BRIDGE_DIGEST_CLAUDE_MODEL` | `sonnet` | API가 안 될 때(크레딧 부족·로그인·연결) 넘어가는 `claude -p`의 모델 |
 | `BRIDGE_KOFIX_LLM_URL` / `BRIDGE_KOFIX_LLM_MODEL` | 위와 같음 | 한국어 정제만 따로 지정 |
-| `BRIDGE_QWEN_METRICS` | *(없음)* | 하루 사용량 막대가 읽는 vLLM `/metrics` 주소. 비우면 끔 |
+| `BRIDGE_QWEN_METRICS` | *(없음)* | 하루 사용량 막대가 읽는 vLLM `/metrics` 주소. 비우면 Bridge 가 직접 셉니다 — Bridge 가 부른 호출의 토큰만 세고, 사용액·분당 한도는 게이트웨이(LiteLLM)가 응답 머리글에 실어 주는 값을 읽습니다 |
+| `BRIDGE_RATE_PROBE` | 켬 | 서버가 뜰 때 Claude 한도 값이 없으면 Haiku 에 한 단어를 보내 확인합니다. `off` 면 끔(하단 Claude 칸의 「지금 확인」은 그대로 됩니다) |
 | `BRIDGE_QWEN_PRICE` | `0.14,0.05,1.00` | 「API였다면」 비용 추정 단가(100만 토큰당 USD) — 입력, 캐시 적중 입력, 출력 |
 | `BRIDGE_QWEN_PRICE_BASIS` | 35B급 호스팅 공개가 | 추정값 옆에 보이는 기준 설명 |
 | `BRIDGE_USD_KRW` | `1450` | 원화 환산 환율 |
@@ -61,12 +94,15 @@
 
 | 변수 | 기본값 | 뜻 |
 | --- | --- | --- |
+| `BRIDGE_GPU_MODE` | 아래 값에 따라 자동 | GPU 정보를 얻는 길. `api` = 장비의 JSON API, `ssh` = SSH로 들어가 `nvidia-smi` 읽기, `local` = 이 장비의 `nvidia-smi`, `off` = 끔 |
+| `BRIDGE_GPU_SSH` | *(없음)* | `ssh`일 때 대상(`user@host`, 포트는 `host:2222`). 비밀번호 없이(열쇠로) 들어갈 수 있어야 함. 장비에는 아무것도 깔지 않아도 됨 |
 | `BRIDGE_GPUQ` | *(없음)* | 작업 줄 API 주소([gpu-api.ko.md](gpu-api.ko.md)) |
 | `BRIDGE_GPU_STATUS` | *(없음)* | 장비 상태 API 주소 |
 | `BRIDGE_GPU_NAME` | `GPU` | 화면에 보일 GPU 서버 이름 |
 | `BRIDGE_GPU_DASH_URL` | *(없음)* | 더 자세한 바깥 대시보드 링크(선택) |
 
-두 주소가 모두 비어 있으면 GPU 탭과 사이드바의 한 줄 상태를 숨깁니다.
+아무것도 정하지 않으면 GPU 탭과 상태 표시줄의 GPU 칸을 숨깁니다. `ssh`·`local`이나 상태 API만 쓸 때는 장비 상태(사용률·VRAM·전력·GPU를
+쓰는 프로세스)만 보이고, 작업 줄(실행·대기·승인)은 작업 줄 API가 있을 때만 보입니다.
 
 ## MCP 서버
 
@@ -99,6 +135,7 @@
 ```
 ~/bridge-data/                 (권한 700)
   state.json                   프로젝트·세션·설정
+  setup.json                   화면에서 정한 환경 설정(600) — 열쇠는 들어 있지 않음
   auth.json  tokens.json       비밀번호 해시(scrypt), 로그인 토큰
   uploads/<세션>/              첨부 파일
   runs/<세션>.<시각>/          살아 있는 CLI 프로세스의 붙잡이 ⇄ 서버 파일(in.jsonl, out.jsonl, pid.json, rc)
@@ -106,6 +143,8 @@
   btw/  summaries/  kofix/     곁 대화, 흐름 요약, 정제 결과
   qwen_usage.json  rate.json   로컬 모델 하루 사용량, 마지막으로 본 Claude 요금제 한도
   models.json  ctx_windows.json  CLI에서 받은 모델 목록, 모델별 맥락 크기
+  efforts.json                 `bridge models --probe`가 확인한 관문 모델별 effort 단계
+  codex/<세션>.json            Codex 세션이 이어 갈 스레드 번호
   mcp_presets.json  mcp_checks.json  바로 붙일 MCP 서버 목록(선택), 마지막 연결 시험 결과(열쇠 없음)
   push/                        앱 푸시 VAPID 열쇠·구독 기기(600)
   filelinks.json               다른 기기로 보낸 파일 링크(600, 기간이 지나면 지움)

@@ -2,6 +2,10 @@
 
 **English** · [한국어](gpu-api.ko.md)
 
+> You do not have to build an API. Pick "Read nvidia-smi over SSH" under **Environment › GPU status** and Bridge shows
+> utilisation, VRAM, power and the processes using the GPU with nothing installed on the box. The APIs in this document
+> are for when you also want the job queue (running, waiting, approval) and finer detail.
+
 Bridge does not manage GPUs itself. It reads two small JSON APIs on your GPU machine and draws the panel from them:
 
 | Setting | API | Used for |

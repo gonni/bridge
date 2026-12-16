@@ -20,7 +20,7 @@ import time
 import traceback
 from collections import deque
 
-from . import config, saferm, store, tasksync, transcript
+from . import codexuse, config, engines, qwenuse, saferm, store, tasksync, transcript
 from . import i18n
 
 _NO_TR = {"d", "msg", "blk", "think", "partial_clear", "sess", "state", "hello", "qwen", "rate", "models", "commands", "init"}
@@ -108,6 +108,72 @@ def save_rate():
     except Exception:
         pass
 
+
+def set_rate(info):
+    """Claude Code 가 알려 준 한도(rate_limit_info) → RATE. 5시간·7일 창이 들어 있을 때만 True."""
+    win = (info or {}).get("unifiedWindows") or {}
+    if not (win.get("five_hour") or win.get("seven_day")):
+        return False
+    RATE["five_hour"] = win.get("five_hour")
+    RATE["seven_day"] = win.get("seven_day")
+    RATE["ts"] = time.time()
+    save_rate()
+    HUB.publish({"t": "rate", "rate": RATE})
+    return True
+
+
+def rate_stale(now=None):
+    """한도 값이 없거나, 알고 있는 창이 모두 초기화 시각을 지났나(= 지금 값이 아님)."""
+    now = now or time.time()
+    wins = [w for w in (RATE.get("five_hour"), RATE.get("seven_day")) if w]
+    return not wins or all((w.get("resetsAt") or 0) <= now for w in wins)
+
+
+_rate_probe = threading.Lock()
+
+
+def probe_rate(timeout=60):
+    """Claude 한도를 지금 확인한다 — 가장 싼 모델(Haiku)에 한 단어를 보내고, 응답에 딸려 오는 한도 값만 읽는다.
+    한도는 Claude 가 응답할 때만 알 수 있어, Bridge 에서 Claude 를 아직 안 쓴 Mac(데스크톱 앱·터미널에서만 쓴 경우)은 칸이 비어 있다.
+    도구 없음 · 대화 기록 안 남김. 돌려주는 것: (됐나, 못 했을 때 까닭)"""
+    if not os.path.isfile(config.CLAUDE_BIN):
+        return False, "Claude Code CLI를 찾지 못했습니다: %s" % (config.CLAUDE_BIN or "claude")
+    if not _rate_probe.acquire(blocking=False):
+        return False, "이미 확인하는 중입니다"
+    try:
+        args = [config.CLAUDE_BIN, "-p", "hi", "--model", "haiku", "--tools", "", "--no-session-persistence",
+                "--output-format", "stream-json", "--verbose", "--system-prompt", "Reply with one word."]
+        try:
+            p = subprocess.Popen(args, cwd=config.DATA, env=backend_env("claude"), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            return False, "Claude Code CLI 실행 실패: %s" % e
+        timer = threading.Timer(timeout, lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))
+        timer.start()
+        ok, why = False, ""
+        try:
+            for line in p.stdout:
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                if o.get("type") == "rate_limit_event":
+                    ok = set_rate(o.get("rate_limit_info")) or ok
+                elif o.get("type") == "result" and o.get("is_error"):
+                    why = str(o.get("result") or "")[:300]
+        finally:
+            timer.cancel()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        return ok, "" if ok else (why or "Claude 가 한도 값을 알려 주지 않았습니다(구독 계정이 아니면 값이 없습니다)")
+    finally:
+        _rate_probe.release()
+
 # ---------------------------------------------------------------- 모델 목록
 # 고르기 칸은 CLI가 initialize 응답으로 알려 주는 목록을 그대로 쓴다(이름·판 번호·설명·지원 effort 단계).
 # CLI가 올라가면 목록도 따라 바뀐다 — 세션이 뜰 때마다 갱신하고, 서버가 뜰 때 오래됐으면 CLI를 잠깐 띄워 받아 둔다.
@@ -138,7 +204,7 @@ def set_models(lst, publish=True, save=True):
         except OSError:
             pass
     if changed and publish:
-        HUB.publish({"t": "models", "models": MODELS})
+        HUB.publish({"t": "models", "models": engines.claude_models(MODELS)})
 
 
 def load_models():
@@ -202,8 +268,8 @@ def probe_models(timeout=45):
 # Qwen4 effort: CLI는 --effort를 output_config.effort로 보내고 LiteLLM이 reasoning_effort로 바꿔 vLLM에 넘긴다.
 # Qwen4가 받는 값은 low · high · xhigh(그 밖에 off — CLI로는 보낼 수 없음), 기본 high. medium은 400 오류로 턴이 깨지고
 # max는 LiteLLM이 high로 낮춘다(12-07 실측) → 기본값 설정에서 물려받은 값도 가까운 단계로 바꿔 보낸다.
-QWEN_EFFORT = {"low": "low", "medium": "high", "high": "high", "xhigh": "xhigh", "max": "xhigh",
-               "deep": "xhigh", "ultra": "xhigh"}   # 심층·울트라 = xhigh + 검토(·갈래) — server/deep.py
+# → 모델마다 되는 단계는 engines.gateway_efforts(설정 · 관문에 물어 본 결과 · 예비 값), 바꾸기는 engines.cli_effort 가 맡는다.
+# 심층·울트라 = 그 모델의 가장 높은 단계 + 검토(·갈래) — server/deep.py
 # 「검토만」(읽기 전용) 권한 방식 — Bridge가 만든 방식(12-09 사용자 「검토만 하라는 질문에도 코딩을 같이 한다 … plan 같은 것」).
 # CLI에는 dontAsk(묻지 않고 거절)로 띄우고, 편집 도구는 거부 목록으로 한 겹 더 막는다(프로젝트 설정의 허용 규칙보다 거부가 앞섬).
 # 읽기·검색·읽기 전용 명령은 그대로 된다. 거부 목록·덧붙인 지시는 띄울 때만 들어가므로 이 방식으로/에서 바꾸면 다시 띄운다.
@@ -257,6 +323,11 @@ def learn_ctx_window(model, n):
         pass
 
 
+def gateway_ctx_window(model):
+    """관문 모델의 맥락 한도: 설정(BRIDGE_QWEN_CTX) → 관문이 알려 준 값(/v1/models 의 max_input_tokens) → 모름(0)."""
+    return config.QWEN_CTX.get(model or "") or config.QWEN_CTX.get("*") or qwenuse.ctx_window(model) or 0
+
+
 def refresh_models_if_stale(max_age=6 * 3600):
     load_ctx_windows()
     age = load_models()
@@ -304,7 +375,7 @@ def base_env():
     return dict(env)
 
 
-def backend_env(backend):
+def backend_env(backend, model=None):
     env = base_env()
     # 데스크톱 앱이 켜 주는 것과 같은 기능 스위치
     env["CLAUDE_CODE_ENABLE_ASK_USER_QUESTION_TOOL"] = "true"
@@ -312,11 +383,8 @@ def backend_env(backend):
     env["CLAUDE_CODE_EAGER_FLUSH"] = "1"
     env["BRIDGE_SESSION"] = "1"
     if backend == "qwen":
-        try:
-            key = open(config.QWEN_KEY_FILE).read().strip()
-        except OSError:
-            key = ""
-        m = config.QWEN_MODEL
+        key = config.read_key(config.QWEN_KEY_FILE)
+        m = engines.model_for({"backend": "qwen", "model": model or ""})     # 관문에 등록한 모델 가운데 이 세션이 고른 것
         env.update({
             "ANTHROPIC_BASE_URL": config.QWEN_BASE_URL,
             "ANTHROPIC_AUTH_TOKEN": key,
@@ -336,6 +404,7 @@ def backend_env(backend):
 # → claude 를 서버의 자식(파이프)이 아니라 tmux 세션 안의 server/holder.py 가 붙잡고, 서버와는 파일(in/out.jsonl)로 주고받는다.
 
 HOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "holder.py")
+CODEX_SHIM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "codexshim.py")
 
 
 def _pid_alive(pid):
@@ -430,7 +499,7 @@ class Held:
             self._fd = None
 
 
-def launch_holder(sid, args, cwd, env, errlog):
+def launch_holder(sid, args, cwd, env, errlog, what="Claude Code"):
     """실행 폴더를 만들고 tmux 세션(없으면 분리된 프로세스) 안에 붙잡이를 띄운 뒤 claude pid 가 나올 때까지 기다린다."""
     stamp = time.strftime("%Y%m%d-%H%M%S") + "-%03d" % (int(time.time() * 1000) % 1000)
     rundir = os.path.join(config.RUNS, "%s.%s" % (sid, stamp))
@@ -460,7 +529,7 @@ def launch_holder(sid, args, cwd, env, errlog):
         why = open(os.path.join(rundir, "holder.log")).read().strip().splitlines()[-1]
     except (OSError, IndexError):
         why = "15초 안에 시작하지 못함"
-    raise RuntimeError("Claude Code 를 띄우지 못했습니다: %s" % why)
+    raise RuntimeError("%s 를 띄우지 못했습니다: %s" % (what, why))
 
 
 # ---------------------------------------------------------------- 실행 하나
@@ -474,6 +543,7 @@ class Run:
         self.pending = {}               # 권한·질문 요청 id → 정보
         self.partial = {}               # (mid, idx) → {"type","text","name","n"}
         self.cur_mid = None
+        self.cur_model = ""             # 지금 받고 있는 응답의 모델(message_start)
         self.unechoed = 0
         self.turn_active = False
         self.turn_started = 0.0
@@ -551,33 +621,43 @@ class Run:
             raise RuntimeError("작업 폴더가 없습니다: %s" % cwd)
         updir = os.path.join(config.DATA, "uploads", self.sid)
         os.makedirs(updir, exist_ok=True)
-        args = [config.CLAUDE_BIN, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                "--verbose", "--include-partial-messages", "--replay-user-messages",
-                "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions",
-                "--permission-mode", cli_mode(s.get("mode")),
-                "--add-dir", updir]
-        if s.get("mode") == READONLY:
-            args += ["--disallowedTools", *READONLY_DENY, "--append-system-prompt", READONLY_SYS]
         self.relaunch = False
         self.relaunch_why = ""
         self.started_at = time.time()
-        has_tx = bool(transcript.find(self.sid, cwd))
-        if s.get("started") or has_tx:
-            args += ["--resume", self.sid]
+        eff = engines.cli_effort(s)         # 그 모델이 받는 단계로(없는 단계는 가까운 것, Bridge가 만든 심층·울트라는 가장 높은 단계)
+        if engines.kind(s.get("backend")) == "codex":
+            # Codex CLI 는 붙잡이 안에서 server/codexshim.py 가 대신 돌린다 — Claude Code 와 같은 줄 형식으로 주고받는다
+            ok, why = engines.codex_ready()
+            if not ok:
+                raise RuntimeError(why)
+            args = [sys.executable, "-I", CODEX_SHIM, "--sid", self.sid, "--codex", config.CODEX_BIN,
+                    "--state", os.path.join(config.DATA, "codex", self.sid + ".json"),
+                    "--projects", config.CLAUDE_PROJECTS, "--mode", s.get("mode") or "bypassPermissions",
+                    "--add-dir", updir]
+            if s.get("model"):
+                args += ["--model", s["model"]]
+            if eff:
+                args += ["--effort", eff]
         else:
-            args += ["--session-id", self.sid]
-            if s.get("worktree"):
-                args += ["--worktree", s["worktree"]]
-        if s.get("backend") != "qwen" and s.get("model"):
-            args += ["--model", s["model"]]
-        eff = s.get("effort") or ""
-        if s.get("backend") == "qwen":
-            eff = QWEN_EFFORT.get(eff, "")
-        elif eff in ("deep", "ultra"):      # Qwen 전용 단계 — Claude에는 보내지 않음
-            eff = ""
-        if eff:
-            args += ["--effort", eff]
-        env = backend_env(s.get("backend"))
+            args = [config.CLAUDE_BIN, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                    "--verbose", "--include-partial-messages", "--replay-user-messages",
+                    "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions",
+                    "--permission-mode", cli_mode(s.get("mode")),
+                    "--add-dir", updir]
+            if s.get("mode") == READONLY:
+                args += ["--disallowedTools", *READONLY_DENY, "--append-system-prompt", READONLY_SYS]
+            has_tx = bool(transcript.find(self.sid, cwd))
+            if s.get("started") or has_tx:
+                args += ["--resume", self.sid]
+            else:
+                args += ["--session-id", self.sid]
+                if s.get("worktree"):
+                    args += ["--worktree", s["worktree"]]
+            if engines.is_claude(s) and s.get("model"):
+                args += ["--model", s["model"]]
+            if eff:
+                args += ["--effort", eff]
+        env = backend_env(s.get("backend"), s.get("model"))
         logf = os.path.join(config.DATA, "logs", "sessions")
         os.makedirs(logf, exist_ok=True)
         self.err_tail.clear()
@@ -589,10 +669,11 @@ class Run:
         self.turn_active = False
         self.run_cost = 0.0
         self.state = "starting"
-        self.activity = "Claude Code 시작 중"
+        codex = engines.kind(s.get("backend")) == "codex"
+        self.activity = "Codex 시작 중" if codex else "Claude Code 시작 중"
         errlog = os.path.join(logf, self.sid + ".log")
         try:
-            self.proc = launch_holder(self.sid, args, cwd, env, errlog)
+            self.proc = launch_holder(self.sid, args, cwd, env, errlog, "Codex" if codex else "Claude Code")
         except Exception:
             self.state = "error"
             self.activity = ""
@@ -721,7 +802,27 @@ class Run:
         self._write({"type": "control_request", "request_id": rid, "request": req})
         return rid
 
+    def _effort_stale(self):
+        """떠 있는 관문 세션의 CLI 가 지금 정해지는 값과 다른 effort 로 떠 있나 — 모델이 받는 단계를 새로 알게 됐을 때
+        (bridge models --probe · 설정 변경). 그대로 두면 안 받는 단계를 계속 보내 답마다 400 으로 깨진다."""
+        try:
+            s = store.session(self.sid) or {}
+            if engines.kind(s.get("backend")) != "gateway":
+                return False
+            args = (getattr(self.proc, "spec", None) or {}).get("args") or []
+            if not args:
+                return False
+            cur = args[args.index("--effort") + 1] if "--effort" in args else ""
+            return cur != engines.cli_effort(s)
+        except Exception:
+            return False
+
     def send_user(self, content):
+        if self.alive() and self.state == "idle" and not self.unechoed and self._effort_stale():
+            self.stop("생각 세기 설정이 바뀜 — 새 설정으로 다시 시작")
+            t0 = time.time()
+            while self.alive() and time.time() - t0 < 12:
+                time.sleep(0.1)
         if not self.alive():
             self.start()
         self._write({"type": "user", "message": {"role": "user", "content": content},
@@ -731,7 +832,7 @@ class Run:
             self.turn_started = time.time()
         self.state = "busy"
         self.last_activity = time.time()
-        if not self.activity or self.activity.startswith("Claude Code 시작"):
+        if not self.activity or self.activity.startswith(("Claude Code 시작", "Codex 시작")):
             self.activity = "요청 보냄"
         self.publish_sess()
 
@@ -914,6 +1015,8 @@ class Run:
                 s = store.session(self.sid)
                 if s and o.get("cwd") and o.get("cwd") != s.get("cwd"):
                     store.update_session(self.sid, cwd=o["cwd"])
+                if s and o.get("codex_thread") and o.get("codex_thread") != s.get("codex_thread"):
+                    store.update_session(self.sid, codex_thread=o["codex_thread"])
                 if self.state == "starting":
                     self.state = "busy" if self.unechoed else "idle"
                     self.activity = "" if self.state == "idle" else self.activity
@@ -995,20 +1098,15 @@ class Run:
                 self.commands = [{"name": c.get("name"), "description": (c.get("description") or "")[:200],
                                   "hint": c.get("argumentHint") or ""} for c in body.get("commands") or []]
                 self._pub({"t": "commands", "sid": self.sid, "commands": self.commands}, self.sid)
-                if (store.session(self.sid) or {}).get("backend") != "qwen" and body.get("models"):
+                if engines.is_claude(store.session(self.sid)) and body.get("models"):
                     set_models(body["models"])
             if r.get("subtype") == "error":
                 self._pub({"t": "note", "sid": self.sid, "level": "warn",
                              "text": "제어 요청 실패: %s" % r.get("error")}, self.sid)
             return
         if t == "rate_limit_event":
-            info = o.get("rate_limit_info") or {}
-            win = info.get("unifiedWindows") or {}
-            RATE["five_hour"] = win.get("five_hour")
-            RATE["seven_day"] = win.get("seven_day")
-            RATE["ts"] = time.time()
-            save_rate()
-            self._pub({"t": "rate", "rate": RATE})
+            if not self.silent:         # 다시 붙으며 다시 읽는 옛 값으로 덮지 않는다
+                set_rate(o.get("rate_limit_info"))
             return
 
     @staticmethod
@@ -1031,6 +1129,21 @@ class Run:
         if model:
             self.model_now = model
 
+    def _note_final_usage(self, u, ptu):
+        """응답 끝(message_delta)의 usage. 관문(LiteLLM → vLLM)은 입력 토큰 수를 응답 맨 앞이 아니라 여기에만 싣는다 —
+        앞쪽 값(assistant 줄의 usage)은 0 이라 그것만 읽으면 맥락 크기가 비어 보인다(12-16 사내 게이트웨이 실측)."""
+        if self.silent:                 # 다시 붙으며 다시 읽는 줄은 이미 셌다
+            return
+        cached = (u.get("cache_read_input_tokens") or 0)
+        ctx = (u.get("input_tokens") or 0) + cached + (u.get("cache_creation_input_tokens") or 0)
+        model = self.cur_model or self.model_now
+        s = store.session(self.sid) or {}
+        if engines.kind(s.get("backend")) == "gateway":
+            qwenuse.note(model or engines.model_for(s), ctx, u.get("output_tokens") or 0, cached)
+        if ctx and not ptu and ctx != s.get("ctx_tokens"):
+            store.update_session(self.sid, ctx_tokens=ctx, **({"ctx_model": model} if model else {}))
+            self.publish_sess(quiet=True)
+
     def _drop_partial(self, mid, m):
         if not mid or not m:
             return
@@ -1047,6 +1160,10 @@ class Run:
         ptu = o.get("parent_tool_use_id")
         if et == "message_start":
             self.cur_mid = (ev.get("message") or {}).get("id")
+            self.cur_model = (ev.get("message") or {}).get("model") or ""
+            return
+        if et == "message_delta":
+            self._note_final_usage(ev.get("usage") or {}, ptu)
             return
         mid = self.cur_mid
         if et == "content_block_start":
@@ -1160,17 +1277,25 @@ class Run:
         self.run_cost = cost
         s = store.session(self.sid) or {}
         upd = {"turns": (s.get("turns") or 0) + 1, "updated": time.time()}
-        if s.get("backend") != "qwen":
+        if engines.is_claude(s):       # 관문 모델·Codex 는 CLI 가 셈한 값이 실제 요금이 아니다
             upd["cost"] = round((s.get("cost") or 0.0) + add, 6)
         # 맥락 한도: CLI가 결과의 modelUsage에 모델마다 contextWindow를 알려 준다(Opus 5.5 = 1M 등)
         mu = o.get("modelUsage") or {}
-        for k, v in mu.items():
-            if isinstance(v, dict) and v.get("contextWindow"):
-                learn_ctx_window(k, v["contextWindow"])
+        gateway = engines.kind(s.get("backend")) == "gateway"
+        if engines.kind(s.get("backend")) == "codex" and not self.silent:
+            codexuse.poke()             # Codex 가 방금 제 기록에 한도 값을 적었다 — 아래 상태 줄을 바로 고친다
         main = mu.get(self.model_now) or (max(mu.values(), key=lambda v: v.get("inputTokens", 0) + v.get("cacheReadInputTokens", 0))
                                            if mu else None)
-        if isinstance(main, dict) and main.get("contextWindow"):
-            upd["ctx_window"] = int(main["contextWindow"])
+        if gateway:
+            # 관문 모델은 CLI 가 한도를 모른다(모르는 모델에는 100만을 적어 준다 — 그대로 쓰면 맥락 %가 실제보다 훨씬 낮다).
+            # 설정(BRIDGE_QWEN_CTX, *= 가능) → 관문이 알려 준 입력 한도 순으로 채우고, 둘 다 없으면 한도 없이 토큰 수만 보인다.
+            upd["ctx_window"] = gateway_ctx_window(self.model_now or engines.model_for(s))
+        else:
+            for k, v in mu.items():
+                if isinstance(v, dict) and v.get("contextWindow"):
+                    learn_ctx_window(k, v["contextWindow"])
+            if isinstance(main, dict) and main.get("contextWindow"):
+                upd["ctx_window"] = int(main["contextWindow"])
         if not self.silent:             # 다시 붙으며 다시 읽는 결과는 이미 셌다
             if not HUB.watching(self.sid):
                 upd["unread"] = True
@@ -1179,7 +1304,7 @@ class Run:
         is_err = bool(o.get("is_error")) or (o.get("subtype") not in (None, "success"))
         self._pub({"t": "result", "sid": self.sid, "is_error": is_err, "subtype": o.get("subtype"),
                      "result": (o.get("result") or "")[:4000] if is_err else "",
-                     "duration_ms": o.get("duration_ms"), "cost": add if s.get("backend") != "qwen" else None,
+                     "duration_ms": o.get("duration_ms"), "cost": add if engines.is_claude(s) else None,
                      "usage": o.get("usage"), "num_turns": o.get("num_turns"),
                      "denials": o.get("permission_denials") or []}, self.sid)
         if self.unechoed > 0:
@@ -1265,6 +1390,8 @@ def public_session(sid):
     if not s:
         return None
     d = dict(s)
+    if engines.kind(s.get("backend")) == "gateway":
+        d["ctx_window"] = gateway_ctx_window(engines.model_for(s))
     r = RUNS.get(sid)
     if r:
         d["run"] = r.summary()

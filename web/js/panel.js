@@ -875,7 +875,7 @@ function jobGpuLabel(j) {
 function renderGpu() {
   const g = S.gpu;
   if (!g) { bodyEl.replaceChildren(h('div.empty-s', h('span.spin'), ' ' + t('{0} 상태를 읽는 중…', S.gpuName))); A.refreshGpu(); return; }
-  if (g.on === false) { bodyEl.replaceChildren(h('div.empty-s', t('GPU 서버가 설정되지 않았습니다. 서버 환경 변수 BRIDGE_GPUQ · BRIDGE_GPU_STATUS 를 정하면 이 칸에 GPU 상태와 작업 줄이 보입니다.'))); return; }
+  if (g.on === false) { bodyEl.replaceChildren(h('div.empty-s', t('GPU가 설정되지 않았습니다. 설정 › 환경 설정에서 GPU 정보를 얻는 길(SSH · API)을 정하면 이 칸에 상태가 보입니다.'))); return; }
   const v = g.verdict || {};
   const now = g.server_now || g.ts;
   const q4 = (g.residents || {}).qwen4;
@@ -933,16 +933,18 @@ function renderGpu() {
 
   // 줄 밖 프로세스
   if ((g.outside || []).length) {
-    kids.push(h('div.sect-h', icon('alert'), t('줄 밖에서 GPU를 쓰는 프로세스')));
+    kids.push(h('div.sect-h', icon('alert'), g.queue === false ? t('GPU를 쓰는 프로세스') : t('줄 밖에서 GPU를 쓰는 프로세스')));
     kids.push(h('div.jobs', g.outside.map((o) => h('div.job', h('div.top', h('b', o.name || o.cmd || String(o.pid || '')), h('span.chip.warn', 'GPU' + (o.gpu != null ? o.gpu : '?')), o.vram != null ? h('span.faint', `${Number(o.vram).toFixed(1)}GB`) : null)))));
   }
 
-  // 돌고 있는 작업
-  kids.push(h('div.sect-h', icon('zap'), t('실행 중'), h('span.chip', (g.running || []).length)));
-  kids.push((g.running || []).length ? h('div.jobs', g.running.map((j) => jobEl(j, 'run'))) : h('div.empty-s', t('돌고 있는 작업이 없습니다')));
-  // 줄
-  kids.push(h('div.sect-h', icon('clock'), t('대기 줄'), h('span.chip', (g.queued || []).length)));
-  kids.push((g.queued || []).length ? h('div.jobs', g.queued.map((j, i) => jobEl(j, 'q', i + 1))) : h('div.empty-s', t('기다리는 작업이 없습니다')));
+  if (g.queue !== false) {       // 작업 줄(스케줄러)이 있을 때만 — SSH · 상태 API만 쓰면 장비 상태만 보인다
+    // 돌고 있는 작업
+    kids.push(h('div.sect-h', icon('zap'), t('실행 중'), h('span.chip', (g.running || []).length)));
+    kids.push((g.running || []).length ? h('div.jobs', g.running.map((j) => jobEl(j, 'run'))) : h('div.empty-s', t('돌고 있는 작업이 없습니다')));
+    // 줄
+    kids.push(h('div.sect-h', icon('clock'), t('대기 줄'), h('span.chip', (g.queued || []).length)));
+    kids.push((g.queued || []).length ? h('div.jobs', g.queued.map((j, i) => jobEl(j, 'q', i + 1))) : h('div.empty-s', t('기다리는 작업이 없습니다')));
+  }
 
   // 시간 띠(최근 1시간)
   kids.push(h('div.sect-h', icon('list'), t('최근 1시간')));
@@ -1005,7 +1007,8 @@ function timeline(g, now) {
     if (end < t0) continue;
     (lanes[ln] = lanes[ln] || []).push({ j, s: Math.max(start, t0), e: end });
   }
-  const names = ['GPU0', 'GPU1', 'CPU'];
+  const idx = [...new Set([...(g.hw || []).map((x) => x.index), ...Object.keys(g.gpus || {})].map(String))].sort((a, b) => a - b);
+  const names = [...(idx.length ? idx.map((i) => 'GPU' + i) : ['GPU0', 'GPU1']), 'CPU'];      // 장비에 있는 GPU 수만큼
   // 뒤 바탕 = 사용률(10초마다, 작업 줄 밖 Qwen4·ComfyUI 부하 포함), 앞 막대 = 작업 줄 작업
   const hist = (g.hist || []).filter((x) => x[0] >= t0);
   // 「기록 N분째」는 가장 오래된 기록 시각으로 판단 — 표본 개수(360개 미만)로 보면 359↔360개를 오가며

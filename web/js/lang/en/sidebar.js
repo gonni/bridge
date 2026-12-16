@@ -93,4 +93,5 @@ export default {
   '세션 지우기': 'Remove session',
   '이 세션을 Bridge 목록에서 지웁니다(메모·요약 연결도 사라짐).\nClaude 대화 기록 파일은 남아 있어 「가져오기」로 다시 불러올 수 있습니다.\n\n나중에 다시 볼 수도 있다면 「보관 영역으로」가 낫습니다 — 목록에서만 물러나고 찾기로 언제든 되돌릴 수 있습니다.': 'Removes this session from the Bridge list (its note and summary links are lost too).\nThe Claude history file remains, so you can bring it back with "Import".\n\nIf you might want it later, "Archive" is better — it only leaves the list and can be restored any time via search.',
   '옮길 프로젝트': 'Move to project',
+  '{0} 세션': '{0} session',
 };

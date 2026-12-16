@@ -2,11 +2,12 @@
 import { h, icon, api, ago, clock, dur, tok, toast, toastErr, confirmDlg, promptDlg, lightbox, uuid, LS, $, U } from './util.js';
 import { renderMd, setMd, splitAttachments } from './markdown.js';
 import { toolCard, partialTool, thinkingEl, setCwd, rel, lineDiff, diffView } from './blocks.js';
-import { S, on, emit, watch, runState, project } from './state.js';
-import { Composer, dropZone, modeLabel, modelShort, modelLabel, CONTINUE_TEXT } from './composer.js';
+import { S, on, emit, watch, runState, project, engine, engineKind, engineModel, engineName, engineChip, cleanModel } from './state.js';
+import { Composer, dropZone, modeLabel, modelShort, modelLabel, engineModelLabel, CONTINUE_TEXT } from './composer.js';
 import { sessMenu, markCurrent } from './sidebar.js';
 import { ctxMeter, sessionUsage } from './usage.js';
 import { openSummary } from './sumup.js';
+import { openDecide } from './decide.js';
 import { sessionChip } from './tasks.js';
 import { t, tn, L } from './i18n.js';
 
@@ -171,7 +172,7 @@ export function showHome() {
   const busy = [...S.sessions.values()].filter((s) => ['busy', 'ask'].includes(runState(s)));
   bodyEl.replaceChildren(h('div.empty', { style: { position: 'absolute', inset: '0' } }, h('div.empty-card',
     h('h2', t('무엇을 할까요?')),
-    h('p.lead', busy.length ? tn(busy.length, '지금 {0}개 세션이 작업 중입니다.', '{0} session is working right now.', '{0} sessions are working right now.') : t('Claude Code나 {0} Qwen4로 프로젝트 폴더에서 바로 작업합니다.', S.where)),
+    h('p.lead', busy.length ? tn(busy.length, '지금 {0}개 세션이 작업 중입니다.', '{0} session is working right now.', '{0} sessions are working right now.') : t('{0} 가운데 골라 프로젝트 폴더에서 바로 작업합니다.', (S.engines || []).filter((e) => e.ok !== false).map((e) => e.label).join(' · ') || 'Claude')),
     h('div.qa-grid',
       qa('plus', t('새 세션'), S.projects.length ? t('프로젝트를 골라 대화를 시작') : t('먼저 프로젝트 폴더를 추가하세요'), (e) => S.projects.length ? A.pickProject(e) : A.newProject()),
       qa('folder', t('프로젝트 추가'), t('Mac의 작업 폴더를 묶음으로 등록'), () => A.newProject()),
@@ -179,13 +180,14 @@ export function showHome() {
       qa('list', t('오늘의 진행 현황'), t('세션마다 어디까지 왔고 내가 무엇을 정해야 하는지'), () => A.openDigest()),
       qa('plug', t('MCP 서버'), t('세션에 붙는 바깥 도구 — 등록·연결 시험·도구 목록'), () => A.openMcp()),
       qa('map', t('업무 지도'), t('업무 그래프 · 대화 연결 · Qwen 자동 동기화'), () => A.openTasks(null)),
-      qa('gpu', t('{0} 작업 줄', S.gpuName), t('GPU 상태와 줄 선 작업 보기'), () => A.openPanel('gpu')),
+      S.gpuOn ? qa('gpu', t('{0} 상태', S.gpuName), t('GPU 사용률과 돌고 있는 작업 보기'), () => A.openPanel('gpu'))
+        : qa('gear', t('환경 설정'), t('쓸 모델 · 보조 모델 · GPU 등록'), () => A.envSetup()),
       qa('term', t('터미널'), t('프로젝트 폴더에서 셸 열기'), (e) => S.projects.length ? A.pickProject(e, (pid) => A.openTerminal(pid)) : A.newProject())),
     recent.length ? h('div.recent-list', h('h3', t('최근 세션')),
       recent.map((s) => h('div.sess', { onclick: () => A.open(s.id) },
         h('span.st', h('span.st-dot.' + runState(s))),
         h('div.body', h('div.t', s.title || t('새 세션')),
-          h('div.sub', s.backend === 'qwen' ? h('span.chip.q4', 'Q4') : null, h('span.ell', (project(s.project) || {}).name || ''), h('span.faint', { style: { marginLeft: 'auto' } }, ago(s.updated))))))) : null)));
+          h('div.sub', engineChip(s), h('span.ell', (project(s.project) || {}).name || ''), h('span.faint', { style: { marginLeft: 'auto' } }, ago(s.updated))))))) : null)));
 }
 
 // ======================================================================== 새 세션 초안
@@ -203,7 +205,7 @@ export function openDraft(pid, opts = {}) {
     effort: d.effort || st.default_effort || '',
     worktree: false,
   };
-  if (S.draft.backend === 'qwen') S.draft.model = '';
+  S.draft.model = cleanModel(S.draft.backend, S.draft.model);   // 기본 모델이 이 엔진의 것이 아니면 엔진 기본으로
   S.cur = null;
   markCurrent();
   newView({ draft: true, pid });
@@ -239,7 +241,7 @@ export async function openSession(sid) {
   let wseq = 0;
   try { wseq = await watch(sid); } catch { }
   let hist;
-  const kofixP = s.backend === 'qwen' ? api(`/api/sessions/${sid}/kofix`).catch(() => ({})) : null;   // 정제해 둔 답
+  const kofixP = s.backend === 'qwen' && S.helper.mode === 'llm' ? api(`/api/sessions/${sid}/kofix`).catch(() => ({})) : null;   // 정제해 둔 답
   try { hist = await api(`/api/sessions/${sid}/history`); }
   catch (e) {
     if (V !== v) return;
@@ -437,7 +439,7 @@ function asstBlock(b) {
   if (b.type === 'text') {
     if (!b.text || !b.text.trim()) return null;
     const md = renderMd(b.text, mdCtx);
-    return V && V.sess && V.sess.backend === 'qwen' && foreignCount(b.text) ? kofixWrap(b.text, md) : md;
+    return V && V.sess && V.sess.backend === 'qwen' && S.helper.mode === 'llm' && foreignCount(b.text) ? kofixWrap(b.text, md) : md;
   }
   if (b.type === 'thinking') return b.text && b.text.trim() ? thinkingEl(b.text, false).el : null;
   if (b.type === 'tool_use') {
@@ -691,9 +693,9 @@ function toolAsk(q) {
   return card;
 }
 
-function askerName() {               // 질문한 쪽 — 세션 엔진(Qwen 세션도 Claude Code CLI가 돌리지만 답을 만드는 건 Qwen4)
+function askerName() {               // 질문한 쪽 — 세션 엔진(관문 모델 세션도 Claude Code CLI가 돌리지만 답을 만드는 건 그 모델)
   const s = V && (V.sess || (V.sid && S.sessions.get(V.sid)));
-  return s && s.backend === 'qwen' ? 'Qwen4' : 'Claude';
+  return s ? engineName(s) : 'Claude';
 }
 
 const SKIP_ANSWER = t('답하지 않기');
@@ -790,13 +792,17 @@ function renderHead() {
   const s = V.sess;
   const p = project(s.project) || {};
   const r = s.run || {};
-  const model = s.backend === 'qwen' ? 'qwen4-35b-a3b' : (r.model_now || V.init.model ? modelShort(r.model_now || V.init.model) : modelLabel(s.model || ''));
+  const kind = engineKind(s.backend);
+  const gwModel = kind === 'gateway' ? ((engineModel(s.backend, s.model) || {}).value || s.model || '') : '';   // 관문 모델 id(맥락 크기를 찾는 열쇠)
+  const model = kind === 'gateway' ? gwModel
+    : kind === 'codex' ? (r.model_now || V.init.model || engineModelLabel(s.backend, s.model || ''))
+      : (r.model_now || V.init.model ? modelShort(r.model_now || V.init.model) : modelLabel(s.model || ''));
   const st = runState(s);
   const sub = [h('span.st-dot.' + st, { title: ST_LABEL[st] || st }), h('span', p.name || '')];
-  if (s.backend === 'qwen') sub.push(h('span.chip.q4', 'Qwen4'));
+  if (kind !== 'claude') sub.push(h('span.chip.' + (kind === 'codex' ? 'cx' : 'q4'), kind === 'codex' ? 'Codex' : engineName(s)));
   sub.push(h('span.faint', model));
   if (s.worktree) sub.push(h('span.chip', { title: s.cwd }, icon('git'), s.worktree));
-  if (s.ctx_tokens || s.ctx_window) sub.push(ctxMeter(s, s.backend === 'qwen' ? 'qwen4-35b-a3b' : (r.model_now || V.init.model || s.ctx_model || s.model)));
+  if (s.ctx_tokens || s.ctx_window) sub.push(ctxMeter(s, kind === 'gateway' ? gwModel : (r.model_now || V.init.model || s.ctx_model || s.model)));
   const tk = sessionChip(s.id);
   if (tk) sub.push(tk);
   if (s.archive) sub.push(h('span.chip.arch', { title: t('SSD 보관 폴더에서 읽는 중 — {0}\n메시지를 보내면 원래 자리로 꺼내 이어 씁니다', s.archive.path), onclick: () => sessionUsage(s.id) }, icon('archive'), L('보관됨', 'Archived')));
@@ -808,6 +814,7 @@ function renderHead() {
       h('div.t', { title: s.title_by === 'user' ? t('이름 바꾸기 — 직접 정한 제목이라 자동으로 바뀌지 않습니다') : t('이름 바꾸기 — 지금은 대화 내용에 맞춰 자동으로 짓습니다(직접 정하면 고정)'), onclick: rename }, s.title || t('새 세션')),
       h('div.s', { title: s.cwd || '' }, sub)),
     tools(s.project),
+    h('button.icon-btn', { title: t('결정 도우미 — 마지막 답에서 내가 정할 것을 객관식으로 (/decide)'), onclick: () => decide() }, icon('checks')),
     h('button.icon-btn', { title: t('대화 흐름 요약 (Qwen) · 맥락 이어 새 세션'), onclick: () => openSummary(s.id) }, icon('list')),
     h('span.sep'),
     h('button.icon-btn', { title: t('세션 메뉴'), onclick: (e) => sessMenu(e, s.id) }, icon('more')));
@@ -882,8 +889,13 @@ function syncComposer() {
 function syncNote() {
   if (!V) return;
   const backend = V.draft ? S.draft && S.draft.backend : V.sess && V.sess.backend;
+  const eng = engine(backend);
+  if (eng.ok === false && eng.why) {      // 열쇠 파일이 없거나 Codex 로그인 전 — 보내기 전에 알린다
+    composer.setNote('warn', `${eng.label}: ${eng.why}`, { label: t('환경 설정'), fn: () => A.envSetup() });
+    return;
+  }
   const q4 = S.gpu && S.gpu.residents && S.gpu.residents.qwen4;
-  if (backend === 'qwen' && S.gpu && (!S.gpu.ok || (q4 && (q4.evicted || q4.state !== 'up')))) {
+  if (backend === 'qwen' && S.gpuOn && S.gpu && S.gpu.queue !== false && (!S.gpu.ok || (q4 && (q4.evicted || q4.state !== 'up')))) {
     composer.setNote('warn', !S.gpu.ok ? t('{0} 작업 줄에 닿지 않습니다 — Qwen4 응답이 없을 수 있습니다', S.gpuName) : t('{0}의 Qwen4가 지금 내려가 있습니다(다른 작업이 GPU를 쓰는 중). 다시 올라올 때까지 응답이 멈출 수 있습니다', S.gpuName),
       { label: t('{0} 보기', S.gpuName), fn: () => A.openPanel('gpu') });
     return;
@@ -903,7 +915,7 @@ async function setOpt(key, value) {
   if (!V) return;
   if (V.draft) {
     S.draft[key] = value;
-    if (key === 'backend' && value === 'qwen') S.draft.model = '';
+    if (key === 'backend') S.draft.model = '';       // 모델 목록이 엔진마다 다르다 — 엔진 기본으로
     syncComposer();
     return;
   }
@@ -912,7 +924,7 @@ async function setOpt(key, value) {
     if (s && s.id) { V.sess = s; S.sessions.set(s.id, s); syncComposer(); renderHead(); }
     if (key === 'mode') toast(t('권한 방식: ') + modeLabel(value));
     if (key === 'effort') toast(t('생각 세기를 바꿨습니다 — 다음 메시지부터'));
-    if (key === 'model') toast(t('모델: {0} — 다음 요청부터', value || t('기본')));
+    if (key === 'model') toast(t('모델: {0} — 다음 요청부터', value ? engineModelLabel(V.sess.backend, value) : t('기본')));
   } catch (e) { toastErr(e); syncComposer(); }
 }
 
@@ -929,6 +941,11 @@ async function send(text, atts, force) {
     if (V.draft) { toast(t('곁 질문은 대화를 시작한 뒤에 할 수 있습니다'), { err: true }); throw new Error('draft'); }
     if (!q) { A.openPanel('btw'); return; }
     await A.askBtw(q);
+    return;
+  }
+  if (cmd === '/decide' && !atts.length) {   // 결정 도우미: 마지막 답에서 정할 것을 별도 창에(대화에는 고른 것만 보낸다)
+    if (V.draft) { toast(t('결정 도우미는 답이 온 뒤에 쓸 수 있습니다'), { err: true }); throw new Error('draft'); }
+    decide();
     return;
   }
   if (cmd === '/continue' && !atts.length) {
@@ -965,6 +982,17 @@ async function send(text, atts, force) {
   V.elsewhere = false;
   syncNote();
   addQueued(text, atts);
+}
+
+function decide() {
+  if (!V || !V.sid) return;
+  const sid = V.sid;
+  const here = () => V && V.sid === sid;      // 창을 연 사이 다른 대화로 옮겼으면 그 세션에 직접 보낸다
+  openDecide(sid, {
+    send: (text) => here() ? send(text, [], false) : api(`/api/sessions/${sid}/send`, { text, attachments: [] }).catch((e) => { toastErr(e); throw e; }),
+    fill: (text) => { if (here()) composer.setText(text); else toast(t('다른 대화로 옮겨 가서 입력창에 넣지 못했습니다'), { err: true }); },
+    setup: () => A.envSetup(),
+  });
 }
 
 function addQueued(text, atts) {
@@ -1013,7 +1041,7 @@ export function current() { return V; }
 /** 새 세션을 만들고 첫 메시지를 바로 보낸다(맥락 이어 새 세션) */
 export async function startSession({ pid, backend, model, mode, effort, title, text }) {
   openDraft(pid, { backend });
-  Object.assign(S.draft, { backend, model: backend === 'qwen' ? '' : (model ?? S.draft.model), mode: mode || S.draft.mode, effort: effort ?? S.draft.effort, title });
+  Object.assign(S.draft, { backend, model: cleanModel(backend, model ?? S.draft.model), mode: mode || S.draft.mode, effort: effort ?? S.draft.effort, title });
   syncComposer();
   await send(text, []);
 }

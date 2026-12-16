@@ -11,7 +11,7 @@ from . import config
 
 PAGE = {
     'lang="ko" data-lang="ko"': 'lang="en" data-lang="en"',
-    "Claude Code · Qwen4 원격 작업대": "Remote workbench for Claude Code and a local LLM",
+    "Claude Code · Codex · 내 모델 원격 작업대": "Remote workbench for Claude Code, Codex and your own models",
     'placeholder="비밀번호"': 'placeholder="Password"',
     ">들어가기<": ">Sign in<",
 }

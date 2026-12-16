@@ -1,12 +1,13 @@
 // 입력창: 글·첨부(끌어 놓기·붙여 넣기·고르기)·/명령과 @파일·@대화 자동 완성·모델/권한 고르기
 import { h, icon, api, size, agoShort, toast, toastErr, debounce, isTouch, LS, U } from './util.js';
-import { S, project } from './state.js';
+import { S, project, engine, engineModel } from './state.js';
 import { t, L } from './i18n.js';
 
 // 모델·effort 목록은 CLI가 initialize 응답으로 알려 주는 것 그대로(서버가 받아 /api/state의 models로 준다).
 // 이름·판 번호(Opus 5.5 등)·설명·모델마다 되는 effort 단계가 들어 있다. 아직 못 받았을 때만 아래 예비 목록.
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const BRIDGE_CMDS = [
+  { name: 'decide', description: t('결정 도우미 — 마지막 답에서 내가 정할 것을 객관식으로 뽑아 별도 창에, 고른 것만 대화에 보냄 (Bridge)') },
   { name: 'btw', description: t('곁 질문 — 본 작업을 멈추지 않고 지금까지의 대화를 보고 답함, 기록에 안 남음 (Bridge)'), hint: t('<질문>') },
   { name: 'resume', description: t('이 폴더의 이전 대화를 골라 이어 하기 (Bridge)'), hint: '' },
   { name: 'continue', description: t('끊기거나 멈춘 앞 턴을 이어서 진행 (Bridge)'), hint: '' },
@@ -33,7 +34,9 @@ function findModel(v) {
 export function modelLabel(v) {
   if (!v) {
     const d = findModel('');
-    const name = d && (d.description || '').split(' · ')[0];
+    const desc = (d && d.description) || '';
+    const cur = desc.match(/currently ([^)·]+)/i);      // CLI 판에 따라 「Use the default model (currently Opus 5.5)」처럼 온다
+    const name = cur ? cur[1].trim() : desc.split(' · ')[0];
     return name ? t('기본 ({0})', name) : t('기본 모델');
   }
   const m = findModel(v);
@@ -53,15 +56,46 @@ export function modelOptions(cur) {
   if (cur && !all.includes(cur)) groups.push({ label: t('지금 값'), items: [[cur, modelLabel(cur), '']] });
   return groups;
 }
-// Qwen4 단계(모델의 reasoning_effort): low · high · xhigh, 기본 high. off는 CLI로 보낼 수 없어 뺐다.
-// 기본값 설정에서 물려받은 medium·max는 서버가 high·xhigh로 바꿔 보낸다(runner.QWEN_EFFORT).
-// 심층·울트라는 Bridge가 만든 단계(server/deep.py): 모델에는 xhigh로 보내고 호출 횟수를 늘린다.
-export const QWEN_EFFORT = { low: 'low', medium: 'high', high: 'high', xhigh: 'xhigh', max: 'xhigh', deep: 'deep', ultra: 'ultra' };
-const QWEN_EFFORT_OPTS = [['', t('기본'), t('Qwen4 기본값 = high')], ['low', 'low', t('짧게 생각')], ['high', 'high', t('보통(기본)')], ['xhigh', 'xhigh', t('모델의 가장 깊은 단계')],
-  ['deep', t('심층'), t('xhigh + 끝나면 자동 검토 1번')], ['ultra', t('울트라'), t('xhigh + 갈래 3개가 먼저 따로 분석 + 자동 검토')]];
-/** effort 고르기 목록 — 그 모델이 되는 단계만. 모델이 effort를 받지 않으면 null */
+// ---------- 엔진별 모델·effort — 목록은 서버가 준다(S.engines, server/engines.py)
+// Claude: Claude Code CLI가 알려 준 목록(위) · 관문 모델(Qwen 등): 설정에 적은 모델과 그 모델이 받는 단계 · Codex: Codex가 받아 둔 목록
+/** 고르기 목록(엔진마다) */
+export function engineModelOptions(backend, cur) {
+  const e = engine(backend);
+  if (e.kind === 'claude') return modelOptions(cur);
+  const ms = e.models || [];
+  const d = engineModel(backend, '');
+  const opts = [{ items: [['', d ? t('기본 ({0})', d.displayName) : t('기본 모델'), e.kind === 'codex' ? t('Codex 설정의 기본 모델') : t('목록의 첫 모델')]] },
+    { label: t('모델'), items: ms.map((m) => [m.value, m.displayName, m.description || '']) }];
+  if (cur && !ms.some((m) => m.value === cur)) opts.push({ label: t('지금 값'), items: [[cur, cur, '']] });
+  return opts;
+}
+/** 보이는 모델 이름(엔진마다) — 기본이어도 어느 모델인지 보인다 */
+export function engineModelLabel(backend, v) {
+  const e = engine(backend);
+  if (e.kind === 'claude') return modelLabel(v);
+  const m = engineModel(backend, v);
+  if (!v) return m ? m.displayName : t('기본 모델');
+  return m && m.value === v ? m.displayName : v;
+}
+const CODEX_LEVELS = ['low', 'medium', 'high', 'xhigh'];   // Codex 모델 목록을 아직 못 읽었을 때만
+// 심층·울트라는 Bridge가 관문 모델에 얹은 단계(server/deep.py): 모델에는 가장 높은 단계로 보내고 호출 횟수를 늘린다.
+const BRIDGE_LEVEL = {
+  deep: () => ['deep', t('심층'), t('가장 높은 단계 + 끝나면 자동 검토 1번')],
+  ultra: () => ['ultra', t('울트라'), t('가장 높은 단계 + 갈래 3개가 먼저 따로 분석 + 자동 검토')],
+};
+/** effort 고르기 목록 — 그 모델이 받는 단계만. 모델이 effort를 받지 않으면 null */
 export function effortOptions(model, backend) {
-  if (backend === 'qwen') return QWEN_EFFORT_OPTS;
+  const e = engine(backend);
+  if (e.kind !== 'claude') {
+    const m = engineModel(backend, model);
+    const levels = m ? (m.supportedEffortLevels || []) : (e.kind === 'codex' ? CODEX_LEVELS : []);
+    if (!levels.length) return null;
+    const hints = (m && m.effortHints) || {};
+    const def = e.kind === 'codex' ? (e.defaultEffort || (m && m.defaultEffort) || '') : '';
+    const opts = [['', t('기본'), def ? t('기본값 = {0}', def) : t('모델 기본값')], ...levels.map((l) => [l, l, EFFORT_HINT[l] || hints[l] || ''])];
+    for (const b of (m && m.bridgeLevels) || []) if (BRIDGE_LEVEL[b]) opts.push(BRIDGE_LEVEL[b]());
+    return opts;
+  }
   const m = findModel(model);
   if (m && m.supportsEffort === false) return null;
   if (m && !m.supportsEffort && !m.supportedEffortLevels) return null;
@@ -83,7 +117,12 @@ export const MODE_OPTS = [
   ['readonly', t('검토만'), 'read'],
   ['auto', t('자동 판단'), 'sparkle'],
 ];
-const BACKENDS = () => [['claude', 'Claude'], ['qwen', `Qwen4 (${S.where})`]];
+/** 엔진 고르기 목록 — 준비되지 않은 엔진(열쇠 없음·로그인 전)은 까닭을 붙여 보인다 */
+export const BACKENDS = () => (S.engines && S.engines.length ? S.engines : [engine('claude'), engine('qwen')])
+  .map((e) => [e.id, (e.kind === 'gateway' ? `${e.label} (${S.where})` : e.label) + (e.ok === false ? ' — ' + t('준비 안 됨') : ''), '']);
+// Codex CLI는 도구마다 묻지 않는다 — 권한 방식을 샌드박스 범위로 옮긴다(server/codexshim.py)
+const CODEX_MODE = { bypassPermissions: 'bypassPermissions', acceptEdits: 'acceptEdits', default: 'acceptEdits', auto: 'auto', plan: 'readonly', readonly: 'readonly' };
+const CODEX_MODES = () => [['bypassPermissions', t('모두 허용')], ['acceptEdits', t('작업 폴더만 쓰기')], ['auto', t('자동 판단')], ['readonly', t('검토만')]];
 
 export const modeLabel = (m) => (MODE_OPTS.find((x) => x[0] === m) || [m, m])[1];
 
@@ -179,6 +218,11 @@ export class Composer {
   }
   setCtxInfo(text) { this.ctxEl.textContent = text || ''; }
   focus() { if (!isTouch()) this.ta.focus(); }
+  /** 입력창에 글을 넣는다(쓰던 글이 있으면 그 아래에) — 결정 도우미의 「입력창에 넣기」 */
+  setText(text) {
+    this.ta.value = this.ta.value.trim() ? this.ta.value.replace(/\s+$/, '') + '\n\n' + text : text;
+    this.saveText(); this.autosize(); this.updateSend(); this.ta.focus();
+  }
   autosize() { this.ta.style.height = 'auto'; this.ta.style.height = Math.min(this.ta.scrollHeight, innerHeight * 0.4) + 'px'; }
   updateSend() {
     const uploading = this.atts.some((a) => a.status === 'up');
@@ -195,30 +239,45 @@ export class Composer {
       return h('label.sel-pill' + cls + (locked ? '.locked' : ''), { title: title || '' }, icon(ic), h('span', label), locked ? null : icon('down'), sel);
     };
     const canBackend = !c.started;
-    kids.push(pill(c.backend === 'qwen' ? '.q4' : '', c.backend === 'qwen' ? 'gpu' : 'sparkle',
-      c.backend === 'qwen' ? 'Qwen4' : 'Claude', BACKENDS(), c.backend, 'backend', !canBackend,
-      canBackend ? t('어느 모델로 돌릴지 — 첫 메시지 전에만 바꿀 수 있습니다') : (c.backend === 'qwen' ? `Claude Code + ${S.where} Qwen4` : 'Claude Code + Anthropic')));
-    if (c.backend !== 'qwen') {
-      const cur = c.model || '';
+    const e = engine(c.backend), kind = e.kind;
+    kids.push(pill(kind === 'gateway' ? '.q4' : kind === 'codex' ? '.cx' : '', kind === 'gateway' ? 'gpu' : kind === 'codex' ? 'code' : 'sparkle',
+      e.label, BACKENDS(), c.backend, 'backend', !canBackend,
+      canBackend ? t('어느 엔진으로 돌릴지 — 첫 메시지 전에만 바꿀 수 있습니다') + (e.ok === false && e.why ? `\n${e.why}` : '')
+        : (kind === 'gateway' ? `Claude Code + ${S.where} ${e.label}` : kind === 'codex' ? 'Codex CLI + OpenAI' : 'Claude Code + Anthropic')));
+    const cur = c.model || '';
+    if (kind === 'claude') {
       kids.push(pill('', 'brain', c.modelNow && !cur ? modelShort(c.modelNow) : modelLabel(cur), modelOptions(cur), cur, 'model', false,
         t('모델(다음 요청부터) — 목록은 Claude Code CLI가 알려 주는 그대로')));
+    } else if ((e.models || []).length || cur) {
+      kids.push(pill('', 'brain', engineModelLabel(c.backend, cur), engineModelOptions(c.backend, cur), cur, 'model', false,
+        kind === 'gateway' ? t('모델 — 관문에 등록해 둔 모델 가운데 고릅니다. 바꾸면 쉬고 있는 프로세스를 다시 띄웁니다') : t('모델(다음 요청부터) — 목록은 Codex가 받아 둔 그대로')));
     }
     const m = c.mode || 'bypassPermissions';
-    const mo = MODE_OPTS.find((x) => x[0] === m) || MODE_OPTS[0];
-    kids.push(pill(m === 'bypassPermissions' ? '.bypass' : m === 'plan' ? '.plan' : m === 'readonly' ? '.readonly' : '', mo[2], mo[1], MODE_OPTS.map(([v, l]) => [v, l]), m, 'mode', false,
-      t('권한 방식 — 모두 허용: 묻지 않고 실행 · 편집 자동: 파일 고치기만 바로 · 매번 묻기: 도구마다 확인 · 계획 먼저: 읽기만 하고 계획을 제출(승인하면 실행) · 검토만: 읽기 전용 — 파일을 고치지 않고 검토 의견·수정 제안만 답함(편집 도구 막힘)')));
-    const qwen = c.backend === 'qwen';
+    if (kind === 'codex') {
+      const cm = CODEX_MODE[m] || 'acceptEdits';
+      const mo = MODE_OPTS.find((x) => x[0] === cm) || MODE_OPTS[0];
+      const opts = CODEX_MODES();
+      if (cm !== m) opts.push([m, (opts.find((x) => x[0] === cm) || [])[1] || m]);
+      kids.push(pill(cm === 'bypassPermissions' ? '.bypass' : cm === 'readonly' ? '.readonly' : '', mo[2], (opts.find((x) => x[0] === cm) || [])[1], opts, m, 'mode', false,
+        t('Codex 권한 — 도구마다 묻지 않고 샌드박스로 범위를 정합니다. 모두 허용: 제한 없음 · 작업 폴더만 쓰기: 폴더 밖 쓰기와 네트워크가 막힘 · 자동 판단: 막힌 일은 Codex 자동 검토가 승인 · 검토만: 읽기 전용')));
+    } else {
+      const mo = MODE_OPTS.find((x) => x[0] === m) || MODE_OPTS[0];
+      kids.push(pill(m === 'bypassPermissions' ? '.bypass' : m === 'plan' ? '.plan' : m === 'readonly' ? '.readonly' : '', mo[2], mo[1], MODE_OPTS.map(([v, l]) => [v, l]), m, 'mode', false,
+        t('권한 방식 — 모두 허용: 묻지 않고 실행 · 편집 자동: 파일 고치기만 바로 · 매번 묻기: 도구마다 확인 · 계획 먼저: 읽기만 하고 계획을 제출(승인하면 실행) · 검토만: 읽기 전용 — 파일을 고치지 않고 검토 의견·수정 제안만 답함(편집 도구 막힘)')));
+    }
     const eopts = effortOptions(c.model || '', c.backend);
     if (eopts) {
       const ev = c.effort || '';
-      const mapped = qwen && ev && QWEN_EFFORT[ev] !== ev ? QWEN_EFFORT[ev] : '';
-      const eo = eopts.some((x) => x[0] === ev) ? eopts
-        : [...eopts, [ev, mapped ? `${ev}→${mapped}` : ev, mapped ? t('Qwen4에는 없는 단계 — {0}로 보냄', mapped) : t('이 모델 목록에 없는 단계')]];
-      const levels = eopts.slice(1).map((x) => x[0]).join(' · ');
+      const eo = eopts.some((x) => x[0] === ev) ? eopts : [...eopts, [ev, ev, t('이 모델에 없는 단계 — 가장 가까운 단계로 보냅니다')]];
+      const levels = eopts.slice(1).filter((x) => x[0] !== 'deep' && (kind !== 'gateway' || x[0] !== 'ultra')).map((x) => x[0]).join(' · ');
       const evLabel = (eopts.find((x) => x[0] === ev) || [])[1] || ev;
-      kids.push(pill('', 'zap', 'effort: ' + (ev ? (mapped ? `${ev}→${mapped}` : evLabel) : t('기본')), eo, ev, 'effort', false,
-        (qwen ? t('effort(생각 세기) — Qwen4 단계 low · high · xhigh(모델의 끝 단계). 그 위 심층 = xhigh + 자동 검토, 울트라 = 갈래 3개 먼저 분석 + 종합 + 자동 검토(시간이 2~3배)')
-          : t('effort(생각 세기) — Claude Code 공식 단계 {0}(max가 가장 높음)', levels)) + t('. 바꾸면 쉬고 있는 프로세스를 다시 띄웁니다')));
+      const em = engineModel(c.backend, c.model || '');
+      const tip = kind === 'gateway'
+        ? t('effort(생각 세기) — 이 모델이 받는 단계 {0}. 그 위 심층 = 가장 높은 단계 + 자동 검토, 울트라 = 갈래 3개 먼저 분석 + 종합 + 자동 검토(시간이 2~3배)', levels)
+          + (em && em.effortSource === 'guess' ? t(' · 단계 목록은 아직 확인 전의 예비 값입니다(터미널에서 bridge models --probe 로 관문에 물어 정합니다)') : '')
+        : kind === 'codex' ? t('effort(생각 세기) — 이 Codex 모델이 받는 단계 {0}', levels)
+          : t('effort(생각 세기) — Claude Code 공식 단계 {0}(max가 가장 높음)', levels);
+      kids.push(pill('', 'zap', 'effort: ' + (ev ? evLabel : t('기본')), eo, ev, 'effort', false, tip + t('. 바꾸면 쉬고 있는 프로세스를 다시 띄웁니다')));
     }
     this.pillsEl.replaceChildren(...kids);
   }

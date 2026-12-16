@@ -21,4 +21,6 @@ export default {
   '데스크톱 앱으로 넘겼습니다': 'Handed off to the desktop app',
   '넘기기 결과': 'Handoff result',
   '(출력 없음)': '(No output)',
+  '아직 Codex 대화가 시작되지 않았습니다 — 첫 메시지를 보낸 뒤에 복사하세요': 'The Codex conversation hasn\'t started yet — copy after sending the first message',
+  'Claude 세션만 데스크톱 앱으로 넘길 수 있습니다 — 「터미널에서 이어 하는 명령 복사」를 쓰세요': 'Only Claude sessions can be handed off to the desktop app — use "Copy the command to resume in a terminal"',
 };

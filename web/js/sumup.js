@@ -3,6 +3,7 @@
 import { h, icon, api, toast, toastErr, modal, LS } from './util.js';
 import { S, on, project } from './state.js';
 import { startSession } from './chat.js';
+import { BACKENDS } from './composer.js';
 import { t, tn, L, EN_UI } from './i18n.js';   // toMarkdown·handoffText 안의 지역 변수 L은 이것을 가린다(그 안에서는 L()을 쓰지 않음)
 
 const live = new Map();   // sid → 진행 사건
@@ -161,7 +162,7 @@ export async function openHandoff(sid, r0) {
     edited = false; regen();
   } }), label, n != null ? h('span.faint', ` ${n}`) : null);
   const projSel = h('select.input', S.projects.map((p) => h('option', { value: p.id, selected: p.id === s.project ? true : null }, p.name)));
-  const backSel = h('select.input', [['claude', 'Claude'], ['qwen', `Qwen4 (${S.where})`]].map(([v, lbl]) => h('option', { value: v, selected: v === (s.backend || 'claude') ? true : null }, lbl)));
+  const backSel = h('select.input', BACKENDS().map(([v, lbl]) => h('option', { value: v, selected: v === (s.backend || 'claude') ? true : null }, lbl)));
   box.replaceChildren(h('div.su-form',
     h('div.su-meta', t('「{0}」 요약({1} 기준, 질의 {2}개)을 새 세션의 첫 메시지에 넣어 보냅니다. 전역 규칙(CLAUDE.md)은 새 세션에도 원래 적용됩니다.', one(s.title) || t('세션'), fmtWhen(r.t), r.n_turns)),
     h('label', t('새 세션에서 할 일')), topic,

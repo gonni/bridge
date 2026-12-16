@@ -2,7 +2,7 @@
 // 기본은 로컬 Qwen4가 새로 늘어난 대화만 읽어 고친다. Qwen4를 쓸 수 없거나 「Claude」를 고르면 Claude가 분석한다.
 // 가운데 화면(#/today) · 사이드바 한 줄 · 첫 화면 바로가기.
 import { h, icon, api, ago, clock, dur, tok, toast, toastErr, menu, LS } from './util.js';
-import { S, on, runState } from './state.js';
+import { S, on, runState, engineChip } from './state.js';
 import { t, tn, L } from './i18n.js';
 
 let A = {};
@@ -268,7 +268,7 @@ function cardEl(it) {
   return h('div.dg-card.g-' + g,
     h('div.dg-card-h',
       h('i.dg-dot.st-' + g),
-      h('div.ttl', { onclick: () => openItem(it), title: t('세션 열기') }, h('b', it.title), h('span.sub', it.project || '', ' · ', ago(it.last_ts), it.backend === 'qwen' ? h('span.chip.q4', 'Q4') : null)),
+      h('div.ttl', { onclick: () => openItem(it), title: t('세션 열기') }, h('b', it.title), h('span.sub', it.project || '', ' · ', ago(it.last_ts), engineChip(it))),
       liveBadge(it),
       it.stale ? h('span.chip.fresh', { title: t('분석 뒤에 대화가 더 늘었습니다') }, t('새 내용')) : null,
       h('button.icon-btn.sm', { title: t('더 보기'), onclick: (e) => menu(e, [
@@ -367,7 +367,7 @@ function projCard(g, lead) {
     h('div.gl-main',
       h('div.dg-card-h',
         h('i.dg-dot.st-' + groupOf(it)),
-        h('div.ttl', { onclick: () => openItem(it), title: t('세션 열기') }, h('b', it.title), h('span.sub', ago(it.last_ts), it.backend === 'qwen' ? h('span.chip.q4', 'Q4') : null)),
+        h('div.ttl', { onclick: () => openItem(it), title: t('세션 열기') }, h('b', it.title), h('span.sub', ago(it.last_ts), engineChip(it))),
         liveBadge(it), it.stale ? h('span.chip.fresh', { title: t('분석 뒤에 대화가 더 늘었습니다') }, t('새 내용')) : null),
       ...body),
     others.length ? h('div.gl-others', h('h5', t('같은 프로젝트의 다른 세션 {0}', others.length)),

@@ -32,7 +32,11 @@ Bridge에서 시작한 대화를 터미널(`claude --resume`)이나 데스크톱
 시작했든 그 폴더의 모든 대화를 보여 줍니다. 토큰 사용량·링크 탭·요약·업무 지도도 같은 파일을 늘어난 부분만 읽습니다(읽은 위치를 기억).
 
 **로컬 모델은 또 하나의 엔진일 뿐, 다른 코드 경로가 아닙니다.** 로컬 세션은 같은 CLI에 `ANTHROPIC_BASE_URL`·인증 토큰·모든
-모델 별칭을 내 관문으로 돌린 것입니다. 도구·권한·이어 하기는 똑같이 동작합니다.
+모델 별칭을 내 관문으로 돌린 것입니다. 도구·권한·이어 하기는 똑같이 동작합니다. 관문 모델이 여러 개면 세션마다 하나를 고릅니다.
+
+**Codex는 연결기 하나로 붙입니다.** `server/codexshim.py`가 턴마다 `codex exec --json`을 돌리고, 그 사건을 Claude Code의
+stream-json 형식으로 바꿔 내보냅니다. 서버와 화면은 무엇이 도는지 모른 채 같은 길로 다룹니다. 엔진·모델·effort 목록은
+`server/engines.py` 한 곳에서 만듭니다.
 
 **표준 라이브러리만.** `http.server`, `threading`, `pty`, `subprocess`, `json`. 화면은 손으로 쓴 ES 모듈입니다.
 빌드도 `pip install`도 없고, 배포는 `rsync`입니다.
@@ -181,6 +185,9 @@ Claude Code를 「다시 시작 필요」로 표시하고, 적용하면 쉬는 �
   푸시**로 기기를 깨우기만 하고, 서비스 워커가 `/api/push/pull?ep=<구독 주소>`로 알림 내용을 가져간다 — 대화 제목이 푸시 서버를
   거치지 않고 본문 암호화도 필요 없다. 세션 사건(`done`·`ask`·`error`)마다 보내되, 화면을 보고 있는 탭이 있으면(핑 `v=1`, 40초)
   건너뛴다. 404·410이 오면 구독을 지운다. 열쇠·구독은 `DATA/push/`(600).
+- **결정 도우미**(`server/decide.py`, `web/js/decide.js`): 마지막 답(마지막 사용자 요청 뒤, 마지막 도구 호출 뒤의 글)을 보조 모델이
+  요지 · 고려할 점 · 직접 할 일 · 객관식 질문으로 바꿔 별도 창에 보인다. 이 요약은 대화에 넣지 않고 `DATA/decide.json`에만
+  답의 지문으로 300개까지 둔다. 사용자가 고른 것으로 만든 글만 보통 메시지로 세션에 보낸다. 머리말 단추나 `/decide`.
 - **질의 요약**(`server/qsum.py`): 긴 질의를 로컬 모델이 제목 + 요점 1~6개로 줄인다. 원문 지문으로 `DATA/qsum.json`에 2,000개까지.
 - **5시간 사용처**(`server/window.py`): 창 = `five_hour.resetsAt − 5시간`부터. 그 사이에 바뀐 대화 기록(본 대화 + 서브에이전트)에서
   창 시작 위치를 이분 탐색으로 찾아 그 뒤만 읽고, 파일마다 읽은 위치를 기억한다. 무게 = (입력 + 캐시 쓰기×1.25 + 캐시 읽기×0.1 +
@@ -222,6 +229,7 @@ server/
   saferm.py                                             CLI가 묻는 rm을 대신 허용해도 되는지 판별
   tidy.py  sessref.py  preview.py                       제목 자동·자동 보관, 다른 대화 참조, HTML 미리 보기·파일 링크
   relay.py  push.py  qsum.py  window.py                 개발 서버 중계, 앱 푸시, 질의 요약, 5시간 창 사용처
+  decide.py                                             결정 도우미(마지막 답 → 객관식)
   mcpman.py                                             MCP 서버: Claude Code 설정 읽기, CLI로 고치기, 연결 시험
   tasks.py  tasksync.py  taskapi.py  taskconv.py        업무 지도 보드, 자동화, API, 대화 읽기
   gpu2.py  qwenuse.py                                   GPU 서버 클라이언트, 로컬 모델 하루 사용량

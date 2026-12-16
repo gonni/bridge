@@ -8,15 +8,31 @@
 | --- | --- |
 | macOS | launchd runs the server; `caffeinate` keeps the Mac awake while a turn is running |
 | Python 3 | developed and tested with Homebrew Python 3.13. No packages to install — standard library only |
-| Claude Code CLI | signed in, at `~/.local/bin/claude` (or set `BRIDGE_CLAUDE`) |
+| Claude Code CLI | signed in (`claude auth login`). Found automatically (or set it under Environment / `BRIDGE_CLAUDE`) |
 | tmux | recommended. Sessions are held inside `tmux -L bridge`; without tmux they run detached instead |
 | git | for the "changed files" tab |
 
-Optional, for the features that use them:
+Register these only if you have them. Without one, only that feature is missing; everything else works.
 
-- **A local model** behind a gateway that speaks the Anthropic Messages API (for example LiteLLM in front of vLLM),
-  plus its OpenAI-style `/v1/chat/completions` endpoint for the task map, summaries and Korean clean-up.
-- **A GPU box** exposing the two APIs in [gpu-api.md](gpu-api.md).
+- **A local model or company gateway** that speaks the Anthropic Messages API (for example LiteLLM in front of vLLM).
+- **A helper model** for titles, summaries, the task map and Today's progress: an OpenAI-style `/v1/chat/completions`
+  endpoint, or Claude (uses your plan limits), or none.
+- **A GPU** you can reach over SSH (`nvidia-smi`), or the APIs in [gpu-api.md](gpu-api.md).
+- **The Codex CLI**, signed in with `codex login`.
+
+## First-time setup
+
+After installing and signing in, open **Settings (gear) › Environment**. Turn on what you use and press "Save and
+check" to test the connection right away.
+
+| You have | Set |
+| --- | --- |
+| Claude only | Nothing. Leave the helper model "Off" (or pick "Claude") |
+| A local model or gateway | Turn on gateway models: URL, key, model names. Point the helper model at its `/v1/chat/completions` |
+| A GPU box | "Read nvidia-smi over SSH" with `user@host` — first check that `ssh user@host nvidia-smi` works without a password |
+
+From a terminal use `bridge config` instead (`bridge config set BRIDGE_GPU_SSH me@gpu-box`, `bridge config check`).
+The same values can live in `deploy.env`, but values set in the UI win.
 
 ## Install
 
@@ -49,24 +65,36 @@ shebang; run them as `python3 ~/opt/bridge/bin/bridge …` if that path does not
 
 ## Local model
 
-Bridge starts the same Claude Code CLI with `ANTHROPIC_BASE_URL` pointed at your gateway and every model alias mapped
+These values are the same as the "Gateway models" and "Helper model" fields under Environment. Bridge starts the same Claude Code CLI with `ANTHROPIC_BASE_URL` pointed at your gateway and every model alias mapped
 to one model name:
 
 ```
 BRIDGE_QWEN_BASE_URL=http://localhost:4000         # gateway that serves /v1/messages
 BRIDGE_QWEN_KEY=~/.config/bridge/local-llm.key     # file containing the gateway API key
-BRIDGE_QWEN_MODEL=qwen4-35b-a3b                    # model name registered on the gateway
+BRIDGE_QWEN_MODELS="qwen4-35b-a3b=Qwen4 35B, qwen3.8-27b=Qwen3.8 27B"   # models on the gateway (first = default)
 BRIDGE_LLM_URL=http://gpu-box:8001/v1/chat/completions
 BRIDGE_QWEN_METRICS=http://gpu-box:8001/metrics    # optional: daily usage meter (vLLM Prometheus metrics)
 ```
 
 Notes from running Qwen4 this way:
 
-- Effort is passed as `reasoning_effort`. Qwen4 accepts `low`, `high`, `xhigh`; Bridge maps `medium → high` and
-  `max → xhigh` before sending.
+- Effort is passed as `reasoning_effort`. Models accept different levels (Qwen4 takes `low`, `high`, `xhigh`), so the
+  UI lists only what the chosen model accepts. `bridge models --probe` sends each level to the gateway once and records
+  the ones that work; set `BRIDGE_QWEN_EFFORTS` to state them yourself.
 - `deep` and `ultra` are Bridge-side tiers built from extra calls, not model settings.
 - Bridge sets `CLAUDE_CODE_ATTRIBUTION_HEADER=0` for local sessions so the system prompt stays byte-identical and the
   server's prefix cache keeps hitting.
+
+## Codex
+
+With the Codex CLI installed and `codex login` done, **Codex** appears in the engine list. Its models and effort levels
+are the ones Codex itself reports. What differs from Claude Code:
+
+- No per-tool approval. The permission mode is the sandbox — allow all, write in the work folder only, auto review, or
+  review only (read-only).
+- Answers arrive a block at a time, not character by character. Side questions and desktop hand-off are not available.
+- Transcripts are written to the same place in the same format as other sessions, so lists, search, summaries and usage
+  keep working.
 
 ## Reaching it from outside
 

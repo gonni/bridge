@@ -22,8 +22,12 @@ Bridge는 내 Mac에서 돌면서, 그 Mac을 어느 브라우저(휴대폰 포�
 
 Bridge는 이 과정을 화면 하나로 바꿉니다.
 
-- **세션마다 원하는 모델.** Claude 모델은 Claude Code CLI가 알려 주는 목록 그대로, 로컬 모델은 Anthropic 형식 관문을 거쳐서.
-  모델·생각 세기(effort)·권한 방식을 입력창에서 바로 바꿉니다.
+- **세션마다 원하는 모델.** Claude 모델은 Claude Code CLI가 알려 주는 목록 그대로, Qwen 같은 내 모델은 Anthropic 형식 관문을
+  거쳐서(여러 개 가능), Codex는 Codex CLI로. 모델·생각 세기(effort)·권한 방식을 입력창에서 바로 바꿉니다.
+- **결정 도우미.** 긴 답 끝에 묻혀 있는 "어느 쪽으로 할까요?"를 보조 모델이 객관식으로 뽑아 별도 창에 보입니다(머리말 단추나
+  `/decide`). 요약은 대화에 넣지 않고, 고른 것만 세션에 보냅니다.
+- **내 환경에 맞추는 설정.** Claude만 있어도 됩니다. 로컬 모델·사내 게이트웨이·Codex·GPU는 있는 만큼만 **설정 › 환경 설정**에서
+  등록하고, 저장하면 서버를 다시 띄우지 않아도 바로 반영됩니다. GPU는 장비에 아무것도 깔지 않고 SSH로 읽을 수도 있습니다.
 - **GPU·LLM 모니터링 내장.** 사용률, 전력, 누가 VRAM을 쓰는지, RAM, 작업 줄, 로컬 모델이 오늘 처리한 토큰 수.
 - **업무 지도.** 주제와 단계를 그래프로 그리고, 그 일을 하는 대화를 연결해 두면 로컬 모델이 진행 상황을 맞춰 줍니다.
 - **원격에 맞춘 세부 기능.** 서버가 다시 떠도 세션이 살아 있고, 연결이 끊겨도 턴은 계속 돌며, 파일은 끌어다 놓아 붙이고,
@@ -35,7 +39,7 @@ Bridge는 이 과정을 화면 하나로 바꿉니다.
 
 | | |
 | --- | --- |
-| ![모델·권한·effort를 고르는 입력창](docs/images/ko/composer.png) | 입력창에 고르기 단추 네 개가 있습니다. **엔진**(Claude 또는 로컬 모델), **모델**, **권한 방식**, **effort**. Claude 모델 목록과 모델마다 되는 effort 단계는 Claude Code CLI에서 직접 받아 오므로, 새 모델이 나와도 Bridge를 고칠 필요가 없습니다. 로컬 엔진은 같은 Claude Code CLI를 내 관문(예: vLLM 앞의 LiteLLM)으로 향하게 해서 돌립니다. |
+| ![모델·권한·effort를 고르는 입력창](docs/images/ko/composer.png) | 입력창에 고르기 단추 네 개가 있습니다. **엔진**(Claude · 관문 모델 · Codex), **모델**, **권한 방식**, **effort**. effort는 고른 모델이 실제로 받는 단계만 나옵니다. Claude 모델 목록과 모델마다 되는 effort 단계는 Claude Code CLI에서 직접 받아 오므로, 새 모델이 나와도 Bridge를 고칠 필요가 없습니다. 로컬 엔진은 같은 Claude Code CLI를 내 관문(예: vLLM 앞의 LiteLLM)으로 향하게 해서 돌립니다. |
 
 권한 방식은 *모두 허용*, *편집 자동 허용*, *매번 묻기*, *계획 먼저*, *검토만*(읽기 전용 — 편집 도구를 막음), *자동 판단*입니다.
 「매번 묻기」에서는 도구 실행이 카드로 떠서 답을 기다립니다.
@@ -153,7 +157,7 @@ Bridge는 GPU 서버의 작은 HTTP API 두 개(작업 줄, 장비 상태)를 �
 | ![대화 흐름 요약](docs/images/ko/summary.png) | **흐름 요약과 이어 가기** — 긴 세션을 로컬 모델이 요약·결정·규칙·남은 일로 정리합니다. 넘길 것을 골라 그 맥락으로 새 세션을 시작합니다. |
 | ![토큰 사용량](docs/images/ko/usage.png) | **토큰 사용량** — 세션의 맥락 크기, 프로젝트·모델별 입력/출력/캐시 합계. Claude Code의 대화 기록에서 직접 읽습니다. |
 | ![통신 상태](docs/images/ko/network.png) | **통신 상태** — 5초마다 왕복 시간을 재고, Cloudflare를 거치면 「내 쪽」과 「집 쪽」으로 나눠 보여 줍니다. |
-| ![검토만](docs/images/ko/readonly-review.png) | **검토만** — 두 엔진 모두에서 쓰는 읽기 전용 방식. 읽기·검색은 되고 편집 도구는 거절됩니다. |
+| ![검토만](docs/images/ko/readonly-review.png) | **검토만** — 모든 엔진에서 쓰는 읽기 전용 방식. 읽기·검색은 되고 편집 도구는 거절됩니다. |
 | ![Claude 한도와 5시간 사용처](docs/images/ko/limits.png) | **사용 한도** — Claude 5시간·7일 창과 초기화 시각, 그리고 지금 5시간 창을 어느 프로젝트·대화가 얼마나 썼는지 비중 순으로. |
 | ![개발 서버 중계](docs/images/ko/devserver.png) | **개발 서버** — Mac에서 돌고 있는 개발 서버(localhost:5173 같은 것)를 `/l/<열쇠>/` 주소로 중계해 휴대폰에서도 엽니다. |
 | ![설정](docs/images/ko/settings.png) | **설정** — 새 세션 기본값, 화면 언어, 이 기기의 앱 푸시, 목록 관리(제목 자동 짓기·자동 보관). |
@@ -194,7 +198,8 @@ Bridge는 GPU 서버의 작은 HTTP API 두 개(작업 줄, 장비 상태)를 �
         │    → 같은 대화를 터미널이나 데스크톱 앱에서도 연다
         ├─ 웹 터미널: pty + WebSocket
         ├─ GPU 서버: 작업 줄 API + 상태 API(서버가 대신 부르고 캐시)
-        └─ 로컬 모델: Claude Code → Anthropic 형식 관문 → vLLM 등
+        ├─ 관문 모델: Claude Code → Anthropic 형식 관문 → vLLM 등
+        └─ Codex: 연결기(codexshim) → codex exec
 ```
 
 - **설치할 의존성이 없습니다.** 서버는 순수 파이썬, 화면은 ES 모듈과 함께 넣어 둔 라이브러리 네 개. 빌드 과정이 없습니다.
@@ -208,7 +213,7 @@ Bridge는 GPU 서버의 작은 HTTP API 두 개(작업 줄, 장비 상태)를 �
 
 ```bash
 git clone https://github.com/gonni/bridge.git && cd bridge
-cp deploy.env.example deploy.env     # 선택: 공개 주소, 로컬 모델, GPU 서버
+cp deploy.env.example deploy.env     # 선택: 공개 주소 등 — 모델·GPU 는 화면에서 정해도 됨
 ./deploy_mac.sh restart              # ~/opt/bridge 에 설치하고 launchd 작업을 등록해 띄움
 bridge passwd                        # 로그인 비밀번호 정하기(10자 이상)
 open http://127.0.0.1:8198/
@@ -243,8 +248,9 @@ BRIDGE_PORT=8299 BRIDGE_DATA=/tmp/bridge-try python3 bin/bridge login-link   # �
 - 지금은 **macOS 전용**입니다(launchd, `caffeinate`, zsh 로그인 환경).
 - **화면 언어는 한국어와 영어 두 가지**입니다. 언어 설정은 서버가 보내는 알림·오류 글과 로컬 모델이 쓰는 글(제목·요약·진행 현황)에도
   적용됩니다. 이미 저장된 글(예전 제목·요약)은 쓰인 언어 그대로 남습니다.
-- 로컬 엔진은 화면에 **Qwen4**로 나옵니다. 이 모델을 중심으로 만들었기 때문입니다. 모델 이름·관문·주소는 설정이라 관문이 내주는
-  어떤 모델이든 됩니다. effort 대응(`low / high / xhigh`)은 Qwen4의 생각 단계를 따릅니다.
+- 관문 엔진은 Qwen을 중심으로 만들었지만 모델 이름·관문·주소·effort 단계가 모두 설정이라, 관문이 내주는 어떤 모델이든
+  됩니다. 요약·제목 같은 보조 작업의 화면 문구에는 아직 「Qwen4」라는 이름이 남아 있습니다.
+- Codex 엔진은 도구마다 허락을 묻지 않고 샌드박스로 권한을 정하며, 곁 질문과 데스크톱 앱 넘기기는 없습니다.
 - GPU 판은 [docs/gpu-api.ko.md](docs/gpu-api.ko.md)의 API 두 개가 있어야 합니다. 만든 사람이 쓰는 스케줄러는 이 저장소에 들어
   있지 않습니다. 설정이 없으면 GPU 탭은 숨겨집니다.
 

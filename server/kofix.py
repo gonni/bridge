@@ -13,10 +13,17 @@ import re
 import threading
 import urllib.request
 
-from . import config
+from . import config, qwenuse
 
-LLM_URL = os.environ.get("BRIDGE_KOFIX_LLM_URL", config.LLM_URL)
-LLM_MODEL = os.environ.get("BRIDGE_KOFIX_LLM_MODEL", config.QWEN_MODEL)
+
+
+def llm_url():
+    return os.environ.get("BRIDGE_KOFIX_LLM_URL") or config.LLM_URL
+
+
+def llm_model():
+    return os.environ.get("BRIDGE_KOFIX_LLM_MODEL") or config.LLM_MODEL
+
 
 # 한자(통합·확장 A·호환)·가나·키릴·아랍·히브리·태국·데바나가리 — 한국어 서술에 섞이면 안 되는 글자
 RUN = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0e00-\u0e7f\u0900-\u097f]+")   # 코드값으로 적는다 — 글자로 쓰면 정규화(NFC)로 호환 한자 U+F900이 U+8C48로 바뀌어 한글까지 잡힘
@@ -92,15 +99,19 @@ def _replace(text, mapping):
 
 
 def _ask(batch):
-    body = {"model": LLM_MODEL, "temperature": 0.0, "max_tokens": 60 * len(batch) + 300,
+    if config.HELPER != "llm":       # 정제는 OpenAI 형식 보조 모델로만 한다(낱말 단위 호출이 많다)
+        raise config.HelperOff(config.HELPER_OFF_MSG)
+    url = llm_url()
+    body = {"model": llm_model(), "temperature": 0.0, "max_tokens": 60 * len(batch) + 300,
             "chat_template_kwargs": {"enable_thinking": False},
             "messages": [{"role": "system", "content": SYS},
                          {"role": "user", "content": json.dumps({"items": [{"word": w, "context": c} for w, c in batch]},
                                                                 ensure_ascii=False)}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "kofix", "schema": SCHEMA}}}
-    req = urllib.request.Request(LLM_URL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=120) as r:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=config.llm_headers(url))
+    with config.llm_slot(), urllib.request.urlopen(req, timeout=120) as r:
         d = json.load(r)
+        qwenuse.note_openai(url, body["model"], d, r.headers)
     got = json.loads(d["choices"][0]["message"]["content"]).get("items") or []
     # 순서로 짝짓는다 — Qwen4가 word 칸까지 한글로 바꿔 돌려줄 때가 있다(신의눈 실측)
     if len(got) == len(batch):
