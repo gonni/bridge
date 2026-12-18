@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 
-from . import config, runner, store, transcript
+from . import config, engines, runner, store, transcript
 
 HUB = runner.HUB
 _lock = threading.Lock()
@@ -103,6 +103,8 @@ def ask(sid, text):
     s = store.session(sid)
     if not s:
         raise KeyError(sid)
+    if engines.kind(s.get("backend")) == "codex":      # 곁 질문은 Claude Code 의 세션 갈래 기능을 쓴다 — Codex CLI 에는 없다
+        raise RuntimeError("Codex 세션에서는 곁 질문을 쓸 수 없습니다")
     p = _procs.get(sid)
     if p and p[1].poll() is None:
         raise RuntimeError("곁 질문 하나가 아직 답하는 중입니다")
@@ -117,14 +119,12 @@ def ask(sid, text):
     if has_tx:
         args += ["--resume", sid, "--fork-session"]
     backend = s.get("backend") or "claude"
-    if backend != "qwen" and s.get("model"):
+    if engines.is_claude(s) and s.get("model"):
         args += ["--model", s["model"]]
-    eff = s.get("effort") or ""
-    if backend == "qwen":
-        eff = runner.QWEN_EFFORT.get(eff, "")
+    eff = engines.cli_effort(s)
     if eff:
         args += ["--effort", eff]
-    env = runner.backend_env(backend)
+    env = runner.backend_env(backend, s.get("model"))
     try:
         proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, start_new_session=True)
@@ -173,7 +173,7 @@ def _pump(sid, item, proc):
             elif t == "result":
                 item["a"] = (o.get("result") or "".join(text_now)).strip()
                 # Qwen4는 gpu2에서 돌아 돈이 들지 않는다(CLI가 모르는 모델을 비싼 값으로 셈) → 비용 안 보임
-                item["cost"] = None if (store.session(sid) or {}).get("backend") == "qwen" else o.get("total_cost_usd")
+                item["cost"] = o.get("total_cost_usd") if engines.is_claude(store.session(sid)) else None
                 if o.get("is_error") or o.get("subtype") not in (None, "success"):
                     item["err"] = (o.get("result") or o.get("subtype") or "오류")[:500]
     finally:
@@ -184,7 +184,7 @@ def _pump(sid, item, proc):
         if rc and not item["a"] and not item["err"]:
             item["err"] = "멈춤" if rc in (-15, -9, 143) else ("종료 코드 %s: %s" % (rc, " / ".join(x for x in err_tail[-3:] if x)))[:500]
         item["done"] = True
-        if item.get("cost") and (store.session(sid) or {}).get("backend") != "qwen":
+        if item.get("cost") and engines.is_claude(store.session(sid)):
             s = store.session(sid) or {}
             store.update_session(sid, cost=round((s.get("cost") or 0.0) + item["cost"], 6))
         if _procs.get(sid, (None,))[0] == item["qid"]:

@@ -1,7 +1,7 @@
 // 토큰 사용량 창: 세션(맥락 크기 + 입출력 합계) · 프로젝트(세션별 + 폴더 전체 합계).
 // 숫자는 서버가 Claude Code 대화 기록(jsonl)의 응답별 usage를 더한 것(server/usage.py).
 import { h, icon, api, modal, ago, tok, toastErr, size } from './util.js';
-import { S } from './state.js';
+import { S, engine, engineKind, engineModel, engineName } from './state.js';
 import { t, tn, L, LOCALE } from './i18n.js';
 
 const comma = (n) => (n || 0).toLocaleString(LOCALE);
@@ -28,13 +28,14 @@ export function memoBox(value, save, placeholder) {
   return h('div.memo-wrap', h('div.memo-h', h('b', t('메모')), st), ta);
 }
 
-/** 세션의 맥락 한도: CLI가 알려 준 값 → 없으면 [1m] 모델은 100만 → 모름(0) */
+/** 세션의 맥락 한도: CLI가 알려 준 값 → 정해 둔 한도(BRIDGE_QWEN_CTX 등) → 없으면 [1m] 모델만 100만 → 모름(0) */
 export function ctxWindow(s, model) {
   if (!s) return 0;
   if (s.ctx_window) return s.ctx_window;
   const m = (model || '').replace(/\[1m\]$/i, '');
+  if (m && S.ctxWin && S.ctxWin[m]) return S.ctxWin[m];   // 정한 한도(관문 모델 포함)는 1M 폴백보다 앞선다
+  if (S.ctxWin && S.ctxWin['*']) return S.ctxWin['*'];    // *= 로 정한 「나머지 모델」 한도
   if (/\[1m\]$/i.test(model || '')) return 1e6;
-  if (m && S.ctxWin && S.ctxWin[m]) return S.ctxWin[m];
   if (/\[1m\]$/i.test(s.model || '')) return 1e6;
   return 0;
 }
@@ -92,6 +93,7 @@ export async function sessionUsage(sid) {
       h('div.v', tok(u.ctx), win ? h('span.faint', ` / ${tok(win)} (${Math.round(r * 100)}%)`) : null),
       win ? h('div.u-bar' + (r >= 0.9 ? '.bad' : r >= 0.7 ? '.warn' : ''), h('i', { style: { width: (r * 100).toFixed(1) + '%' } })) : null,
       h('p.faint', t('지난 요청 하나에 들어간 입력(대화 전체 + 도구 결과 + 지시문). 한도에 가까워지면 Claude Code가 앞부분을 압축합니다.') +
+        ' ' + t('도구를 쓸 때마다 대화가 통째로 다시 입력되므로 아래 누적 입력 합계는 지금 맥락보다 훨씬 커집니다.') +
         (win ? '' : ' ' + t('한도는 이 세션이 Bridge에서 한 번 응답하면 알 수 있습니다.')))),
     h('h4', t('이 세션의 누적 사용량')),
     totals(u.tot, u.sub),
@@ -105,7 +107,8 @@ function sessInfo(s) {
   const d = (ts) => ts ? new Date(ts * 1000).toLocaleString(LOCALE, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
   const rows = [
     [L('프로젝트', 'Project'), p ? p.name : t('(없음)')],
-    [t('엔진'), s.backend === 'qwen' ? `Qwen4 (${S.where})` : 'Claude' + (s.model ? ' · ' + s.model.replace(/^claude-/, '') : '')],
+    [t('엔진'), engineKind(s.backend) === 'claude' ? 'Claude' + (s.model ? ' · ' + s.model.replace(/^claude-/, '') : '')
+      : engine(s.backend).label + (engineKind(s.backend) === 'gateway' ? ` (${S.where})` : '') + ' · ' + ((engineModel(s.backend, s.model) || {}).displayName || s.model || t('기본'))],
     [t('만든 때'), d(s.created)], [t('마지막 활동'), d(s.updated)],
     [t('작업 폴더'), s.cwd || (p && p.path) || ''],
     [t('세션 id'), s.id],
@@ -125,7 +128,7 @@ export async function projectUsage(pid, open) {
   let u;
   try { u = await api(`/api/projects/${pid}/usage`); } catch (e) { toastErr(e); m.close(); return; }
   const rows = u.sessions.map((r) => h('tr.click', { onclick: () => { m.close(); open && open(r.id); }, title: t('이 세션 열기') },
-    h('th', h('span.ell', r.title || t('(제목 없음)')), h('small', [r.backend === 'qwen' ? 'Qwen4' : (r.model || '').replace(/^claude-/, ''), r.archived ? t('보관함') : '', ago(r.updated)].filter(Boolean).join(' · '))),
+    h('th', h('span.ell', r.title || t('(제목 없음)')), h('small', [engineKind(r.backend) === 'claude' ? (r.model || '').replace(/^claude-/, '') : engineName(r), r.archived ? t('보관함') : '', ago(r.updated)].filter(Boolean).join(' · '))),
     h('td', { title: r.ctx_window ? `${comma(r.ctx)} / ${comma(r.ctx_window)}` : comma(r.ctx) }, r.ctx ? [tok(r.ctx), r.ctx_window ? h('small', Math.round(100 * r.ctx / r.ctx_window) + '%') : null] : '–'),
     h('td', { title: comma(inSum(r.tot)) }, tok(inSum(r.tot))),
     h('td', { title: comma(r.tot.output) }, tok(r.tot.output)),

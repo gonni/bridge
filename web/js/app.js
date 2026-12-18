@@ -1,6 +1,7 @@
 // 시작: 로그인 → 상태 불러오기 → 화면 조립 → 실시간 연결 → 주소(#/s/<id>)에 따라 화면 열기
+import { envSetup } from './setup.js';
 import { h, api, toast, toastErr, confirmDlg, modal, copyText, shq, narrow, LS, $, U } from './util.js';
-import { S, on, emit, loadState, connect, runState, project } from './state.js';
+import { S, on, emit, loadState, connect, runState, project, engine, engineKind, engineModel } from './state.js';
 import { initSidebar, renderList } from './sidebar.js';
 import { initChat, openSession, openDraft, showHome, showPage, focusComposer } from './chat.js';
 import { initTasks, showTasksPage, T as TK } from './tasks.js';
@@ -13,6 +14,7 @@ import { initStatusBar } from './statusbar.js';
 import { initPush } from './push.js';
 import { initDialogs, newProject, projectSettings, importSessions, settings, switcher, pickProject } from './dialogs.js';
 import { initNet } from './net.js';
+import { notice } from './notices.js';
 import { t } from './i18n.js';
 
 const actions = {
@@ -24,6 +26,7 @@ const actions = {
   resume: (pid, cur) => importSessions(pid, { resume: true, cur }),   // /resume
   askBtw: (q) => askBtw(q),   // /btw
   settings: () => settings(),
+  envSetup: () => envSetup(),
   projectSettings: (p) => projectSettings(p),
   openPanel: (tab, pid) => { openPanel(tab, pid); if (tab === 'gpu') refreshGpu(true); },
   openTerminal: (pid) => showTerm(pid),   // 가운데 아래 터미널 도크(그 프로젝트의 셸, 없으면 새로)
@@ -46,7 +49,12 @@ const actions = {
     const s = S.sessions.get(sid);
     if (!s) return;
     const cwd = s.cwd || (project(s.project) || {}).path || '~';
-    copyText(`cd ${shq(cwd)} && ${s.backend === 'qwen' ? 'claude-qwen4' : 'claude'} --resume ${sid}`);
+    const e = engine(s.backend);
+    if (e.kind === 'codex' && !s.codex_thread) { toast(t('아직 Codex 대화가 시작되지 않았습니다 — 첫 메시지를 보낸 뒤에 복사하세요'), { err: true }); return; }
+    // 명령의 틀은 서버가 준다(관문 모델은 주소·열쇠 파일·모델을 환경 변수로, Codex는 자기 스레드 id로)
+    const cmd = (e.resume || 'claude --resume {sid}').replace(/\{sid\}/g, sid).replace(/\{thread\}/g, s.codex_thread || '')
+      .replace(/\{model\}/g, shq((engineModel(s.backend, s.model) || {}).value || s.model || ''));
+    copyText(`cd ${shq(cwd)} && ${cmd}`);
   },
   refreshGpu: (force) => refreshGpu(force),
   reload: () => loadState(),
@@ -158,9 +166,10 @@ async function start() {
   gpuLoop();
   on('sess', onSessEvent);
   on('state', updateTitle);
+  on('setup', () => refreshGpu(true));      // 환경 설정이 바뀌면 GPU 칸도 새 설정으로 다시 읽는다
   on('conn', (ok) => { document.body.classList.toggle('offline', !ok); });
   keys();
-  if (!S.hasPassword) toast(t('아직 비밀번호가 없습니다 — 설정에서 정해 두세요'), { action: { label: t('설정'), fn: settings }, ms: 9000 });
+  if (!S.hasPassword) toast(t('아직 비밀번호가 없습니다 — 설정에서 정해 두세요'), { action: { label: t('설정'), fn: settings }, bar: true });
 }
 
 // ======================================================================== gpu2 상태(주기적으로)
@@ -193,7 +202,7 @@ function onSessEvent({ sid, sess, why, quiet, prev }) {
   const title = sess.title || t('세션');
   const text = why === 'done' ? t('끝났습니다') : why === 'ask' ? t('응답을 기다립니다') : why === 'error' ? t('오류로 멈췄습니다') : null;
   if (!text) return;
-  if (sid !== S.cur) toast(t('「{0}」 {1}', title, text), { action: { label: t('열기'), fn: () => actions.open(sid) }, ms: 6000, err: why === 'error' });
+  if (sid !== S.cur) notice({ text: t('「{0}」 {1}', title, text), kind: why, sid, title });   // 머리줄 아래 막대 + 종 단추 기록(notices.js)
   if (document.hidden && LS.get('notify', true) && 'Notification' in window && Notification.permission === 'granted') {
     try {
       const n = new Notification(`${title} — ${text}`, { body: sess.summary || (project(sess.project) || {}).name || '', tag: sid, icon: U('/favicon.svg') });
@@ -214,8 +223,8 @@ function updateTitle() {
 async function handoff(sid) {
   const s = S.sessions.get(sid);
   if (!s) return;
-  if (s.backend === 'qwen') {
-    toast(t('Qwen4 세션은 데스크톱 앱으로 넘길 수 없습니다 — 「터미널에서 이어 하는 명령 복사」를 쓰세요'), { err: true, ms: 7000 });
+  if (engineKind(s.backend) !== 'claude') {
+    toast(t('Claude 세션만 데스크톱 앱으로 넘길 수 있습니다 — 「터미널에서 이어 하는 명령 복사」를 쓰세요'), { err: true, ms: 7000 });
     return;
   }
   if (!await confirmDlg(t('Mac 데스크톱 앱에서 열기'), t('여기서 돌던 Claude Code 프로세스를 멈추고, Mac의 Claude 데스크톱 앱(Code 탭)에서 이 대화를 이어 엽니다.\n나중에 여기서 다시 보내면 웹에서 이어집니다 — 그때는 데스크톱 쪽을 먼저 멈춰 주세요.'), { ok: t('넘기기') })) return;

@@ -1,8 +1,17 @@
-"""gpu2 작업 줄(gpuq :8194)과 GPU 상태(:8191)를 모아 화면에 줄 요약을 만든다.
+"""GPU 장비의 상태(와, 있으면 작업 줄)를 모아 화면에 줄 요약을 만든다.
 
-브라우저는 밖(인터넷)에 있으므로 gpu2 내부망 API는 이 서버가 대신 부른다. 읽기는 2초 캐시.
+정보를 얻는 길은 설정(BRIDGE_GPU_MODE)으로 고른다:
+  api    GPU 장비가 내주는 JSON API(docs/gpu-api.md) — 상태 API(:8191) · 작업 줄 API(gpuq :8194)
+  ssh    ssh 로 들어가 nvidia-smi 를 읽는다 — 장비에 아무것도 깔지 않아도 된다(작업 줄은 없음)
+  local  이 장비의 nvidia-smi
+  off    GPU 칸을 끈다
+브라우저는 밖(인터넷)에 있으므로 내부망 장비는 이 서버가 대신 부른다. 읽기는 2초 캐시.
 """
 import json
+import os
+import re
+import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -18,12 +27,124 @@ HIST_EVERY = 10
 HIST_KEEP = 3600
 
 
+# ---------------------------------------------------------------- 장비 상태 읽기(api · ssh · local)
+
+_NVQ = "index,uuid,name,utilization.gpu,utilization.memory,memory.used,memory.total,power.draw,power.limit,temperature.gpu,fan.speed"
+# 한 번 들어가서 GPU · GPU를 쓰는 프로세스 · CPU 부하 · 메모리를 함께 읽는다
+_SMI = ("nvidia-smi --query-gpu=%s --format=csv,noheader,nounits && echo '#apps' && "
+        "{ nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv,noheader,nounits 2>/dev/null; echo '#sys'; "
+        "cat /proc/loadavg 2>/dev/null; nproc 2>/dev/null; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo 2>/dev/null; true; }") % _NVQ
+SSH_TARGET = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]*(:\d{1,5})?$")     # 「user@host」「host:2222」「ssh 설정의 별칭」 — 옵션으로 읽힐 글은 받지 않는다
+_hw = {"t": 0.0, "key": None, "data": None, "err": None}
+_hw_lock = threading.Lock()
+
+
+def _f(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None          # "[N/A]" · "[Not Supported]"
+
+
+def parse_smi(text):
+    """nvidia-smi 출력 → 상태 API(docs/gpu-api.md)와 같은 모양 + ram · apps."""
+    sect, gpus, apps, sysl = "gpu", [], [], []
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if ln in ("#apps", "#sys"):
+            sect = ln[1:]
+            continue
+        if not ln:
+            continue
+        if sect == "sys":
+            sysl.append(ln)
+            continue
+        c = [x.strip() for x in ln.split(",")]
+        if sect == "gpu" and len(c) >= 11 and c[0].isdigit():
+            gpus.append({"index": int(c[0]), "uuid": c[1], "name": c[2], "util": _f(c[3]), "mem_util": _f(c[4]), "mem_used": _f(c[5]),
+                         "mem_total": _f(c[6]), "power": _f(c[7]), "power_limit": _f(c[8]), "temp": _f(c[9]), "fan": _f(c[10])})
+        elif sect == "apps" and len(c) >= 4:
+            apps.append({"uuid": c[0], "pid": c[1], "name": os.path.basename(c[2].split(" ")[0]) or c[2], "vram": round((_f(c[3]) or 0) / 1024, 2)})
+    by = {g["uuid"]: g["index"] for g in gpus}
+    out = {"gpus": gpus, "apps": [{"name": a["name"], "pid": a["pid"], "gpu": by.get(a["uuid"]), "vram": a["vram"]} for a in apps]}
+    load = _f(sysl[0].split()[0]) if sysl and sysl[0][:1].isdigit() else None
+    n = next((int(x) for x in sysl[1:3] if x.isdigit()), 0)
+    if load is not None and n:
+        out["cpu"] = {"usage": round(min(100.0, 100.0 * load / n), 1), "threads": n}      # 1분 부하 ÷ 코어 수(대강의 값)
+    mem = {m.group(1): int(m.group(2)) for m in (re.match(r"(MemTotal|MemAvailable):\s+(\d+)", x) for x in sysl) if m}
+    if mem.get("MemTotal"):
+        out["ram"] = {"total": round(mem["MemTotal"] / 1048576, 1), "avail": round(mem.get("MemAvailable", 0) / 1048576, 1)}
+    return out
+
+
+def _ssh_args(target):
+    if not SSH_TARGET.match(target or ""):
+        raise ValueError("ssh 대상은 user@host 꼴로 적습니다(포트는 host:2222)")
+    host, _, port = target.partition(":")
+    d = os.path.join("/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir(), "bridge-ssh-%d" % os.getuid())   # 소켓 경로는 짧아야 한다(100자쯤)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    # BatchMode: 비밀번호를 묻지 않는다(열쇠 로그인만). 연결 하나를 열어 두고 다시 쓴다(매번 새로 맺으면 느리다)
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ControlMaster=auto", "-o", "ControlPersist=120",
+            "-o", "ControlPath=" + os.path.join(d, "%C")] + (["-p", port] if port else []) + ["--", host, _SMI]
+
+
+def _run_smi(mode, timeout):
+    args = _ssh_args(config.GPU_SSH) if mode == "ssh" else ["/bin/sh", "-c", _SMI]
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("%d초 안에 답이 없습니다" % timeout)
+    except OSError as e:
+        raise RuntimeError(str(e))
+    d = parse_smi(r.stdout)
+    if not d["gpus"]:
+        tail = [x for x in (r.stderr or r.stdout or "").strip().splitlines() if x.strip()]
+        raise RuntimeError(tail[-1][:200] if tail else "nvidia-smi 가 GPU를 알려 주지 않았습니다")
+    return d
+
+
+def read_hw(timeout=8, fresh=False):
+    """장비 상태 — {"gpus": [...], "cpu": {...}, ("ram", "apps")}. 못 읽으면 예외. 2초(ssh·local 은 4초) 안에 읽은 것은 다시 쓴다."""
+    mode = config.GPU_MODE
+    key = (mode, config.GPU_STATUS, config.GPU_SSH)
+    ttl = 2.0 if mode == "api" else 4.0
+    with _hw_lock:
+        if not fresh and _hw["key"] == key and time.time() - _hw["t"] < ttl:
+            if _hw["err"]:
+                raise RuntimeError(_hw["err"])
+            return _hw["data"]
+        try:
+            if mode == "api":
+                if not config.GPU_STATUS:
+                    raise RuntimeError("상태 API 주소가 비어 있습니다")
+                data = _get(config.GPU_STATUS + "/api/status", timeout=min(timeout, 3))
+            elif mode in ("ssh", "local"):
+                data = _run_smi(mode, timeout)
+            else:
+                raise RuntimeError("꺼져 있습니다")
+            _hw.update(t=time.time(), key=key, data=data, err=None)
+            return data
+        except Exception as e:
+            _hw.update(t=time.time(), key=key, data=None, err=str(e))
+            raise RuntimeError(str(e))
+
+
+def reset():
+    """설정이 바뀌었다 — 읽어 둔 것을 버린다(시간 띠 기록 포함: 다른 장비의 것일 수 있다)."""
+    with _lock:
+        _cache.update(t=0, data=None)
+        HIST.clear()
+    with _hw_lock:
+        _hw.update(t=0.0, key=None, data=None, err=None)
+
+
 def sampler():
-    if not config.GPU_STATUS:
-        return
     while True:
         try:
-            gs = _get(config.GPU_STATUS + "/api/status", timeout=3)
+            if config.GPU_MODE == "off":
+                time.sleep(HIST_EVERY)
+                continue
+            gs = read_hw()
             g = {}
             for x in gs.get("gpus") or []:
                 pl = x.get("power_limit") or 0
@@ -65,14 +186,16 @@ def status(force=False):
         if not force and _cache["data"] and time.time() - _cache["t"] < 2.0:
             return _cache["data"]
     now = time.time()
+    mode = config.GPU_MODE
+    queue = mode == "api" and bool(config.GPUQ)          # 작업 줄(스케줄러)이 있나 — 없으면 장비 상태만 보인다
     res = {"ok": False, "ts": now, "dash": config.GPU_DASH_URL, "name": config.GPU_NAME,
-           "on": bool(config.GPUQ or config.GPU_STATUS)}
+           "on": mode != "off", "mode": mode, "queue": queue}
     if not res["on"]:
-        res["verdict"] = {"level": "down", "text": "설정 안 됨"}
+        res["verdict"] = {"level": "down", "text": i18n.tr("설정 안 됨")}
         return res
     try:
-        if not config.GPUQ:
-            raise ValueError("BRIDGE_GPUQ 가 비어 있습니다")
+        if not queue:
+            raise LookupError
         st = _get(config.GPUQ + "/api/state")
         res["ok"] = True
         res["gpus"] = st.get("gpus") or {}
@@ -86,18 +209,34 @@ def status(force=False):
         res["recent"] = [_job(j, snow) for j in (st.get("recent") or [])[:25]]
         res["events"] = (st.get("events") or [])[-20:]
         res["server_now"] = snow
+    except LookupError:
+        pass
     except Exception as e:
         res["error"] = "작업 줄(gpuq) 응답 없음: %s" % e
     try:
-        if not config.GPU_STATUS:
-            raise ValueError("off")
-        gs = _get(config.GPU_STATUS + "/api/status", timeout=2.5)
+        if mode == "api" and not config.GPU_STATUS:
+            raise LookupError
+        gs = read_hw(fresh=force)
         res["hw"] = [{k: g.get(k) for k in ("index", "name", "temp", "util", "mem_util", "mem_used", "mem_total",
                                              "power", "power_limit", "fan")} for g in gs.get("gpus") or []]
         cpu = gs.get("cpu") or {}
         res["cpu"] = {"util": cpu.get("usage"), "temp": cpu.get("temp"), "threads": cpu.get("threads")}
-    except Exception:
+        if not queue:                # 작업 줄이 없으면 장비 상태만으로 판을 채운다
+            res["ok"] = True
+            res["gpus"] = {str(g["index"]): {"name": g.get("name") or "", "total": round((g.get("mem_total") or 0) / 1024, 2),
+                                             "used": round((g.get("mem_used") or 0) / 1024, 2)} for g in res["hw"]}
+            res["free"] = {"vram": {k: round(v["total"] - v["used"], 2) for k, v in res["gpus"].items()}}
+            res["ram"] = gs.get("ram") or {}
+            if res["ram"]:
+                res["free"]["ram"] = res["ram"].get("avail") or 0
+            res["outside"] = [a for a in gs.get("apps") or [] if a.get("vram")]
+            res["server_now"] = now
+    except LookupError:
         res["hw"] = []
+    except Exception as e:
+        res["hw"] = []
+        if not queue:
+            res["error"] = "GPU 상태를 읽지 못했습니다: %s" % e
     with _lock:
         res["hist"] = list(HIST)
     res["verdict"] = verdict(res)

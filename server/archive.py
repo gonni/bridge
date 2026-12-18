@@ -16,7 +16,7 @@ import shutil
 import threading
 import time
 
-from . import config, store
+from . import config, engines, store
 
 ROOT = os.path.expanduser(os.environ.get("BRIDGE_ARCHIVE", "~/bridge-archive"))
 _lock = threading.Lock()
@@ -72,7 +72,7 @@ def _export_md(src, dst, s, proj):
     from . import taskconv
     lines = ["# " + (s.get("title") or "제목 없음"), "",
              "- 프로젝트: %s (%s)" % ((proj or {}).get("name", "?"), (proj or {}).get("path", "?")),
-             "- 세션: `%s` · 엔진: %s" % (s["id"], "Qwen4" if s.get("backend") == "qwen" else "Claude"),
+             "- 세션: `%s` · 엔진: %s" % (s["id"], engines.label(s)),
              "- 보관: %s" % time.strftime("%Y-%m-%d %H:%M")]
     if s.get("note"):
         lines += ["- 메모: " + s["note"].replace("\n", " / ")]

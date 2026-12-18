@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 
-from . import config, runner, store, transcript
+from . import config, engines, runner, store, transcript
 
 HUB = runner.HUB
 N = 3
@@ -97,14 +97,17 @@ def _branch(sid, s, cwd, i, content, out):
              [{"type": "text", "text": "\n".join(b.get("text", "") for b in content if b.get("type") == "text")}]
     args = [config.CLAUDE_BIN, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--no-session-persistence", "--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob",
-            "--max-turns", "40", "--effort", runner.QWEN_EFFORT.get(s.get("effort") or "", "xhigh")]
+            "--max-turns", "40"]
+    eff = engines.cli_effort(s)          # 심층·울트라 = 그 모델의 가장 높은 단계
+    if eff:
+        args += ["--effort", eff]
     if transcript.find(sid, cwd):
         args += ["--resume", sid, "--fork-session"]
     res = {"i": i, "name": name, "text": "", "err": "", "ms": 0, "tools": 0}
     out[i] = res
     t0 = time.time()
     try:
-        proc = subprocess.Popen(args, cwd=cwd, env=runner.backend_env("qwen"), stdin=subprocess.PIPE,
+        proc = subprocess.Popen(args, cwd=cwd, env=runner.backend_env("qwen", s.get("model")), stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError as e:
         res["err"] = "시작 실패: %s" % e

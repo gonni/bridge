@@ -48,10 +48,10 @@ async function load() {
 function onEvent(ev) {
   if (ev.state === 'done') {
     D.run = null; D.err = null; load();
-    if (D.active) toast(t('페르소나 분석 끝 — 세션 {0}개 읽음 · {1}', ev.analyzed, dur(ev.elapsed)), { ms: 5000 });
+    if (D.active) toast(t('페르소나 분석 끝 — 세션 {0}개 읽음 · {1}', ev.analyzed, dur(ev.elapsed)), { bar: true });
     return;
   }
-  if (ev.state === 'error') { D.run = null; D.err = ev; load(); if (!D.active) toast(t('페르소나 분석 실패: {0}', ev.error || ''), { err: true }); return; }
+  if (ev.state === 'error') { D.run = null; D.err = ev; load(); if (!D.active) toast(t('페르소나 분석 실패: {0}', ev.error || ''), { err: true, bar: true }); return; }
   D.run = { ...(D.run || {}), ...ev };
   drawPill();
   if (D.active) renderProgress();

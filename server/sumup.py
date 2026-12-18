@@ -248,7 +248,7 @@ def _run(sid, title):
         data = {"sid": sid, "t": time.strftime("%Y-%m-%dT%H:%M:%S"), "ts": time.time(), "size": size, "n_turns": len(turns),
                 "title": str(m.get("title") or ""), "overview": str(m.get("overview") or ""),
                 "decisions": lst("decisions"), "rules": lst("rules"), "open": lst("open"), "files": lst("files")[:15],
-                "flow": flow, "model": tasksync.LLM_MODEL, "elapsed": round(time.time() - t0, 1), "usage": usage,
+                "flow": flow, "model": tasksync.llm_model(), "elapsed": round(time.time() - t0, 1), "usage": usage,
                 "reused": sum(1 for k in new_cache if k in cache), "chunks": new_cache}
         try:
             data["kofix"] = _clean_hanja(data)

@@ -5,6 +5,16 @@
   bridge login-link    10분짜리 1회용 로그인 링크 만들기(비밀번호를 잊었을 때·처음 설정)
   bridge status        서버·세션 상태
   bridge logout-all    모든 기기 로그아웃
+  bridge models        고를 수 있는 엔진·모델·effort 단계 보기
+  bridge models --probe [모델…]
+                       로컬 모델(모델 서버)에 effort 단계를 하나씩 보내 보고, 받아 주는 단계를 기록(화면의 effort 목록이 됨).
+                       모델마다 짧은 호출 6번 — 열쇠 파일(BRIDGE_QWEN_KEY)이 있어야 한다
+  bridge config        환경 설정 보기(대화 모델·자동 정리 모델·GPU) — 화면의 「설정 › 환경」과 같은 값
+  bridge config set 이름 값 · unset 이름
+                       값 바꾸기·되돌리기(예: bridge config set BRIDGE_GPU_SSH me@gpu-box). 서버를 다시 띄우지 않아도 된다
+  bridge config key qwen|llm
+                       로컬 모델·자동 정리 모델 열쇠 넣기(입력은 화면에 안 보임)
+  bridge config check  연결 확인(claude codex gateway helper gpu · efforts 는 따로 적었을 때만)
 """
 import getpass
 import json
@@ -48,6 +58,58 @@ def main():
         if os.path.exists(st):
             d = json.load(open(st))
             print("프로젝트 %d개 · 세션 %d개" % (len(d.get("projects", {})), len(d.get("sessions", {}))))
+    elif cmd == "models":
+        from server import engines
+        if "--probe" in sys.argv[2:]:
+            only = [a for a in sys.argv[2:] if not a.startswith("-")]
+            if not config.read_key(config.QWEN_KEY_FILE):
+                sys.exit("로컬 모델 열쇠 파일이 없습니다: %s" % config.QWEN_KEY_FILE)
+            print("모델 서버 %s 에 물어 봅니다(모델마다 짧은 호출 6번)…" % config.QWEN_BASE_URL)
+            res = engines.probe(only or None, say=lambda m: print("  " + m, flush=True))
+            if not any(v["ok"] for v in res.values()):
+                sys.exit("받아 준 모델이 없습니다 — 주소(BRIDGE_QWEN_BASE_URL)·열쇠·모델 이름(BRIDGE_QWEN_MODELS)을 확인하세요")
+            print("기록했습니다: %s  (서버는 다시 띄우지 않아도 됩니다 — 화면을 새로 고치면 보입니다)" % os.path.join(config.DATA, "efforts.json"))
+        src = {"env": "설정", "probe": "모델 서버에 물어 봄", "guess": "예비 값(미확인)", "codex": "Codex 목록"}
+        for e in engines.catalog():
+            print("\n[%s] %s%s" % (e["id"], e["label"], "" if e["ok"] else "  — 준비 안 됨: " + e["why"]))
+            if e["kind"] == "claude":
+                print("  모델·effort 는 Claude Code CLI 가 알려 주는 목록을 씁니다(화면에서 확인)")
+            for m in e.get("models") or []:
+                lv = " · ".join(m.get("supportedEffortLevels") or []) or "(effort 없음)"
+                print("  %-22s %-18s effort: %s   [%s]%s" % (m["value"], m["displayName"] if m["displayName"] != m["value"] else "", lv,
+                                                           src.get(m.get("effortSource"), ""), "  ← 기본" if m["value"] == e.get("default") else ""))
+    elif cmd == "config":
+        from server import setup
+        a = sys.argv[2:]
+        sub = a[0] if a else "list"
+        try:
+            if sub == "set" and len(a) >= 3:
+                setup.save({a[1]: " ".join(a[2:])})
+            elif sub == "unset" and len(a) == 2:
+                setup.save({a[1]: None})
+            elif sub == "key" and len(a) == 2 and a[1] in ("qwen", "llm"):
+                setup.save(None, {a[1] + "_key": getpass.getpass("열쇠(붙여 넣으면 보이지 않습니다, 비우면 지움): ")})
+            elif sub == "check":
+                for what in a[1:] or ["claude", "codex", "gateway", "helper", "gpu"]:
+                    r = setup.check(what)
+                    print("%-8s %s  %s" % (what, "됨  " if r["ok"] else "안 됨", r["msg"]))
+                return
+            elif sub != "list":
+                sys.exit("쓰는 법: bridge config [list] | set 이름 값 | unset 이름 | key qwen|llm | check [claude codex gateway efforts helper gpu]")
+        except setup.Bad as e:
+            sys.exit(str(e))
+        v = setup.view()
+        src = {"ui": "설정함", "env": "deploy.env", "default": ""}
+        for k, x in v["values"].items():
+            print("%-28s %-10s %s" % (k, src[x["source"]], x["value"]))
+        for n, x in v["secrets"].items():
+            print("%-28s %-10s %s" % ("(열쇠) " + n.replace("_key", ""), "있음" if x["set"] else "없음", x["file"]))
+        st = v["status"]
+        print("\n엔진: %s · 자동 정리 모델: %s · GPU: %s" % (
+            ", ".join(e["label"] + ("" if e["ok"] else "(준비 안 됨)") for e in st["engines"]) or "없음",
+            st["helper"]["name"] or "쓰지 않음", st["gpu_mode"]))
+        if sub != "list":
+            print("저장했습니다: %s  (돌고 있는 서버는 몇 초 안에 따라갑니다)" % st["file"])
     else:
         print(__doc__)
 

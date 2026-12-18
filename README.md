@@ -23,8 +23,15 @@ second window to see whether the GPU that serves your local model is busy.
 
 Bridge replaces that chain with one page:
 
-- **Any model, per session.** Claude models as the Claude Code CLI reports them, or your local model through an
-  Anthropic-compatible gateway. Switch model, reasoning effort and permission mode from the composer.
+- **Any model, per session.** Claude models as the Claude Code CLI reports them, your own models (Qwen and the like,
+  several at once) through an Anthropic-compatible gateway, or Codex through the Codex CLI. Switch model, reasoning
+  effort and permission mode from the composer.
+- **Decision helper.** The background model pulls the "which way should I go?" buried at the end of a long answer into
+  multiple choice, in a separate window (header button or `/decide`). The summary stays out of the conversation; only
+  your choices are sent to the session.
+- **Fits your setup.** Claude alone is enough. Register a local model, a company gateway, Codex or a GPU — whatever you
+  have — under **Settings › Environment**; changes apply on save, without restarting the server. A GPU can be read over
+  SSH with nothing installed on the box.
 - **GPU / LLM monitoring built in.** Utilisation, power, VRAM by owner, RAM, the job queue, and how many tokens your
   local model served today.
 - **A task map.** A graph of topics and steps linked to the conversations that work on them, kept up to date by the
@@ -38,7 +45,7 @@ Bridge replaces that chain with one page:
 
 | | |
 | --- | --- |
-| ![Composer with model, permission and effort selectors](docs/images/en/composer.png) | The composer carries four selectors: **backend** (Claude or the local model), **model**, **permission mode** and **effort**. The Claude model list and the effort levels each model supports are read from the Claude Code CLI itself, so new models appear without a Bridge update. The local backend runs the same Claude Code CLI pointed at your gateway (for example LiteLLM in front of vLLM). |
+| ![Composer with model, permission and effort selectors](docs/images/en/composer.png) | The composer carries four selectors: **engine** (Claude, a local model, or Codex), **model**, **permission mode** and **effort**. Effort lists only the levels the chosen model accepts. The Claude model list and the effort levels each model supports are read from the Claude Code CLI itself, so new models appear without a Bridge update. The local backend runs the same Claude Code CLI pointed at your gateway (for example LiteLLM in front of vLLM). |
 
 Permission modes: *allow all*, *auto-accept edits*, *ask every time*, *plan first*, *review only* (read-only — edit
 tools are blocked), and *auto*. With "ask every time", tool calls wait for you in a card:
@@ -170,7 +177,7 @@ pick them up.
 | ![Conversation summary](docs/images/en/summary.png) | **Flow summary and handoff** — the local model summarises a long session into overview, decisions, rules and open items; pick what to carry over and start a fresh session with that context. |
 | ![Token usage](docs/images/en/usage.png) | **Token usage** — context size per session, and input/output/cache totals per project and per model, read from Claude Code's own transcripts. |
 | ![Network status](docs/images/en/network.png) | **Connection status** — round-trip time every 5 s, split into "your side" and "home side" when served through Cloudflare. |
-| ![Review-only mode](docs/images/en/readonly-review.png) | **Review only** — a read-only mode for both backends: the model can read and search, edit tools are refused. |
+| ![Review-only mode](docs/images/en/readonly-review.png) | **Review only** — a read-only mode for every engine: the model can read and search, edit tools are refused. |
 | ![Claude limits and 5-hour usage](docs/images/en/limits.png) | **Plan limits** — the Claude 5-hour and 7-day windows with reset times, and which projects and conversations used the current 5-hour window, ranked by share. |
 | ![Dev server relay](docs/images/en/devserver.png) | **Dev server** — a dev server running on the Mac (localhost:5173 and the like), relayed under a `/l/<key>/` address so it also opens on a phone. |
 | ![Settings](docs/images/en/settings.png) | **Settings** — defaults for new sessions, interface language, app push for this device, and list upkeep (automatic titles, auto-archive). |
@@ -216,7 +223,8 @@ browser ── https ── reverse proxy (nginx, Cloudflare, …) ── 127.0.
         │    → the same conversation opens in the terminal or the desktop app
         ├─ web terminal: pty + WebSocket
         ├─ GPU box: job-queue API + status API (polled and cached server-side)
-        └─ local model: Claude Code → Anthropic-compatible gateway → vLLM (or similar)
+        ├─ local models: Claude Code → Anthropic-compatible gateway → vLLM (or similar)
+        └─ Codex: adapter (codexshim) → codex exec
 ```
 
 - **No dependencies to install.** The server is plain Python; the web UI is plain ES modules with four vendored
@@ -231,7 +239,7 @@ Requirements: macOS, Python 3.13 (`/opt/homebrew/bin/python3.13`; override with 
 
 ```bash
 git clone https://github.com/gonni/bridge.git && cd bridge
-cp deploy.env.example deploy.env     # optional: public URL, local model, GPU box
+cp deploy.env.example deploy.env     # optional: public URL etc. — models and the GPU can be set in the UI
 ./deploy_mac.sh restart              # installs to ~/opt/bridge, registers a launchd job and starts it
 bridge passwd                        # set the login password (10+ characters)
 open http://127.0.0.1:8198/
@@ -267,9 +275,10 @@ To reach it from outside, put an HTTPS reverse proxy in front of `127.0.0.1:8198
 - **Two UI languages, English and Korean.** The language setting also switches server messages and what the local
   model writes (titles, summaries, progress reports). Text already stored — older titles and summaries — stays in the
   language it was written in.
-- The local backend is labelled **Qwen4** in the UI because that is what it was built around; the model name, gateway
-  and endpoints are settings, so any model your gateway serves will work. Effort mapping (`low / high / xhigh`) follows
-  Qwen4's reasoning levels.
+- The gateway engine was built around Qwen, but model names, gateway, endpoints and effort levels are all settings, so
+  any model your gateway serves will work. Helper features (titles, summaries) still say "Qwen4" in a few labels.
+- The Codex engine has no per-tool approval — the permission mode is its sandbox — and no side questions or desktop
+  hand-off.
 - The GPU panel needs the two APIs in [docs/gpu-api.md](docs/gpu-api.md). The scheduler used by the author is not part
   of this repository; without those settings the GPU tab is simply hidden.
 

@@ -120,14 +120,15 @@ function rootPath(r) {
   return (project(r.project) || {}).path || '';
 }
 
-export function openPanel(tab, pid) {
+export function openPanel(tab, pid, keep) {
   if (tab === 'term') { A.showTerm(pid); return; }   // 예전 탭 이름 — 이제 가운데 아래 도크
   if (!TABS.some(([k]) => k === tab)) tab = 'files';
   panel.hidden = false;
   if (tab !== P.tab || pid) {
     stopPreview();
     P.tab = tab;
-    if (tab === 'files' || tab === 'git') {
+    // keep: 부른 쪽이 P.root·P.dir·P.file 을 방금 정했다(대화 속 경로 열기) — 세션 뿌리로 되돌리지 않는다
+    if ((tab === 'files' || tab === 'git') && !keep) {
       const r = rootFor(pid);
       if (JSON.stringify(r) !== JSON.stringify(P.root)) { P.root = r; P.dir = ''; P.file = null; }
     }
@@ -790,25 +791,94 @@ function shareLink(root, path) {
 }
 
 /** 대화 속 경로를 눌렀을 때 */
-export function openPath(raw) {
+export async function openPath(raw) {
   let p = String(raw).trim().replace(/:\d+(:\d+)?$/, '');
   if (p.startsWith('~/')) p = S.home + p.slice(1);
   const s = S.cur ? S.sessions.get(S.cur) : null;
   const up = p.match(/\/bridge-data\/uploads\/([0-9a-f-]{36})\/([^/]+)$/);
   if (up) { window.open(U(`/api/uploads/${up[1]}/${encodeURIComponent(up[2])}`), '_blank', 'noopener'); return; }
-  let root = null, relp = null;
+  const proj = s ? project(s.project) : null;
+  // HTML·그림은 브라우저 새 탭에서 바로 — 경로를 찾는 동안 팝업 차단에 걸리지 않게 빈 탭을 누른 순간 먼저 연다
+  const kind = tabKind(p);
+  let w = null;
+  if (kind) { w = window.open('about:blank', '_blank'); if (w) w.opener = null; }
+  const show = async (root, relp, isDir, known) => {
+    if (w && !isDir) {
+      try {
+        if (!known) await api(`/api/files?${qs(root)}&op=stat&path=${encodeURIComponent(relp)}`);
+        w.location.href = await tabUrl(root, relp, kind);
+        return;
+      } catch { }
+    }
+    if (w) w.close();
+    showAt(root, relp, isDir);
+  };
+  // 상대경로: 세션 작업 폴더가 프로젝트의 하위 폴더일 수 있다(예: cwd = 프로젝트/docs/보고서) — 답에 쓰인 「docs/…」는 대개 프로젝트 기준.
+  //   「./ ../」로 시작하면 작업 폴더 기준이 분명하니 절대경로로 바꾸고, 아니면 프로젝트 → 작업 폴더 순으로 실제로 있는 쪽을 고른다
+  if (!p.startsWith('/') && /^\.\.?\//.test(p) && s && s.cwd) p = normPath(s.cwd + '/' + p);
+  if (!p.startsWith('/')) {
+    const relp = p.replace(/^\.\//, '').replace(/\/+$/, '');
+    const tries = [];
+    if (proj && proj.path) tries.push({ project: proj.id });
+    if (s && s.cwd && (!proj || s.cwd !== proj.path)) tries.push({ sid: s.id });
+    if (!tries.length && S.projects[0]) tries.push({ project: S.projects[0].id });
+    if (!tries.length) { if (w) w.close(); toast(t('열 수 없는 경로입니다: ') + p, { err: true }); return; }
+    const hit = await firstExisting(tries, relp);
+    if (!hit) { if (w) w.close(); w = null; }
+    await show(hit ? hit.root : tries[0], relp, hit ? hit.dir : false, !!hit);
+    return;
+  }
   const cands = [];
   if (s && s.cwd) cands.push([{ sid: s.id }, s.cwd]);
+  if (proj && proj.path) cands.push([{ project: proj.id }, proj.path]);
   for (const pr of S.projects) cands.push([{ project: pr.id }, pr.path]);
-  if (p.startsWith('/')) {
-    for (const [r, base] of cands) if (p === base || p.startsWith(base + '/')) { root = r; relp = p.slice(base.length + 1); break; }
-  } else if (cands.length) { root = cands[0][0]; relp = p.replace(/^\.\//, ''); }
-  if (!root && p.startsWith('/')) { root = { project: 'fs' }; relp = p.replace(/^\/+/, ''); }   // 프로젝트 밖 — Mac 전체 뿌리로
-  if (!root) { toast(t('열 수 없는 경로입니다: ') + p, { err: true }); return; }
+  let root = null, relp = null;
+  for (const [r, base] of cands) if (p === base || p.startsWith(base + '/')) { root = r; relp = p.slice(base.length + 1); break; }
+  if (!root) { root = { project: 'fs' }; relp = p.replace(/^\/+/, ''); }   // 프로젝트 밖 — Mac 전체 뿌리로
+  await show(root, relp, false, false);
+}
+
+/** 새 탭으로 여는 종류 — html(렌더링된 페이지) · image(원본 그림), 그 밖은 null(파일 칸에서) */
+function tabKind(p) {
+  const name = p.replace(/[?#].*$/, '').split('/').pop() || '';
+  if (/\.(html?|xhtml)$/i.test(name)) return 'html';
+  if (/\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(name)) return 'image';
+  return null;
+}
+
+/** 새 탭 주소 — HTML은 미리 보기 열쇠 주소(/p/…, 격리되어 상대 경로의 CSS·JS·그림도 불림), 그림은 원본 */
+async function tabUrl(root, relp, kind) {
+  if (kind === 'html') {
+    const fsDir = root.project === 'fs' ? relp.split('/').slice(0, -1).join('/') : null;   // Mac 전체 뿌리 — 열쇠는 그 파일의 폴더만
+    const base = await previewBase(root, fsDir);
+    return new URL(base + encPath(fsDir != null ? relp.split('/').pop() : relp), location.href).href;
+  }
+  return new URL(U(`/api/files/raw?${qs(root)}&path=${encodeURIComponent(relp)}`), location.href).href;
+}
+
+function showAt(root, relp, isDir) {
   P.root = root;
-  P.file = relp || null;
-  P.dir = relp ? relp.split('/').slice(0, -1).join('/') : '';
-  openPanel('files');
+  P.file = relp && !isDir ? relp : null;
+  P.dir = !relp ? '' : isDir ? relp : relp.split('/').slice(0, -1).join('/');
+  openPanel('files', null, true);
+}
+
+/** 뿌리 후보마다 그 경로가 있는지(파일 → 폴더 순) — 처음 있는 곳 {root, dir} 또는 null */
+async function firstExisting(roots, relp) {
+  for (const r of roots) {
+    try { await api(`/api/files?${qs(r)}&op=stat&path=${encodeURIComponent(relp)}`); return { root: r, dir: false }; } catch { }
+    try { await api(`/api/files?${qs(r)}&path=${encodeURIComponent(relp)}`); return { root: r, dir: true }; } catch { }
+  }
+  return null;
+}
+
+function normPath(p) {
+  const out = [];
+  for (const seg of p.split('/')) {
+    if (seg === '..') out.pop();
+    else if (seg && seg !== '.') out.push(seg);
+  }
+  return '/' + out.join('/');
 }
 
 // ======================================================================== git
@@ -875,7 +945,7 @@ function jobGpuLabel(j) {
 function renderGpu() {
   const g = S.gpu;
   if (!g) { bodyEl.replaceChildren(h('div.empty-s', h('span.spin'), ' ' + t('{0} 상태를 읽는 중…', S.gpuName))); A.refreshGpu(); return; }
-  if (g.on === false) { bodyEl.replaceChildren(h('div.empty-s', t('GPU 서버가 설정되지 않았습니다. 서버 환경 변수 BRIDGE_GPUQ · BRIDGE_GPU_STATUS 를 정하면 이 칸에 GPU 상태와 작업 줄이 보입니다.'))); return; }
+  if (g.on === false) { bodyEl.replaceChildren(h('div.empty-s', t('GPU가 설정되지 않았습니다. 설정 › 환경 설정에서 GPU 정보를 얻는 길(SSH · API)을 정하면 이 칸에 상태가 보입니다.'))); return; }
   const v = g.verdict || {};
   const now = g.server_now || g.ts;
   const q4 = (g.residents || {}).qwen4;
@@ -933,16 +1003,18 @@ function renderGpu() {
 
   // 줄 밖 프로세스
   if ((g.outside || []).length) {
-    kids.push(h('div.sect-h', icon('alert'), t('줄 밖에서 GPU를 쓰는 프로세스')));
+    kids.push(h('div.sect-h', icon('alert'), g.queue === false ? t('GPU를 쓰는 프로세스') : t('줄 밖에서 GPU를 쓰는 프로세스')));
     kids.push(h('div.jobs', g.outside.map((o) => h('div.job', h('div.top', h('b', o.name || o.cmd || String(o.pid || '')), h('span.chip.warn', 'GPU' + (o.gpu != null ? o.gpu : '?')), o.vram != null ? h('span.faint', `${Number(o.vram).toFixed(1)}GB`) : null)))));
   }
 
-  // 돌고 있는 작업
-  kids.push(h('div.sect-h', icon('zap'), t('실행 중'), h('span.chip', (g.running || []).length)));
-  kids.push((g.running || []).length ? h('div.jobs', g.running.map((j) => jobEl(j, 'run'))) : h('div.empty-s', t('돌고 있는 작업이 없습니다')));
-  // 줄
-  kids.push(h('div.sect-h', icon('clock'), t('대기 줄'), h('span.chip', (g.queued || []).length)));
-  kids.push((g.queued || []).length ? h('div.jobs', g.queued.map((j, i) => jobEl(j, 'q', i + 1))) : h('div.empty-s', t('기다리는 작업이 없습니다')));
+  if (g.queue !== false) {       // 작업 줄(스케줄러)이 있을 때만 — SSH · 상태 API만 쓰면 장비 상태만 보인다
+    // 돌고 있는 작업
+    kids.push(h('div.sect-h', icon('zap'), t('실행 중'), h('span.chip', (g.running || []).length)));
+    kids.push((g.running || []).length ? h('div.jobs', g.running.map((j) => jobEl(j, 'run'))) : h('div.empty-s', t('돌고 있는 작업이 없습니다')));
+    // 줄
+    kids.push(h('div.sect-h', icon('clock'), t('대기 줄'), h('span.chip', (g.queued || []).length)));
+    kids.push((g.queued || []).length ? h('div.jobs', g.queued.map((j, i) => jobEl(j, 'q', i + 1))) : h('div.empty-s', t('기다리는 작업이 없습니다')));
+  }
 
   // 시간 띠(최근 1시간)
   kids.push(h('div.sect-h', icon('list'), t('최근 1시간')));
@@ -950,13 +1022,11 @@ function renderGpu() {
 
   // 최근 끝난 작업
   const recent = (g.recent || []).slice(0, 12);
-  if (recent.length) {
-    kids.push(h('div.sect-h', t('최근 끝난 작업')));
-    kids.push(h('div.jobs', recent.map((j) => jobEl(j, 'done'))));
-  }
-  if ((g.events || []).length) {
-    kids.push(h('div.sect-h', t('기록')));
-    kids.push(h('div.events', g.events.slice().reverse().map((e) => h('div', e))));
+  if (recent.length) {          // 머리를 누르면 접고 펼침(접힌 상태는 브라우저에 기억)
+    const open = LS.get('gpu.recentOpen', true);
+    kids.push(h('div.sect-h.fold', { title: open ? t('접기') : t('펼치기'), onclick: () => { LS.set('gpu.recentOpen', !open); renderGpu(); } },
+      icon(open ? 'down' : 'chev'), t('최근 끝난 작업'), h('span.chip', recent.length)));
+    if (open) kids.push(h('div.jobs', recent.map((j) => jobEl(j, 'done'))));
   }
   // 이미 gpu2 화면이면 같은 부분은 그대로 둔다 — 통째로 바꾸면 마우스 올린 버튼이 4초마다 깜빡임(다른 탭에서 넘어올 때만 통째로)
   if (bodyEl.firstElementChild && bodyEl.firstElementChild.classList.contains('g-verdict')) patch(bodyEl, kids);
@@ -1005,7 +1075,8 @@ function timeline(g, now) {
     if (end < t0) continue;
     (lanes[ln] = lanes[ln] || []).push({ j, s: Math.max(start, t0), e: end });
   }
-  const names = ['GPU0', 'GPU1', 'CPU'];
+  const idx = [...new Set([...(g.hw || []).map((x) => x.index), ...Object.keys(g.gpus || {})].map(String))].sort((a, b) => a - b);
+  const names = [...(idx.length ? idx.map((i) => 'GPU' + i) : ['GPU0', 'GPU1']), 'CPU'];      // 장비에 있는 GPU 수만큼
   // 뒤 바탕 = 사용률(10초마다, 작업 줄 밖 Qwen4·ComfyUI 부하 포함), 앞 막대 = 작업 줄 작업
   const hist = (g.hist || []).filter((x) => x[0] >= t0);
   // 「기록 N분째」는 가장 오래된 기록 시각으로 판단 — 표본 개수(360개 미만)로 보면 359↔360개를 오가며

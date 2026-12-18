@@ -57,6 +57,16 @@ function enhance(el, ctx) {
     pre.appendChild(h('button.icon-btn.sm.copy', { title: t('복사'), onclick: () => copyText(code.textContent) }, icon('copy')));
   }
   if (ctx.onPath) {
+    // 링크로 쓴 파일 경로 — [panel.js](web/js/panel.js#L12) · [보고서](/Volumes/…/index.html) · [a](~/x.md)
+    //   그대로 두면 Bridge 주소 기준의 새 탭(없는 페이지)이 열린다 → 파일 열기로 돌린다(HTML·그림은 openPath 가 새 탭으로)
+    for (const a of el.querySelectorAll('a[href]')) {
+      const p = linkPath(a.getAttribute('href'));
+      if (!p) continue;
+      a.classList.add('path');
+      a.removeAttribute('target');
+      a.title = t('파일 판에서 열기');
+      a.addEventListener('click', (e) => { e.preventDefault(); ctx.onPath(p); });
+    }
     for (const c of el.querySelectorAll('code')) {
       if (c.parentElement && c.parentElement.tagName === 'PRE') continue;
       const p = c.textContent.trim();
@@ -67,4 +77,15 @@ function enhance(el, ctx) {
       }
     }
   }
+}
+
+/** 링크 주소가 파일 경로면 그 경로(줄 번호 #L12 → :12), 웹 주소·쪽 안 이동이면 null */
+function linkPath(href) {
+  if (!href || /^(#|[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return null;   // http: · mailto: · #절 · //호스트
+  let p = href;
+  try { p = decodeURIComponent(href); } catch { }
+  const line = (p.match(/#L(\d+)(?:-L?\d+)?$/) || [])[1];
+  p = p.replace(/[?#].*$/, '');
+  if (!p || p === '/' || p === '.') return null;
+  return line ? p + ':' + line : p;
 }

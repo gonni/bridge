@@ -86,4 +86,7 @@ export default {
   '보관됨': 'archived',
   '새 세션 — {0}': 'New session — {0}',
   '없음': 'None',
+  '이 모델은 effort를 받지 않습니다': 'This model doesn\'t take an effort level',
+  '기본 엔진': 'Default engine',
+  '그 모델이 받는 단계만 보입니다': 'Only the levels that model accepts are shown',
 };

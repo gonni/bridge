@@ -353,13 +353,27 @@ def _prior_context(sid, path, rec, start_off):
 # ======================================================================== 모델 부르기
 
 def _models_url():
-    u = tasksync.LLM_URL
+    u = tasksync.llm_url()
     return u.split("/chat/completions")[0] + "/models" if "/chat/completions" in u else u
 
 
+def helper_down():
+    """보조 모델을 못 쓰는 까닭 한 줄(화면에 보인다)."""
+    if config.HELPER == "off":
+        return config.HELPER_OFF_MSG
+    if config.HELPER == "claude":
+        return "Claude Code CLI를 찾지 못했습니다: %s" % config.CLAUDE_BIN
+    return "Qwen4(%s)에 닿지 않습니다" % _models_url()
+
+
 def qwen_ok():
+    """보조 모델을 지금 쓸 수 있나(이름은 예전 그대로 — 보조 모델이 Qwen4 하나뿐이던 때의 것)."""
+    if config.HELPER == "off":
+        return False
+    if config.HELPER == "claude":
+        return os.path.isfile(config.CLAUDE_BIN)
     try:
-        with urllib.request.urlopen(_models_url(), timeout=4) as r:
+        with urllib.request.urlopen(urllib.request.Request(_models_url(), headers=config.llm_headers(tasksync.llm_url())), timeout=4) as r:
             return r.status == 200
     except Exception:
         return False
@@ -566,7 +580,7 @@ class _Engine:
         self.qwen_down = mode == "claude"
         if mode in ("auto", "qwen") and not qwen_ok():
             if mode == "qwen":
-                raise QwenDown("Qwen4(%s)에 닿지 않습니다" % _models_url())
+                raise QwenDown(helper_down())
             self.qwen_down, self.note = True, "Qwen4에 닿지 않아 Claude로 분석했습니다"
 
     @property
@@ -823,7 +837,7 @@ def _item(sid, path, rec, s, since):
     return {"sid": sid, "bridge": bool(s), "title": (s or {}).get("title") or rec.get("title") or rec.get("title_q") or "(제목 없음)",
             "project": (p or {}).get("name") or os.path.basename((rec.get("cwd") or "").rstrip("/")),
             "pid": (p or {}).get("id") or "", "cwd": rec.get("cwd") or "", "entry": rec.get("entry") or "", "last_ts": rec["last_ts"],
-            "backend": (s or {}).get("backend") or "claude", "archived": bool((s or {}).get("archived")),
+            "backend": (s or {}).get("backend") or "claude", "model": (s or {}).get("model") or "", "archived": bool((s or {}).get("archived")),
             "state": d.get("state"), "done": [x for x in d.get("done") or [] if x.get("at", 0) >= since][-12:],
             "done_all": len(d.get("done") or []), "updated": d.get("updated"), "engine": d.get("engine"),
             "stale": stale, "live": _live(sid) if s else None}

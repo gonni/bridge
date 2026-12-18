@@ -35,7 +35,11 @@ and the task map all read the same files incrementally (they remember byte offse
 
 **The local model is a backend, not a second code path.** A local session is the same CLI with
 `ANTHROPIC_BASE_URL`, the auth token and every model alias pointed at your gateway. Everything else — tools,
-permissions, resume — behaves identically.
+permissions, resume — behaves identically. With several local models, each session picks one.
+
+**Codex is attached through one adapter.** `server/codexshim.py` runs `codex exec --json` per turn and re-emits its
+events in Claude Code's stream-json shape, so the server and the UI handle it on the same path without knowing what is
+running. The engine, model and effort lists are built in one place, `server/engines.py`.
 
 **Standard library only.** `http.server`, `threading`, `pty`, `subprocess`, `json`. The web UI is hand-written ES
 modules. Nothing to build, nothing to `pip install`; deployment is `rsync`.
@@ -213,6 +217,11 @@ processes as stale; applying stops idle ones and the rest after their turn (`rel
   `/api/push/pull?ep=<endpoint>`, so conversation titles never pass through the push service and no payload encryption is
   needed. Sent on session `done` / `ask` / `error`, skipped while a tab is visible (ping `v=1`, 40 s). Subscriptions that
   return 404/410 are dropped. Keys and subscriptions live in `DATA/push/` (0600).
+- **Decision helper** (`server/decide.py`, `web/js/decide.js`): the background model turns the last answer (the text after
+  the last user request and the last tool call) into a gist, things to consider, things to do yourself and
+  multiple-choice questions, shown in a separate window. That summary never enters the conversation; it is only cached
+  by content hash in `DATA/decide.json` (300 entries). Only the message built from the user's choices is sent to the
+  session as an ordinary message. Opened from the header button or `/decide`.
 - **Query summaries** (`server/qsum.py`): a long prompt is reduced by the local model to a title plus 1–6 points, cached by
   content hash in `DATA/qsum.json` (2,000 entries).
 - **5-hour usage** (`server/window.py`): the window starts at `five_hour.resetsAt − 5 h`. Transcripts (main and subagent)
@@ -259,6 +268,7 @@ server/
   saferm.py                                             decides whether an rm the CLI asks about is safe to auto-allow
   tidy.py  sessref.py  preview.py                       auto titles and archive, conversation references, HTML preview, file links
   relay.py  push.py  qsum.py  window.py                 dev-server relay, app push, query summaries, 5-hour usage
+  decide.py                                             decision helper (last answer → multiple choice)
   mcpman.py                                             MCP servers: read Claude Code config, edit via the CLI, connection test
   tasks.py  tasksync.py  taskapi.py  taskconv.py        task map board, automation, API, transcript reader
   gpu2.py  qwenuse.py                                   GPU box client, local-model daily usage

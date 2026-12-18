@@ -8,15 +8,30 @@
 | --- | --- |
 | macOS | launchd가 서버를 돌리고, 턴이 도는 동안 `caffeinate`가 Mac이 잠들지 않게 합니다 |
 | Python 3 | Homebrew Python 3.13으로 만들고 시험했습니다. 설치할 패키지 없음 — 표준 라이브러리만 씁니다 |
-| Claude Code CLI | 로그인된 상태로 `~/.local/bin/claude`(다르면 `BRIDGE_CLAUDE`) |
+| Claude Code CLI | 로그인된 상태(`claude auth login`). 위치는 자동으로 찾습니다(다르면 환경 설정이나 `BRIDGE_CLAUDE`) |
 | tmux | 권장. 세션은 `tmux -L bridge` 안에 붙잡혀 돕니다. 없으면 분리된 프로세스로 돕니다 |
 | git | 「바뀐 파일」 탭에 필요 |
 
-아래는 해당 기능을 쓸 때만 필요합니다.
+아래는 있을 때만 등록합니다. 없으면 그 기능만 빠지고 나머지는 그대로 됩니다.
 
-- **로컬 모델** — Anthropic Messages API를 내주는 관문(예: vLLM 앞의 LiteLLM)과, 업무 지도·요약·한국어 정제가 부를
-  OpenAI 형식 `/v1/chat/completions` 주소.
-- **GPU 서버** — [gpu-api.ko.md](gpu-api.ko.md)의 API 두 개.
+- **로컬 모델 · 사내 게이트웨이** — Anthropic Messages API를 내주는 모델 서버(예: vLLM 앞의 LiteLLM).
+- **자동 정리 모델** — 제목 짓기·요약·업무 지도·진행 현황을 맡는 모델. OpenAI 형식 `/v1/chat/completions` 주소, 또는 Claude(요금제 한도를 씀),
+  또는 쓰지 않음.
+- **GPU** — SSH로 들어갈 수 있는 장비(`nvidia-smi`), 또는 [gpu-api.ko.md](gpu-api.ko.md)의 API.
+- **Codex CLI** — `codex login`이 된 상태.
+
+## 처음 설정
+
+설치하고 로그인한 뒤 **설정(톱니) › 환경 설정**을 엽니다. 쓸 것만 켜고 「저장하고 확인」을 누르면 연결을 바로 시험합니다.
+
+| 가진 것 | 정할 것 |
+| --- | --- |
+| Claude만 | 정할 것 없음. 자동 정리 모델은 「쓰지 않음」(또는 「Claude」) |
+| 로컬 모델·게이트웨이 | 로컬 모델을 켜고 주소·열쇠·모델 이름. 자동 정리 모델은 그 주소의 `/v1/chat/completions` |
+| GPU 장비 | 「SSH로 nvidia-smi 읽기」에 `user@host` — 터미널에서 `ssh user@host nvidia-smi`가 비밀번호 없이 되는지 먼저 확인 |
+
+화면 대신 터미널에서 하려면 `bridge config`를 씁니다(`bridge config set BRIDGE_GPU_SSH me@gpu-box`, `bridge config check`).
+같은 값을 `deploy.env`에 적어 둘 수도 있지만, 화면에서 정한 값이 앞섭니다.
 
 ## 설치하기
 
@@ -49,23 +64,33 @@ bridge logout-all
 
 ## 로컬 모델
 
-Bridge는 같은 Claude Code CLI를 `ANTHROPIC_BASE_URL`만 내 관문으로 바꿔 띄우고, 모든 모델 별칭을 모델 이름 하나로 돌립니다.
+아래 값은 환경 설정 화면의 「로컬 모델」「자동 정리 모델」 칸과 같습니다. Bridge는 같은 Claude Code CLI를 `ANTHROPIC_BASE_URL`만 내 모델 서버로 바꿔 띄우고, 모든 모델 별칭을 모델 이름 하나로 돌립니다.
 
 ```
-BRIDGE_QWEN_BASE_URL=http://localhost:4000         # /v1/messages 를 내주는 관문
-BRIDGE_QWEN_KEY=~/.config/bridge/local-llm.key     # 관문 API 키가 든 파일
-BRIDGE_QWEN_MODEL=qwen4-35b-a3b                    # 관문에 등록한 모델 이름
+BRIDGE_QWEN_BASE_URL=http://localhost:4000         # /v1/messages 를 내주는 모델 서버
+BRIDGE_QWEN_KEY=~/.config/bridge/local-llm.key     # 모델 서버 API 키가 든 파일
+BRIDGE_QWEN_MODELS="qwen4-35b-a3b=Qwen4 35B, qwen3.8-27b=Qwen3.8 27B"   # 모델 서버에 등록한 모델들(맨 앞이 기본)
 BRIDGE_LLM_URL=http://gpu-box:8001/v1/chat/completions
 BRIDGE_QWEN_METRICS=http://gpu-box:8001/metrics    # 선택: 하루 사용량 막대(vLLM Prometheus 지표)
 ```
 
 Qwen4를 이렇게 돌리며 알게 된 것:
 
-- effort는 `reasoning_effort`로 전달됩니다. Qwen4가 받는 값은 `low`·`high`·`xhigh`라서, Bridge가 보내기 전에
-  `medium → high`, `max → xhigh`로 바꿉니다.
+- effort는 `reasoning_effort`로 전달됩니다. 모델마다 받는 단계가 다르므로(Qwen4는 `low`·`high`·`xhigh`) 화면에는 그 모델이
+  받는 단계만 나옵니다. `bridge models --probe`가 모델 서버에 단계를 하나씩 보내 보고 되는 것만 기록합니다. 직접 정하려면
+  `BRIDGE_QWEN_EFFORTS`를 씁니다.
 - `심층(deep)`·`울트라(ultra)`는 모델 설정이 아니라 Bridge가 호출을 더 해서 만드는 단계입니다.
 - 로컬 세션에는 `CLAUDE_CODE_ATTRIBUTION_HEADER=0`을 넣습니다. 시스템 프롬프트가 바이트 단위로 같아야 추론 서버의 접두사 캐시가
   계속 맞기 때문입니다.
+
+## Codex
+
+Codex CLI가 설치돼 있고 `codex login`이 돼 있으면 엔진 목록에 **Codex**가 생깁니다. 모델과 effort 단계는 Codex가 받아 둔
+목록 그대로입니다. Claude Code와 다른 점:
+
+- 도구마다 허락을 묻지 않습니다. 권한 방식이 곧 샌드박스입니다 — 모두 허용 · 작업 폴더만 쓰기 · 자동 판단 · 검토만(읽기 전용).
+- 답은 글자 단위가 아니라 한 덩어리씩 나옵니다. 곁 질문과 데스크톱 앱으로 넘기기는 없습니다.
+- 대화 기록은 다른 세션과 같은 자리에 같은 형식으로 남아, 목록·검색·요약·사용량이 그대로 됩니다.
 
 ## 밖에서 들어오기
 

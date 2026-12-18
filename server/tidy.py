@@ -14,7 +14,7 @@ import threading
 import time
 import traceback
 
-from . import store, sumup, taskconv, tasksync
+from . import config, store, sumup, taskconv, tasksync
 
 PUBLISH = None            # app.main이 HUB.publish를 넣어 준다
 PUBLISH_SESS = None       # app.main이 넣어 준다: sid → 그 세션의 바뀐 정보를 화면에 알림
@@ -150,7 +150,7 @@ def retitle(sid, ask=None):
 def titles_pass(now=None):
     global _off_until
     now = now or time.time()
-    if not store.settings().get("auto_title", True) or now < _off_until:
+    if not store.settings().get("auto_title", True) or now < _off_until or config.HELPER == "off":
         return 0
     cands = [s for s in store.sessions() if _due(s, now)]
     cands.sort(key=lambda s: s.get("updated") or 0, reverse=True)

@@ -1,7 +1,7 @@
 // 왼쪽: 메뉴 한 줄(업무 지도·오늘 진행·페르소나·MCP) · 찾기 · 프로젝트(세션 묶음)·세션 목록 — 활성 | 보관 영역
 // GPU 한 줄·사용 한도·가져오기·설정은 아래 상태 표시줄(statusbar.js)로 옮겼다(12-15 — 목록 자리를 넓히려고).
 import { h, icon, api, ago, agoShort, menu, promptDlg, confirmDlg, toast, toastErr, $, LS } from './util.js';
-import { S, sessionsOf, runState, on } from './state.js';
+import { S, sessionsOf, runState, on, engineMark, engineKind, engineName } from './state.js';
 import { projectUsage, sessionUsage } from './usage.js';
 import { openArchive, archiveSession, reviveOpen } from './archive.js';
 import { tasksPill, T as TK } from './tasks.js';
@@ -290,7 +290,7 @@ function fill(el, s) {
       h('div.t', s.pinned ? icon('pin', 'pin') : null, TK.board && TK.board.sidx && TK.board.sidx[s.id] ? icon('map', 'pin') : null, s.note ? icon('edit', 'pin') : null,
         s.archived ? icon('archive', 'pin') : null, h('span.tt', s.title || t('새 세션'))),
       sub ? h('div.sub', h('span.ell', sub)) : null),
-    s.backend === 'qwen' ? h('span.q4m', { title: t('Qwen4 세션') }, 'Q4') : null,
+    engineMark(s) ? h('span.q4m' + (engineKind(s.backend) === 'codex' ? '.cx' : ''), { title: t('{0} 세션', engineName(s)) }, engineMark(s)) : null,
     h('span.when', agoShort(s.updated)),
     s.archived && !S.filter.trim() ? h('button.btn.small.out', { title: t('활성 목록으로 되돌리기'), onclick: (e) => { e.stopPropagation(); unarchive(s.id); } }, t('꺼내기')) : null,
     h('button.icon-btn.sm.more', { title: t('메뉴'), onclick: (e) => { e.stopPropagation(); sessMenu(e, s.id); } }, icon('more')));

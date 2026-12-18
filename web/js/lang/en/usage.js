@@ -29,6 +29,8 @@ export default {
   '지금 맥락 크기': 'Current context size',
   '지난 요청 하나에 들어간 입력(대화 전체 + 도구 결과 + 지시문). 한도에 가까워지면 Claude Code가 앞부분을 압축합니다.':
     'Input of the last single request (whole conversation + tool results + instructions). Near the limit, Claude Code compacts the earlier part.',
+  '도구를 쓸 때마다 대화가 통째로 다시 입력되므로 아래 누적 입력 합계는 지금 맥락보다 훨씬 커집니다.':
+    'Each tool use sends the whole conversation back as input, so the cumulative input total below is much larger than the current context.',
   '한도는 이 세션이 Bridge에서 한 번 응답하면 알 수 있습니다.': 'The limit becomes known once this session replies in Bridge.',
   '이 세션의 누적 사용량': 'Cumulative usage of this session',
   '대화 기록 파일을 아직 찾지 못했습니다(첫 메시지 전).': 'Transcript file not found yet (before the first message).',

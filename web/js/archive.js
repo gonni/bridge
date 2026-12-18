@@ -1,6 +1,6 @@
 // 보관함 창: 보관한 세션 목록(대화 기록은 SSD 보관 폴더 — server/archive.py). 열기(읽기) · 꺼내기 · 경로 복사.
 import { h, icon, api, modal, ago, size, toast, toastErr, copyText } from './util.js';
-import { S, project } from './state.js';
+import { S, project, engineChip } from './state.js';
 import { t, tn } from './i18n.js';
 
 export async function openArchive(open) {
@@ -32,7 +32,7 @@ export async function openArchive(open) {
   };
   const row = (x) => h('div.arc-row',
     h('div.arc-b', { onclick: () => { m.close(); open(x.id); }, title: t('열어서 읽기(보관 폴더에서) — 메시지를 보내면 저절로 꺼냅니다') },
-      h('div.t', x.backend === 'qwen' ? h('span.chip.q4', 'Q4') : null, ' ', x.title || t('(제목 없음)')),
+      h('div.t', engineChip(x), ' ', x.title || t('(제목 없음)')),
       h('div.s', [x.archived_at ? t('{0} 보관', ago(x.archived_at)) : '', x.moved ? size(x.bytes || 0) : t('목록에서만 숨김'), x.turns ? tn(x.turns, '질의 {0}개', '{0} query', '{0} queries') : ''].filter(Boolean).join(' · ')),
       x.note ? h('div.n', x.note) : null),
     h('div.arc-acts',

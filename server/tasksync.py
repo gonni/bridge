@@ -13,16 +13,27 @@ import json
 import os
 import queue
 import re
+import subprocess
 import threading
 import time
 import traceback
 import urllib.request
 import uuid
 
-from . import config, i18n, store, taskconv, tasks
+from . import config, i18n, qwenuse, store, taskconv, tasks
 
-LLM_URL = os.environ.get("BRIDGE_TASKS_LLM_URL", config.LLM_URL)
-LLM_MODEL = os.environ.get("BRIDGE_TASKS_LLM_MODEL", config.QWEN_MODEL)
+
+
+def llm_url():
+    return os.environ.get("BRIDGE_TASKS_LLM_URL") or config.LLM_URL
+
+
+def llm_model():
+    """기록에 남기는 보조 모델 이름."""
+    if config.HELPER == "claude":
+        return "claude:" + config.HELPER_CLAUDE_MODEL
+    return os.environ.get("BRIDGE_TASKS_LLM_MODEL") or config.LLM_MODEL
+
 JOB_DIR = os.path.join(tasks.STATE_DIR, "jobs")
 PLACE_FILE = os.path.join(tasks.STATE_DIR, "placements.json")
 BUDGET_CHARS = 60000
@@ -127,17 +138,50 @@ def _has_hanja(obj):
     return bool(HANJA.search(json.dumps(obj, ensure_ascii=False)))
 
 
+def _call_claude(system, user):
+    """보조 모델 = Claude Code CLI(`claude -p`, 도구·설정·기록 없이 한 번). 로컬 모델이 없는 환경용 — 요금제 한도를 쓴다."""
+    from . import runner
+    if not os.path.isfile(config.CLAUDE_BIN):
+        raise config.HelperOff("Claude Code CLI를 찾지 못했습니다: %s" % config.CLAUDE_BIN)
+    args = [config.CLAUDE_BIN, "-p", "--output-format", "json", "--model", config.HELPER_CLAUDE_MODEL,
+            "--system-prompt", system + "\n\n출력은 JSON 객체 하나만. 앞뒤 설명·코드 울타리(```) 없이.",
+            "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--max-turns", "1"]
+    cwd = os.path.join(config.DATA, "tmp")
+    os.makedirs(cwd, exist_ok=True)
+    with config.llm_slot():
+        r = subprocess.run(args, input=user, capture_output=True, text=True, timeout=600, cwd=cwd, env=runner.backend_env("claude"))
+    try:
+        o = json.loads(r.stdout)
+    except ValueError:
+        raise RuntimeError("Claude 응답을 읽지 못했습니다(종료 코드 %s): %s" % (r.returncode, (r.stderr or r.stdout)[-300:]))
+    if o.get("is_error"):
+        raise RuntimeError("Claude 오류: %s" % str(o.get("result"))[:300])
+    txt = (o.get("result") or "").strip()
+    a, b = txt.find("{"), txt.rfind("}")
+    if 0 <= a < b:
+        txt = txt[a:b + 1]
+    u = o.get("usage") or {}
+    return txt, {"prompt_tokens": (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0),
+                 "completion_tokens": u.get("output_tokens") or 0, "cost": o.get("total_cost_usd") or 0.0}
+
+
 def call_llm(system, user, temperature=0.3, max_tokens=6000):
+    if config.HELPER == "off":
+        raise config.HelperOff(config.HELPER_OFF_MSG)
+    if config.HELPER == "claude":
+        return _call_claude(system + i18n.llm_rule(), user + i18n.user_rule())
+    url = llm_url()
     body = {
-        "model": LLM_MODEL,
+        "model": llm_model(),
         "messages": [{"role": "system", "content": system + i18n.llm_rule()}, {"role": "user", "content": user + i18n.user_rule()}],   # 화면이 영어면 답도 영어로
         "response_format": {"type": "json_object"},
         "chat_template_kwargs": {"enable_thinking": False},
         "temperature": temperature, "max_tokens": max_tokens,
     }
-    req = urllib.request.Request(LLM_URL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as r:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=config.llm_headers(url))
+    with config.llm_slot(), urllib.request.urlopen(req, timeout=300) as r:
         d = json.load(r)
+        qwenuse.note_openai(url, body["model"], d, r.headers)
     return d["choices"][0]["message"]["content"], d.get("usage", {})
 
 
@@ -195,7 +239,7 @@ def list_jobs(node=None, sid=None, n=30):
 
 def _new_rec(kind, node=None, sid=None, trigger="manual"):
     return {"id": time.strftime("%m%d%H%M%S-") + uuid.uuid4().hex[:4], "kind": kind, "node": node, "sid": sid,
-            "trigger": trigger, "state": "queued", "created": tasks.now(), "model": LLM_MODEL}
+            "trigger": trigger, "state": "queued", "created": tasks.now(), "model": llm_model()}
 
 
 def placements():
@@ -635,6 +679,8 @@ def start():
 
 def on_turn(sid, turns):
     """runner가 Bridge 세션의 턴이 끝날 때마다 부른다 — 빨리 돌아와야 한다."""
+    if config.HELPER == "off":
+        return                       # 보조 모델이 없으면 자동 연결·동기화는 쉰다
     try:
         board = tasks.load()
         st = tasks.settings(board)
