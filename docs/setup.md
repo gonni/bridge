@@ -15,7 +15,7 @@
 Register these only if you have them. Without one, only that feature is missing; everything else works.
 
 - **A local model or company gateway** that speaks the Anthropic Messages API (for example LiteLLM in front of vLLM).
-- **A helper model** for titles, summaries, the task map and Today's progress: an OpenAI-style `/v1/chat/completions`
+- **A background model** for titles, summaries, the task map and Today's progress: an OpenAI-style `/v1/chat/completions`
   endpoint, or Claude (uses your plan limits), or none.
 - **A GPU** you can reach over SSH (`nvidia-smi`), or the APIs in [gpu-api.md](gpu-api.md).
 - **The Codex CLI**, signed in with `codex login`.
@@ -27,8 +27,8 @@ check" to test the connection right away.
 
 | You have | Set |
 | --- | --- |
-| Claude only | Nothing. Leave the helper model "Off" (or pick "Claude") |
-| A local model or gateway | Turn on gateway models: URL, key, model names. Point the helper model at its `/v1/chat/completions` |
+| Claude only | Nothing. Leave the background model "Off" (or pick "Claude") |
+| A local model or gateway | Turn on local models: URL, key, model names. Point the background model at its `/v1/chat/completions` |
 | A GPU box | "Read nvidia-smi over SSH" with `user@host` — first check that `ssh user@host nvidia-smi` works without a password |
 
 From a terminal use `bridge config` instead (`bridge config set BRIDGE_GPU_SSH me@gpu-box`, `bridge config check`).
@@ -65,7 +65,7 @@ shebang; run them as `python3 ~/opt/bridge/bin/bridge …` if that path does not
 
 ## Local model
 
-These values are the same as the "Gateway models" and "Helper model" fields under Environment. Bridge starts the same Claude Code CLI with `ANTHROPIC_BASE_URL` pointed at your gateway and every model alias mapped
+These values are the same as the "Local models" and "Background model" fields under Environment. Bridge starts the same Claude Code CLI with `ANTHROPIC_BASE_URL` pointed at your gateway and every model alias mapped
 to one model name:
 
 ```

@@ -310,7 +310,7 @@ def catalog():
     if config.QWEN_ON:
         local = config.QWEN_BASE_URL.startswith(("http://localhost", "http://127.0.0.1", "http://[::1]"))
         has_key = bool(config.read_key(config.QWEN_KEY_FILE))
-        why = no_cli if not cli else "" if has_key or local else "관문 열쇠가 없습니다 — 설정 › 환경에서 넣으세요"
+        why = no_cli if not cli else "" if has_key or local else "로컬 모델 열쇠가 없습니다 — 설정 › 환경에서 넣으세요"
         out.append({"id": "qwen", "kind": "gateway", "label": config.QWEN_LABEL, "where": config.QWEN_WHERE,
                     "ok": not why, "why": why,
                     "models": gateway_models(), "default": config.QWEN_MODEL, "resume": resume_cmd("qwen")})

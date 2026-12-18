@@ -54,7 +54,7 @@ export async function envSetup() {
   const keyPh = (s) => s.set ? t('저장됨{0} — 바꾸려면 새로 붙여 넣기', s.tail ? ' (…' + s.tail + ')' : '') : t('없음 — 여기에 붙여 넣기');
   const qKey = inp('', { type: 'password', placeholder: keyPh(sk), autocomplete: 'new-password' });
   const qModels = inp(V('BRIDGE_QWEN_MODELS') || V('BRIDGE_QWEN_MODEL'), { placeholder: 'qwen4-35b-a3b=Qwen4 35B, qwen3.8-27b=Qwen3.8 27B' });
-  const qEff = inp(V('BRIDGE_QWEN_EFFORTS'), { placeholder: t('비우면 관문에 물어 본 결과를 씀') + ' — qwen4-35b-a3b=low/high/xhigh' });
+  const qEff = inp(V('BRIDGE_QWEN_EFFORTS'), { placeholder: t('비우면 모델 서버에 물어 본 결과를 씀') + ' — qwen4-35b-a3b=low/high/xhigh' });
   const qCtx = inp(V('BRIDGE_QWEN_CTX'), { placeholder: 'qwen4-35b-a3b=262144, *=131072' });
   const qLabel = inp(V('BRIDGE_QWEN_LABEL'), { placeholder: 'Qwen' });
   const qWhere = inp(V('BRIDGE_QWEN_WHERE'), { placeholder: t('로컬') });
@@ -65,7 +65,7 @@ export async function envSetup() {
     const draw = () => {
       const have = new Set(ids().map((x) => x.split('=')[0].trim()));
       found.hidden = false;
-      found.replaceChildren(h('small.muted', t('관문에 있는 모델(눌러서 넣고 빼기):')), ...r.models.slice(0, 60).map((m) => h('button.chip' + (have.has(m) ? '.ok' : ''), {
+      found.replaceChildren(h('small.muted', t('모델 서버에 있는 모델(눌러서 넣고 빼기):')), ...r.models.slice(0, 60).map((m) => h('button.chip' + (have.has(m) ? '.ok' : ''), {
         type: 'button',
         onclick: () => { qModels.value = (have.has(m) ? ids().filter((x) => x.split('=')[0].trim() !== m) : [...ids(), m]).join(', '); draw(); },
       }, m)));
@@ -80,13 +80,13 @@ export async function envSetup() {
   // ---------------------------------------------------------------- ④ 보조 모델
   const hMode = select([['off', t('쓰지 않음')], ['llm', t('OpenAI 형식 주소(로컬 모델 · 게이트웨이)')], ['claude', t('Claude(요금제 한도를 씀)')]], st.helper.mode);
   const hUrl = inp(V('BRIDGE_LLM_URL'), { placeholder: 'http://127.0.0.1:8001/v1/chat/completions' });
-  const hModel = inp(V('BRIDGE_LLM_MODEL'), { placeholder: t('비우면 관문 기본 모델') });
-  const hKey = inp('', { type: 'password', placeholder: lk.set ? keyPh(lk) : st.llm_key_shared ? t('관문 열쇠를 함께 씀') : t('없음(열쇠가 필요 없는 주소면 비워 둠)'), autocomplete: 'new-password' });
+  const hModel = inp(V('BRIDGE_LLM_MODEL'), { placeholder: t('비우면 그 서버의 기본 모델') });
+  const hKey = inp('', { type: 'password', placeholder: lk.set ? keyPh(lk) : st.llm_key_shared ? t('로컬 모델 열쇠를 함께 씀') : t('없음(열쇠가 필요 없는 주소면 비워 둠)'), autocomplete: 'new-password' });
   const hPar = inp(V('BRIDGE_LLM_PARALLEL'), { type: 'number', min: 0, max: 64, placeholder: t('제한 없음'), style: { width: '110px' } });
   const hClaude = inp(V('BRIDGE_HELPER_CLAUDE_MODEL'), { placeholder: 'haiku' });
   const hLabel = inp(V('BRIDGE_HELPER_LABEL'), { placeholder: st.helper.name || t('자동') });
   const hLlm = h('div.setup-sub', row(field(t('주소(chat/completions)'), hUrl), field(t('모델 이름'), hModel)),
-    row(field(t('열쇠'), hKey, t('주소가 관문과 같은 서버면 비워도 관문 열쇠를 씁니다')), field(t('동시에 부르는 수'), hPar, t('열쇠마다 동시 호출 한도가 있는 게이트웨이에서 정합니다'))));
+    row(field(t('열쇠'), hKey, t('위 로컬 모델과 같은 서버면 비워도 그 열쇠를 씁니다')), field(t('동시에 부르는 수'), hPar, t('열쇠마다 동시 호출 한도가 있는 게이트웨이에서 정합니다'))));
   const hCl = h('div.setup-sub', field(t('Claude 모델'), hClaude, t('제목 짓기 · 요약 · 업무 지도 · 진행 현황을 Claude Code CLI 로 처리합니다. 대화가 나아갈 때마다 자동으로 부르므로 요금제 한도를 조금씩 씁니다. 가벼운 모델을 권합니다')));
   const hOff = h('p.muted.setup-sub', t('제목 자동 짓기 · 흐름 요약 · 업무 지도 자동화 · 페르소나 분석이 꺼집니다. 대화(코딩 세션)는 그대로 됩니다. 오늘의 진행 현황은 Claude 로 분석합니다.'));
 
@@ -109,10 +109,10 @@ export async function envSetup() {
   const oKrw = inp(V('BRIDGE_USD_KRW'), { type: 'number', min: 0, placeholder: '1450', style: { width: '110px' } });
 
   const qBody = h('div.setup-sub',
-    row(field(t('관문 주소'), qUrl, t('Anthropic 형식(/v1/messages)을 받는 관문 — LiteLLM 등')), field(t('열쇠'), qKey, t('파일 {0} 에 둡니다(권한 600)', sk.file))),
-    field(t('모델'), qModels, t('「관문에 등록한 이름=화면 이름」을 쉼표로 잇습니다. 맨 앞이 기본')), found,
-    field(t('effort 단계'), qEff, t('모델마다 받는 단계가 다릅니다. 비워 두고 「effort 확인」을 누르면 관문에 단계를 하나씩 보내 보고 되는 것만 남깁니다(모델마다 짧은 호출 6번)')),
-    field(t('맥락 한도(토큰)'), qCtx, t('모델이 한 번에 읽을 수 있는 토큰 수 — 관문·추론 서버에 정한 값(예: vLLM --max-model-len). 「모델=숫자」를 쉼표로 잇고 *=로 나머지를 정합니다. Claude 모델은 CLI가 알려 주므로 비워 둡니다')),
+    row(field(t('모델 서버 주소'), qUrl, t('Anthropic 형식(/v1/messages)을 받는 서버 — LiteLLM 같은 게이트웨이 등')), field(t('열쇠'), qKey, t('파일 {0} 에 둡니다(권한 600)', sk.file))),
+    field(t('모델'), qModels, t('「서버에 등록된 이름=화면 이름」을 쉼표로 잇습니다. 맨 앞이 기본')), found,
+    field(t('effort 단계'), qEff, t('모델마다 받는 단계가 다릅니다. 비워 두고 「effort 확인」을 누르면 서버에 단계를 하나씩 보내 보고 되는 것만 남깁니다(모델마다 짧은 호출 6번)')),
+    field(t('맥락 한도(토큰)'), qCtx, t('모델이 한 번에 읽을 수 있는 토큰 수 — 모델 서버에 정한 값(예: vLLM --max-model-len). 「모델=숫자」를 쉼표로 잇고 *=로 나머지를 정합니다. Claude 모델은 CLI가 알려 주므로 비워 둡니다')),
     row(field(t('엔진 이름'), qLabel), field(t('어디서 도는지'), qWhere, t('안내 문구에 쓰는 말 — 로컬 · 사내 등'))),
     h('div.setup-btns', checkBtn('gateway', t('저장하고 연결 확인'), showFound), checkBtn('efforts', t('effort 확인'))), mark('gateway'), mark('efforts'));
   const cBody = h('div.setup-sub', field(t('Claude Code CLI 경로'), cBin, t('비우면 자동으로 찾습니다. 로그인은 CLI 것을 그대로 씁니다(터미널에서 claude 를 한 번 실행)')),
@@ -164,8 +164,8 @@ export async function envSetup() {
   let base = collect();          // 열었을 때의 값 — 달라진 것만 보낸다(손대지 않은 deploy.env 값은 그대로 둔다)
   async function save(quiet) {
     const now = collect();
-    if (qOn.checked && !now.BRIDGE_QWEN_BASE_URL) { toastErr(new Error(t('관문 주소를 적으세요'))); qUrl.focus(); return false; }
-    if (now.BRIDGE_HELPER === 'llm' && !now.BRIDGE_LLM_URL) { toastErr(new Error(t('보조 모델 주소를 적으세요'))); hUrl.focus(); return false; }
+    if (qOn.checked && !now.BRIDGE_QWEN_BASE_URL) { toastErr(new Error(t('모델 서버 주소를 적으세요'))); qUrl.focus(); return false; }
+    if (now.BRIDGE_HELPER === 'llm' && !now.BRIDGE_LLM_URL) { toastErr(new Error(t('자동 정리 모델 주소를 적으세요'))); hUrl.focus(); return false; }
     if (now.BRIDGE_GPU_MODE === 'ssh' && !now.BRIDGE_GPU_SSH) { toastErr(new Error(t('SSH 대상을 적으세요'))); gSsh.focus(); return false; }
     const values = {};
     for (const k of Object.keys(now)) if (now[k] !== base[k]) values[k] = now[k];
@@ -201,9 +201,9 @@ export async function envSetup() {
         fromEnv ? ' ' + t('일부 값은 서버의 deploy.env 에서 왔습니다. 여기서 바꾸면 그 값보다 앞섭니다.') : ''),
       h('div.sect-h', { style: { padding: '0' } }, t('대화에 쓸 모델')),
       sect('Claude', t('Claude Code CLI'), h('label.check', cOn), cBody),
-      sect(t('관문 모델'), t('Qwen 같은 내 모델 · 사내 게이트웨이'), h('label.check', qOn), qBody),
+      sect(t('로컬 모델'), t('Qwen 같은 내 모델 · 사내 게이트웨이'), h('label.check', qOn), qBody),
       sect('Codex', t('OpenAI Codex CLI'), h('label.check', xOn), xBody),
-      h('div.sect-h', { style: { padding: '8px 0 0' } }, t('보조 모델 — 제목 · 요약 · 업무 지도 같은 뒷일')),
+      h('div.sect-h', { style: { padding: '8px 0 0' } }, t('자동 정리 모델 — 대화 제목 · 요약 · 업무 지도를 저절로 만듭니다(대화 답변에는 쓰지 않음)')),
       sect(t('무엇으로 할지'), null, null, h('div', h('div.setup-sub', hMode), hBody)),
       h('div.sect-h', { style: { padding: '8px 0 0' } }, t('GPU 상태')),
       sect(t('어디서 읽을지'), null, null, h('div', h('div.setup-sub', gMode), gBody)),

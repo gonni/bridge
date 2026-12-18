@@ -191,7 +191,7 @@ def check(what):
         return {"ok": True, "msg": "%s — %s · 모델 %d개" % (config.CODEX_BIN.replace(config.HOME, "~", 1), _version(config.CODEX_BIN), len(engines.codex_models()))}
     if what == "gateway":
         if not config.QWEN_ON:
-            return {"ok": False, "msg": "관문 주소를 먼저 정하세요"}
+            return {"ok": False, "msg": "모델 서버 주소를 먼저 정하세요"}
         key = config.read_key(config.QWEN_KEY_FILE)
         code, text = _http(config.QWEN_BASE_URL + "/v1/models", {"Authorization": "Bearer " + key, "x-api-key": key} if key else None)
         if code != 200:
@@ -199,10 +199,10 @@ def check(what):
         ids = _model_ids(text)
         miss = [m for m, _ in config.QWEN_MODELS if ids and m not in ids]
         return {"ok": not miss, "models": ids,
-                "msg": ("관문에 없는 모델: %s" % ", ".join(miss)) if miss else "연결됨 · 관문의 모델 %d개" % len(ids)}
+                "msg": ("모델 서버에 없는 모델: %s" % ", ".join(miss)) if miss else "연결됨 · 모델 서버의 모델 %d개" % len(ids)}
     if what == "efforts":
         if not config.QWEN_ON:
-            return {"ok": False, "msg": "관문 주소를 먼저 정하세요"}
+            return {"ok": False, "msg": "모델 서버 주소를 먼저 정하세요"}
         res = engines.probe(timeout=60)
         bad = ["%s: %s" % (m, r["error"][:120]) for m, r in res.items() if not r["ok"]]
         return {"ok": not bad, "levels": {m: r["levels"] for m, r in res.items() if r["ok"]},

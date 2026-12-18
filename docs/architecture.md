@@ -35,7 +35,7 @@ and the task map all read the same files incrementally (they remember byte offse
 
 **The local model is a backend, not a second code path.** A local session is the same CLI with
 `ANTHROPIC_BASE_URL`, the auth token and every model alias pointed at your gateway. Everything else — tools,
-permissions, resume — behaves identically. With several gateway models, each session picks one.
+permissions, resume — behaves identically. With several local models, each session picks one.
 
 **Codex is attached through one adapter.** `server/codexshim.py` runs `codex exec --json` per turn and re-emits its
 events in Claude Code's stream-json shape, so the server and the UI handle it on the same path without knowing what is
@@ -217,7 +217,7 @@ processes as stale; applying stops idle ones and the rest after their turn (`rel
   `/api/push/pull?ep=<endpoint>`, so conversation titles never pass through the push service and no payload encryption is
   needed. Sent on session `done` / `ask` / `error`, skipped while a tab is visible (ping `v=1`, 40 s). Subscriptions that
   return 404/410 are dropped. Keys and subscriptions live in `DATA/push/` (0600).
-- **Decision helper** (`server/decide.py`, `web/js/decide.js`): the helper model turns the last answer (the text after
+- **Decision helper** (`server/decide.py`, `web/js/decide.js`): the background model turns the last answer (the text after
   the last user request and the last tool call) into a gist, things to consider, things to do yourself and
   multiple-choice questions, shown in a separate window. That summary never enters the conversation; it is only cached
   by content hash in `DATA/decide.json` (300 entries). Only the message built from the user's choices is sent to the

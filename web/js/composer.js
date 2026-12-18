@@ -254,7 +254,7 @@ export class Composer {
         t('모델(다음 요청부터) — 목록은 Claude Code CLI가 알려 주는 그대로')));
     } else if ((e.models || []).length || cur) {
       kids.push(pill('', 'brain', engineModelLabel(c.backend, cur), engineModelOptions(c.backend, cur), cur, 'model', false,
-        kind === 'gateway' ? t('모델 — 관문에 등록해 둔 모델 가운데 고릅니다. 바꾸면 쉬고 있는 프로세스를 다시 띄웁니다') : t('모델(다음 요청부터) — 목록은 Codex가 받아 둔 그대로')));
+        kind === 'gateway' ? t('모델 — 모델 서버에 등록해 둔 모델 가운데 고릅니다. 바꾸면 쉬고 있는 프로세스를 다시 띄웁니다') : t('모델(다음 요청부터) — 목록은 Codex가 받아 둔 그대로')));
     }
     const m = c.mode || 'bypassPermissions';
     if (kind === 'codex') {
@@ -278,7 +278,7 @@ export class Composer {
       const em = engineModel(c.backend, c.model || '');
       const tip = kind === 'gateway'
         ? t('effort(생각 세기) — 이 모델이 받는 단계 {0}. 그 위 심층 = 가장 높은 단계 + 자동 검토, 울트라 = 갈래 3개 먼저 분석 + 종합 + 자동 검토(시간이 2~3배)', levels)
-          + (em && em.effortSource === 'guess' ? t(' · 단계 목록은 아직 확인 전의 예비 값입니다(터미널에서 bridge models --probe 로 관문에 물어 정합니다)') : '')
+          + (em && em.effortSource === 'guess' ? t(' · 단계 목록은 아직 확인 전의 예비 값입니다(터미널에서 bridge models --probe 로 모델 서버에 물어 정합니다)') : '')
         : kind === 'codex' ? t('effort(생각 세기) — 이 Codex 모델이 받는 단계 {0}', levels)
           : t('effort(생각 세기) — Claude Code 공식 단계 {0}(max가 가장 높음)', levels);
       kids.push(pill('', 'zap', 'effort: ' + (ev ? evLabel : t('기본')), eo, ev, 'effort', false, tip + t('. 바꾸면 쉬고 있는 프로세스를 다시 띄웁니다')));

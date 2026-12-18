@@ -183,7 +183,7 @@ export function showHome() {
       qa('plug', t('MCP 서버'), t('세션에 붙는 바깥 도구 — 등록·연결 시험·도구 목록'), () => A.openMcp()),
       qa('map', t('업무 지도'), t('업무 그래프 · 대화 연결 · Qwen 자동 동기화'), () => A.openTasks(null)),
       S.gpuOn ? qa('gpu', t('{0} 상태', S.gpuName), t('GPU 사용률과 돌고 있는 작업 보기'), () => A.openPanel('gpu'))
-        : qa('gear', t('환경 설정'), t('쓸 모델 · 보조 모델 · GPU 등록'), () => A.envSetup()),
+        : qa('gear', t('환경 설정'), t('대화 모델 · 자동 정리 모델 · GPU 등록'), () => A.envSetup()),
       qa('term', t('터미널'), t('프로젝트 폴더에서 셸 열기'), (e) => S.projects.length ? A.pickProject(e, (pid) => A.openTerminal(pid)) : A.newProject())),
     recent.length ? h('div.recent-list', h('h3', t('최근 세션')),
       recent.map((s) => h('div.sess', { onclick: () => A.open(s.id) },

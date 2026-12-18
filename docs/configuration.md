@@ -12,7 +12,7 @@ All settings are environment variables named `BRIDGE_*`. They are looked up in t
 
 ## Environment settings in the UI
 
-Models, the helper model and the GPU can be set under **Settings › Environment** without editing a file. With nothing
+Models, the background model and the GPU can be set under **Settings › Environment** without editing a file. With nothing
 set, only Claude (and Codex, if installed) shows up — no local model or GPU is required.
 
 ```
@@ -57,7 +57,7 @@ Only used by `deploy_mac.sh`:
 
 ## Engines and models
 
-There are three engines: **Claude** (the Claude Code CLI), **gateway models** (the same CLI pointed at your gateway —
+There are three engines: **Claude** (the Claude Code CLI), **local models** (the same CLI pointed at your gateway —
 Qwen and the like) and **Codex** (the OpenAI Codex CLI). `bridge models` prints what can be picked right now.
 
 | Variable | Default | Meaning |
@@ -66,15 +66,15 @@ Qwen and the like) and **Codex** (the OpenAI Codex CLI). `bridge models` prints 
 | `BRIDGE_QWEN` | on when a URL is set | Force the gateway engine `on` or `off` |
 | `BRIDGE_QWEN_BASE_URL` | *(empty)* | Anthropic-compatible gateway (`/v1/messages`) used by gateway-model sessions. The engine exists only when this is set |
 | `BRIDGE_QWEN_KEY` | `~/.config/bridge/local-llm.key` | File holding the gateway API key |
-| `BRIDGE_QWEN_MODELS` | `qwen4-35b-a3b` | Selectable gateway models: comma-separated `model name=label`, first is the default. The old single `BRIDGE_QWEN_MODEL` still works |
+| `BRIDGE_QWEN_MODELS` | `qwen4-35b-a3b` | Selectable local models: comma-separated `model name=label`, first is the default. The old single `BRIDGE_QWEN_MODEL` still works |
 | `BRIDGE_QWEN_EFFORTS` | *(empty)* | Effort levels each model accepts: `model=low/high/xhigh, other=low/medium/high, *=…`. Empty = the `bridge models --probe` result, then a guess from the name |
-| `BRIDGE_QWEN_CTX` | *(empty)* | Context limit (tokens) per model: `model=262144` or `model=256K` (K/M = ×1024), `*=131072` for the rest — the limit behind the context % bar. Gateway models get no limit from the CLI, so without this the bar is measured against 1M tokens |
+| `BRIDGE_QWEN_CTX` | *(empty)* | Context limit (tokens) per model: `model=262144` or `model=256K` (K/M = ×1024), `*=131072` for the rest — the limit behind the context % bar. Local models get no limit from the CLI, so without this the bar is measured against 1M tokens |
 | `BRIDGE_QWEN_LABEL` / `BRIDGE_QWEN_WHERE` | `Qwen` / GPU name | Engine button label, and the word for where it runs (e.g. `local`, `in-house`) |
 | `BRIDGE_CODEX` | `codex` on PATH → the ChatGPT app | Path to the Codex CLI; `off` disables the Codex engine. Models and effort levels come from Codex's own `~/.codex/models_cache.json` |
 | `BRIDGE_HELPER` | `llm` when a URL is set, else `off` | What does the background work (titles, summaries, task map, Today's progress). `llm` = the endpoint below, `claude` = the Claude Code CLI (uses your plan limits), `off` = none (only those features are turned off) |
 | `BRIDGE_HELPER_CLAUDE_MODEL` | `haiku` | Model used when the helper is `claude` |
-| `BRIDGE_HELPER_LABEL` | automatic | Name shown for the helper model |
-| `BRIDGE_LLM_URL` | *(empty)* | OpenAI-style endpoint of the helper model (`…/v1/chat/completions`) |
+| `BRIDGE_HELPER_LABEL` | automatic | Name shown for the background model |
+| `BRIDGE_LLM_URL` | *(empty)* | OpenAI-style endpoint of the background model (`…/v1/chat/completions`) |
 | `BRIDGE_LLM_MODEL` | the gateway default model | Model name to call on that endpoint |
 | `BRIDGE_LLM_KEY` | *(empty)* | Key file for that endpoint. When empty and the endpoint is on the gateway's host, the gateway key is used |
 | `BRIDGE_LLM_PARALLEL` | *(no cap)* | Most helper calls (summaries, clean-up, task map) in flight at once — for gateways that cap concurrent calls per key |
@@ -148,7 +148,7 @@ immediately, minimum interval) are in the task map's ✦ menu.
   btw/  summaries/  kofix/     side chats, flow summaries, clean-up results
   qwen_usage.json  rate.json   local-model daily usage, last seen Claude plan limits
   models.json  ctx_windows.json  model list and context sizes learned from the CLI
-  efforts.json                 effort levels per gateway model, as checked by `bridge models --probe`
+  efforts.json                 effort levels per local model, as checked by `bridge models --probe`
   codex/<session>.json         the thread id a Codex session resumes
   push/                        app push VAPID key and subscribed devices (0600)
   filelinks.json               file links sent to other devices (0600, dropped when expired)

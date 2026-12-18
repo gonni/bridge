@@ -1179,7 +1179,7 @@ class H(BaseHTTPRequestHandler):
             except config.HelperOff as e:
                 raise ApiError(503, str(e), why="helper_off")
             except Exception as e:
-                raise ApiError(503, "결정 항목을 만들지 못했습니다(보조 모델): %s" % e)
+                raise ApiError(503, "결정 항목을 만들지 못했습니다(자동 정리 모델): %s" % e)
         if act == "decide-persona":   # 결정 도우미의 질문마다 「내 페르소나라면」 고를 것·직접 쓸 답(server/decide.py, Qwen 전용)
             try:
                 return self.send_json(decide.persona_pick(sid, s.get("cwd"), fresh=bool(self.body().get("fresh"))))

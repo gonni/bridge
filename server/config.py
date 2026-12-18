@@ -272,7 +272,7 @@ class HelperOff(OSError):
     """보조 모델을 쓰지 않도록 돼 있다(BRIDGE_HELPER=off 또는 아무것도 정하지 않음). OSError 라서 「닿지 않음」과 같은 길로 처리된다."""
 
 
-HELPER_OFF_MSG = "보조 모델이 설정되지 않았습니다 — 설정 › 환경에서 정하세요"
+HELPER_OFF_MSG = "자동 정리 모델이 설정되지 않았습니다 — 설정 › 환경에서 정하세요"
 
 
 class llm_slot:

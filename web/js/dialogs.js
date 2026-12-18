@@ -223,7 +223,7 @@ export function settings() {
     title: t('설정'), cls: 'lg',
     body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
       h('button.btn.setup-open', { onclick: () => { m.close(); A.envSetup(); } }, icon('gear'),
-        h('span', h('b', t('환경 설정')), h('small.muted', t('쓸 모델(Claude · 내 모델 · Codex) · 보조 모델 · GPU 등록'))), icon('chev')),
+        h('span', h('b', t('환경 설정')), h('small.muted', t('대화 모델(Claude · 로컬 모델 · Codex) · 자동 정리 모델 · GPU 등록'))), icon('chev')),
       h('div.sect-h', { style: { padding: '0' } }, t('새 세션 기본값')),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' } },
         field(t('엔진'), backend), field(t('모델'), model), field(t('권한 방식'), mode, t('모두 허용 = 묻지 않고 실행(지금 CLI 사용 방식과 같음)')), field(t('effort(생각 세기)'), effort, t('그 모델이 받는 단계만 보입니다'))),

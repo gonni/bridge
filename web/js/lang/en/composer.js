@@ -71,11 +71,11 @@ export default {
   '준비 안 됨': 'not ready',
   '작업 폴더만 쓰기': 'Write in workspace only',
   '어느 엔진으로 돌릴지 — 첫 메시지 전에만 바꿀 수 있습니다': 'Which engine to run — can only be changed before the first message',
-  '모델 — 관문에 등록해 둔 모델 가운데 고릅니다. 바꾸면 쉬고 있는 프로세스를 다시 띄웁니다': 'Model — pick one registered on the gateway. Changing it restarts the idle process',
+  '모델 — 모델 서버에 등록해 둔 모델 가운데 고릅니다. 바꾸면 쉬고 있는 프로세스를 다시 띄웁니다': 'Model — pick one registered on the model server. Changing it restarts the idle process',
   '모델(다음 요청부터) — 목록은 Codex가 받아 둔 그대로': 'Model (from the next request) — the list is what Codex has fetched',
   'Codex 권한 — 도구마다 묻지 않고 샌드박스로 범위를 정합니다. 모두 허용: 제한 없음 · 작업 폴더만 쓰기: 폴더 밖 쓰기와 네트워크가 막힘 · 자동 판단: 막힌 일은 Codex 자동 검토가 승인 · 검토만: 읽기 전용': 'Codex permissions — no per-tool prompts; the sandbox sets the scope. Allow all: no limits · Write in workspace only: writes outside the folder and network are blocked · Auto: Codex auto-review approves blocked actions · Review only: read-only',
   '이 모델에 없는 단계 — 가장 가까운 단계로 보냅니다': 'Not a level of this model — the nearest level is sent',
   'effort(생각 세기) — 이 모델이 받는 단계 {0}. 그 위 심층 = 가장 높은 단계 + 자동 검토, 울트라 = 갈래 3개 먼저 분석 + 종합 + 자동 검토(시간이 2~3배)': 'Effort (thinking strength) — levels this model accepts: {0}. Above them, Deep review = highest level + automatic review; Ultra = 3 branches analyze first + synthesis + automatic review (2–3× the time)',
-  ' · 단계 목록은 아직 확인 전의 예비 값입니다(터미널에서 bridge models --probe 로 관문에 물어 정합니다)': ' · the level list is a provisional guess (run bridge models --probe in a terminal to ask the gateway)',
+  ' · 단계 목록은 아직 확인 전의 예비 값입니다(터미널에서 bridge models --probe 로 모델 서버에 물어 정합니다)': ' · the level list is a provisional guess (run bridge models --probe in a terminal to ask the model server)',
   'effort(생각 세기) — 이 Codex 모델이 받는 단계 {0}': 'Effort (thinking strength) — levels this Codex model accepts: {0}',
 };

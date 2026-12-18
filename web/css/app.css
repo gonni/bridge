@@ -574,8 +574,9 @@ body.resizing-x iframe { pointer-events: none; }
 .term-tab { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 4px 0 9px; border-radius: 7px; background: var(--bg-3); font-size: 12px; cursor: pointer; white-space: nowrap; border: 1px solid transparent; }
 .term-tab.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .term-tab.dead { opacity: .55; text-decoration: line-through; }
-.term-box { flex: 1; min-height: 0; background: #111214; padding: 6px 0 0 6px; }
-.term-box .xterm { height: 100%; }
+/* 여백은 .xterm 쪽에 — 크기 맞춤(addon-fit)은 부모 높이에서 .xterm 의 여백만 뺀다. 부모(.term-box)에 두면 그만큼 줄이 넘쳐 맨 아래 줄이 잘린다 */
+.term-box { flex: 1; min-height: 0; background: #111214; overflow: hidden; }
+.term-box .xterm { height: 100%; padding: 6px 0 4px 6px; }
 .term-keys { display: none; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--line); overflow-x: auto; }
 .term-keys button { height: 30px; min-width: 40px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--bg-2); font-size: 12px; font-family: var(--mono); }
 .term-keys button.on { background: var(--accent); color: var(--accent-ink); }

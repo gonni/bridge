@@ -9,14 +9,14 @@ export function openDecide(sid, { send, fill, setup }) {
   const body = h('div.dc');
   const sendBtn = h('button.btn.primary', { disabled: true }, icon('send'), t('세션에 보내기'));
   const fillBtn = h('button.btn', { disabled: true, title: t('보내지 않고 입력창에 넣어 둡니다 — 고쳐서 보낼 때') }, t('입력창에 넣기'));
-  const redoBtn = h('button.btn.ghost', { hidden: true, style: { marginRight: 'auto' }, title: t('보조 모델에게 마지막 답을 다시 읽힙니다') }, icon('refresh'), t('다시 읽기'));
+  const redoBtn = h('button.btn.ghost', { hidden: true, style: { marginRight: 'auto' }, title: t('자동 정리 모델에게 마지막 답을 다시 읽힙니다') }, icon('refresh'), t('다시 읽기'));
   let alive = true;          // 창을 닫은 뒤에 온 답은 그리지 않는다
   const m = modal({ title: t('결정 도우미'), cls: 'lg', body, onClose: () => { alive = false; },
     foot: [redoBtn, h('button.btn', { onclick: () => m.close() }, t('닫기')), fillBtn, sendBtn] });
 
   if (!S.helper.on) {       // 보조 모델이 없다 — 무엇을 하면 되는지만 알린다
     body.replaceChildren(h('div.dc-empty', icon('alert'),
-      h('p', t('결정 도우미는 보조 모델이 마지막 답을 읽어 만듭니다. 보조 모델이 아직 정해지지 않았습니다.')),
+      h('p', t('결정 도우미는 자동 정리 모델이 마지막 답을 읽어 만듭니다. 자동 정리 모델이 아직 정해지지 않았습니다.')),
       h('button.btn.primary', { onclick: () => { m.close(); setup(); } }, t('환경 설정에서 정하기'))));
     return;
   }

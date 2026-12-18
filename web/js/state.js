@@ -98,7 +98,7 @@ export async function loadState() {
   S.gpuOn = !st.gpu || st.gpu.on !== false;   // 예전 서버(칸 없음)는 켠 것으로
   S.gpuName = (st.gpu && st.gpu.name) || 'GPU';
   S.helper = st.helper || { mode: 'llm', on: true, name: 'Qwen4' };   // 보조 모델(예전 서버는 늘 로컬 모델)
-  setHelperName(S.helper.on ? S.helper.name : L('보조 모델', 'the helper model'));
+  setHelperName(S.helper.on ? S.helper.name : L('자동 정리 모델', 'the background model'));
   S.engines = st.engines || [];
   // 관문 모델이 도는 곳 이름(「Qwen (gpu-box)」) — 설정(BRIDGE_QWEN_WHERE) → GPU 서버 이름 → 「로컬」
   S.where = (engine('qwen').where) || (st.gpu && st.gpu.on ? S.gpuName : t('로컬'));

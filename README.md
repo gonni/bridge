@@ -26,7 +26,7 @@ Bridge replaces that chain with one page:
 - **Any model, per session.** Claude models as the Claude Code CLI reports them, your own models (Qwen and the like,
   several at once) through an Anthropic-compatible gateway, or Codex through the Codex CLI. Switch model, reasoning
   effort and permission mode from the composer.
-- **Decision helper.** The helper model pulls the "which way should I go?" buried at the end of a long answer into
+- **Decision helper.** The background model pulls the "which way should I go?" buried at the end of a long answer into
   multiple choice, in a separate window (header button or `/decide`). The summary stays out of the conversation; only
   your choices are sent to the session.
 - **Fits your setup.** Claude alone is enough. Register a local model, a company gateway, Codex or a GPU — whatever you
@@ -45,7 +45,7 @@ Bridge replaces that chain with one page:
 
 | | |
 | --- | --- |
-| ![Composer with model, permission and effort selectors](docs/images/en/composer.png) | The composer carries four selectors: **engine** (Claude, a gateway model, or Codex), **model**, **permission mode** and **effort**. Effort lists only the levels the chosen model accepts. The Claude model list and the effort levels each model supports are read from the Claude Code CLI itself, so new models appear without a Bridge update. The local backend runs the same Claude Code CLI pointed at your gateway (for example LiteLLM in front of vLLM). |
+| ![Composer with model, permission and effort selectors](docs/images/en/composer.png) | The composer carries four selectors: **engine** (Claude, a local model, or Codex), **model**, **permission mode** and **effort**. Effort lists only the levels the chosen model accepts. The Claude model list and the effort levels each model supports are read from the Claude Code CLI itself, so new models appear without a Bridge update. The local backend runs the same Claude Code CLI pointed at your gateway (for example LiteLLM in front of vLLM). |
 
 Permission modes: *allow all*, *auto-accept edits*, *ask every time*, *plan first*, *review only* (read-only — edit
 tools are blocked), and *auto*. With "ask every time", tool calls wait for you in a card:
@@ -223,7 +223,7 @@ browser ── https ── reverse proxy (nginx, Cloudflare, …) ── 127.0.
         │    → the same conversation opens in the terminal or the desktop app
         ├─ web terminal: pty + WebSocket
         ├─ GPU box: job-queue API + status API (polled and cached server-side)
-        ├─ gateway models: Claude Code → Anthropic-compatible gateway → vLLM (or similar)
+        ├─ local models: Claude Code → Anthropic-compatible gateway → vLLM (or similar)
         └─ Codex: adapter (codexshim) → codex exec
 ```
 

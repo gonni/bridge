@@ -120,14 +120,15 @@ function rootPath(r) {
   return (project(r.project) || {}).path || '';
 }
 
-export function openPanel(tab, pid) {
+export function openPanel(tab, pid, keep) {
   if (tab === 'term') { A.showTerm(pid); return; }   // 예전 탭 이름 — 이제 가운데 아래 도크
   if (!TABS.some(([k]) => k === tab)) tab = 'files';
   panel.hidden = false;
   if (tab !== P.tab || pid) {
     stopPreview();
     P.tab = tab;
-    if (tab === 'files' || tab === 'git') {
+    // keep: 부른 쪽이 P.root·P.dir·P.file 을 방금 정했다(대화 속 경로 열기) — 세션 뿌리로 되돌리지 않는다
+    if ((tab === 'files' || tab === 'git') && !keep) {
       const r = rootFor(pid);
       if (JSON.stringify(r) !== JSON.stringify(P.root)) { P.root = r; P.dir = ''; P.file = null; }
     }
@@ -797,6 +798,21 @@ export async function openPath(raw) {
   const up = p.match(/\/bridge-data\/uploads\/([0-9a-f-]{36})\/([^/]+)$/);
   if (up) { window.open(U(`/api/uploads/${up[1]}/${encodeURIComponent(up[2])}`), '_blank', 'noopener'); return; }
   const proj = s ? project(s.project) : null;
+  // HTML·그림은 브라우저 새 탭에서 바로 — 경로를 찾는 동안 팝업 차단에 걸리지 않게 빈 탭을 누른 순간 먼저 연다
+  const kind = tabKind(p);
+  let w = null;
+  if (kind) { w = window.open('about:blank', '_blank'); if (w) w.opener = null; }
+  const show = async (root, relp, isDir, known) => {
+    if (w && !isDir) {
+      try {
+        if (!known) await api(`/api/files?${qs(root)}&op=stat&path=${encodeURIComponent(relp)}`);
+        w.location.href = await tabUrl(root, relp, kind);
+        return;
+      } catch { }
+    }
+    if (w) w.close();
+    showAt(root, relp, isDir);
+  };
   // 상대경로: 세션 작업 폴더가 프로젝트의 하위 폴더일 수 있다(예: cwd = 프로젝트/docs/보고서) — 답에 쓰인 「docs/…」는 대개 프로젝트 기준.
   //   「./ ../」로 시작하면 작업 폴더 기준이 분명하니 절대경로로 바꾸고, 아니면 프로젝트 → 작업 폴더 순으로 실제로 있는 쪽을 고른다
   if (!p.startsWith('/') && /^\.\.?\//.test(p) && s && s.cwd) p = normPath(s.cwd + '/' + p);
@@ -806,9 +822,10 @@ export async function openPath(raw) {
     if (proj && proj.path) tries.push({ project: proj.id });
     if (s && s.cwd && (!proj || s.cwd !== proj.path)) tries.push({ sid: s.id });
     if (!tries.length && S.projects[0]) tries.push({ project: S.projects[0].id });
-    if (!tries.length) { toast(t('열 수 없는 경로입니다: ') + p, { err: true }); return; }
+    if (!tries.length) { if (w) w.close(); toast(t('열 수 없는 경로입니다: ') + p, { err: true }); return; }
     const hit = await firstExisting(tries, relp);
-    showAt(hit ? hit.root : tries[0], relp, hit ? hit.dir : false);
+    if (!hit) { if (w) w.close(); w = null; }
+    await show(hit ? hit.root : tries[0], relp, hit ? hit.dir : false, !!hit);
     return;
   }
   const cands = [];
@@ -818,14 +835,32 @@ export async function openPath(raw) {
   let root = null, relp = null;
   for (const [r, base] of cands) if (p === base || p.startsWith(base + '/')) { root = r; relp = p.slice(base.length + 1); break; }
   if (!root) { root = { project: 'fs' }; relp = p.replace(/^\/+/, ''); }   // 프로젝트 밖 — Mac 전체 뿌리로
-  showAt(root, relp, false);
+  await show(root, relp, false, false);
+}
+
+/** 새 탭으로 여는 종류 — html(렌더링된 페이지) · image(원본 그림), 그 밖은 null(파일 칸에서) */
+function tabKind(p) {
+  const name = p.replace(/[?#].*$/, '').split('/').pop() || '';
+  if (/\.(html?|xhtml)$/i.test(name)) return 'html';
+  if (/\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(name)) return 'image';
+  return null;
+}
+
+/** 새 탭 주소 — HTML은 미리 보기 열쇠 주소(/p/…, 격리되어 상대 경로의 CSS·JS·그림도 불림), 그림은 원본 */
+async function tabUrl(root, relp, kind) {
+  if (kind === 'html') {
+    const fsDir = root.project === 'fs' ? relp.split('/').slice(0, -1).join('/') : null;   // Mac 전체 뿌리 — 열쇠는 그 파일의 폴더만
+    const base = await previewBase(root, fsDir);
+    return new URL(base + encPath(fsDir != null ? relp.split('/').pop() : relp), location.href).href;
+  }
+  return new URL(U(`/api/files/raw?${qs(root)}&path=${encodeURIComponent(relp)}`), location.href).href;
 }
 
 function showAt(root, relp, isDir) {
   P.root = root;
   P.file = relp && !isDir ? relp : null;
   P.dir = !relp ? '' : isDir ? relp : relp.split('/').slice(0, -1).join('/');
-  openPanel('files');
+  openPanel('files', null, true);
 }
 
 /** 뿌리 후보마다 그 경로가 있는지(파일 → 폴더 순) — 처음 있는 곳 {root, dir} 또는 null */

@@ -14,8 +14,8 @@
 
 아래는 있을 때만 등록합니다. 없으면 그 기능만 빠지고 나머지는 그대로 됩니다.
 
-- **로컬 모델 · 사내 게이트웨이** — Anthropic Messages API를 내주는 관문(예: vLLM 앞의 LiteLLM).
-- **보조 모델** — 제목 짓기·요약·업무 지도·진행 현황을 맡는 모델. OpenAI 형식 `/v1/chat/completions` 주소, 또는 Claude(요금제 한도를 씀),
+- **로컬 모델 · 사내 게이트웨이** — Anthropic Messages API를 내주는 모델 서버(예: vLLM 앞의 LiteLLM).
+- **자동 정리 모델** — 제목 짓기·요약·업무 지도·진행 현황을 맡는 모델. OpenAI 형식 `/v1/chat/completions` 주소, 또는 Claude(요금제 한도를 씀),
   또는 쓰지 않음.
 - **GPU** — SSH로 들어갈 수 있는 장비(`nvidia-smi`), 또는 [gpu-api.ko.md](gpu-api.ko.md)의 API.
 - **Codex CLI** — `codex login`이 된 상태.
@@ -26,8 +26,8 @@
 
 | 가진 것 | 정할 것 |
 | --- | --- |
-| Claude만 | 정할 것 없음. 보조 모델은 「쓰지 않음」(또는 「Claude」) |
-| 로컬 모델·게이트웨이 | 관문 모델을 켜고 주소·열쇠·모델 이름. 보조 모델은 그 주소의 `/v1/chat/completions` |
+| Claude만 | 정할 것 없음. 자동 정리 모델은 「쓰지 않음」(또는 「Claude」) |
+| 로컬 모델·게이트웨이 | 로컬 모델을 켜고 주소·열쇠·모델 이름. 자동 정리 모델은 그 주소의 `/v1/chat/completions` |
 | GPU 장비 | 「SSH로 nvidia-smi 읽기」에 `user@host` — 터미널에서 `ssh user@host nvidia-smi`가 비밀번호 없이 되는지 먼저 확인 |
 
 화면 대신 터미널에서 하려면 `bridge config`를 씁니다(`bridge config set BRIDGE_GPU_SSH me@gpu-box`, `bridge config check`).
@@ -64,12 +64,12 @@ bridge logout-all
 
 ## 로컬 모델
 
-아래 값은 환경 설정 화면의 「관문 모델」「보조 모델」 칸과 같습니다. Bridge는 같은 Claude Code CLI를 `ANTHROPIC_BASE_URL`만 내 관문으로 바꿔 띄우고, 모든 모델 별칭을 모델 이름 하나로 돌립니다.
+아래 값은 환경 설정 화면의 「로컬 모델」「자동 정리 모델」 칸과 같습니다. Bridge는 같은 Claude Code CLI를 `ANTHROPIC_BASE_URL`만 내 모델 서버로 바꿔 띄우고, 모든 모델 별칭을 모델 이름 하나로 돌립니다.
 
 ```
-BRIDGE_QWEN_BASE_URL=http://localhost:4000         # /v1/messages 를 내주는 관문
-BRIDGE_QWEN_KEY=~/.config/bridge/local-llm.key     # 관문 API 키가 든 파일
-BRIDGE_QWEN_MODELS="qwen4-35b-a3b=Qwen4 35B, qwen3.8-27b=Qwen3.8 27B"   # 관문에 등록한 모델들(맨 앞이 기본)
+BRIDGE_QWEN_BASE_URL=http://localhost:4000         # /v1/messages 를 내주는 모델 서버
+BRIDGE_QWEN_KEY=~/.config/bridge/local-llm.key     # 모델 서버 API 키가 든 파일
+BRIDGE_QWEN_MODELS="qwen4-35b-a3b=Qwen4 35B, qwen3.8-27b=Qwen3.8 27B"   # 모델 서버에 등록한 모델들(맨 앞이 기본)
 BRIDGE_LLM_URL=http://gpu-box:8001/v1/chat/completions
 BRIDGE_QWEN_METRICS=http://gpu-box:8001/metrics    # 선택: 하루 사용량 막대(vLLM Prometheus 지표)
 ```
@@ -77,7 +77,7 @@ BRIDGE_QWEN_METRICS=http://gpu-box:8001/metrics    # 선택: 하루 사용량 �
 Qwen4를 이렇게 돌리며 알게 된 것:
 
 - effort는 `reasoning_effort`로 전달됩니다. 모델마다 받는 단계가 다르므로(Qwen4는 `low`·`high`·`xhigh`) 화면에는 그 모델이
-  받는 단계만 나옵니다. `bridge models --probe`가 관문에 단계를 하나씩 보내 보고 되는 것만 기록합니다. 직접 정하려면
+  받는 단계만 나옵니다. `bridge models --probe`가 모델 서버에 단계를 하나씩 보내 보고 되는 것만 기록합니다. 직접 정하려면
   `BRIDGE_QWEN_EFFORTS`를 씁니다.
 - `심층(deep)`·`울트라(ultra)`는 모델 설정이 아니라 Bridge가 호출을 더 해서 만드는 단계입니다.
 - 로컬 세션에는 `CLAUDE_CODE_ATTRIBUTION_HEADER=0`을 넣습니다. 시스템 프롬프트가 바이트 단위로 같아야 추론 서버의 접두사 캐시가
