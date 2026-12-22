@@ -83,9 +83,14 @@ Modes map to the CLI's permission modes, plus one Bridge adds:
 - **Review only** starts the CLI with `--permission-mode dontAsk`, `--disallowedTools Edit Write MultiEdit
   NotebookEdit` and an appended read-only instruction, and tags each message. Switching in or out restarts the idle
   process, because the deny list only applies at launch.
-- **Safe-rm auto-allow** (allow-all sessions only). Even with permissions bypassed, the CLI still asks when a
-  `bash -c '…'` script runs `rm` and it cannot verify the script (`decision_reason_type: safetyCheck`; allow rules
-  cannot turn this off). Bridge answers that one request itself when `server/saferm.py` finds every `rm` target to be
+- **Safety-check auto-allow** (allow-all sessions only, setting `auto_allow_bypass`, on by default). Even with
+  permissions bypassed, the CLI still asks about some commands as a safety check (`decision_reason_type: safetyCheck` —
+  `rm` inside `bash -c '…'`, `rm` on `$(…)` or variable targets, writes to `.git`, and so on; allow rules cannot turn
+  this off). Bridge (`runner._auto_allow`) answers every such tool permission request with "allow". Questions
+  (AskUserQuestion) and plan approval still ask, and so does `rm` whose target is literally a root path — `/`, `~`,
+  `$HOME`, `/Users[/name]`, `/Volumes/disk`, a system folder, or everything right under one (`/*`)
+  (`saferm.catastrophic`). Each auto-allow is written to `logs/audit.log` and shown as a one-line note in the chat.
+- **Safe-rm auto-allow** (only when the setting above is off, `auto_safe_rm`). Bridge answers a safety-check `rm` itself when `server/saferm.py` finds every `rm` target to be
   a literal path inside `/tmp` or the project folder — no variables, `$( )`, `~`, `..`, braces, top-level wildcards,
   `.git`, or symlinks leading outside; relative targets are refused when the command has an unknown `cd`, `source` or
   `eval`. Anything it cannot prove is asked as before, and the card shows why. Each auto-allow is written to

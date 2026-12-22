@@ -212,7 +212,7 @@ def _run(sid, title):
             r = cache.get(key)
             if not r:
                 rec = {}
-                r = tasksync.ask_json(SYSTEM_CHUNK, "## 대화 기록(턴 %d~%d)\n%s\n\n## 할 일\n위 턴들을 정리하라." % (ch[0][0], ch[-1][0], body), rec)
+                r = tasksync.ask_json(SYSTEM_CHUNK, "## 대화 기록(턴 %d~%d)\n%s\n\n## 할 일\n위 턴들을 정리하라." % (ch[0][0], ch[-1][0], body), rec, feature="sumup")
                 u = rec.get("usage") or {}
                 usage["prompt"] += u.get("prompt_tokens") or 0
                 usage["completion"] += u.get("completion_tokens") or 0
@@ -240,7 +240,7 @@ def _run(sid, title):
                     notes.append("- [%s] %s" % (label, v))
         brief = "\n".join("%d. %s → %s" % (f["n"], f["q"], f["a"]) for f in flow)
         rec = {}
-        m = tasksync.ask_json(SYSTEM_MERGE, "## 세션 이름\n%s\n\n## 턴 흐름\n%s\n\n## 구간별 메모\n%s\n\n## 할 일\n세션 전체 요약을 만들어라." % (title or "(없음)", brief, "\n".join(notes)), rec)
+        m = tasksync.ask_json(SYSTEM_MERGE, "## 세션 이름\n%s\n\n## 턴 흐름\n%s\n\n## 구간별 메모\n%s\n\n## 할 일\n세션 전체 요약을 만들어라." % (title or "(없음)", brief, "\n".join(notes)), rec, feature="sumup")
         u = rec.get("usage") or {}
         usage["prompt"] += u.get("prompt_tokens") or 0
         usage["completion"] += u.get("completion_tokens") or 0
@@ -248,7 +248,7 @@ def _run(sid, title):
         data = {"sid": sid, "t": time.strftime("%Y-%m-%dT%H:%M:%S"), "ts": time.time(), "size": size, "n_turns": len(turns),
                 "title": str(m.get("title") or ""), "overview": str(m.get("overview") or ""),
                 "decisions": lst("decisions"), "rules": lst("rules"), "open": lst("open"), "files": lst("files")[:15],
-                "flow": flow, "model": tasksync.llm_model(), "elapsed": round(time.time() - t0, 1), "usage": usage,
+                "flow": flow, "model": tasksync.llm_model("sumup"), "elapsed": round(time.time() - t0, 1), "usage": usage,
                 "reused": sum(1 for k in new_cache if k in cache), "chunks": new_cache}
         try:
             data["kofix"] = _clean_hanja(data)

@@ -396,6 +396,11 @@ def backend_env(backend, model=None):
             "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",   # vLLM 접두사 캐시 보호(claude-qwen4 와 같음)
             "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
         })
+        # CLI는 모르는 모델을 1M 창으로 보고 그 근처에서야 자동 압축한다 → 서버 맥락이 더 작으면 압축 전에 400이 난다.
+        # 정해 둔 한도(BRIDGE_QWEN_CTX 등)가 있으면 그 크기에서 압축하게 알려 준다(CLI 최솟값 100000).
+        win = gateway_ctx_window(m)
+        if win >= 100000:
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(win)
     return env
 
 
@@ -1227,7 +1232,7 @@ class Run:
                     "suggestions": req.get("permission_suggestions") or [], "description": req.get("description") or "",
                     "blocked_path": req.get("blocked_path"), "tool_use_id": req.get("tool_use_id"), "ts": time.time(),
                     "reason": req.get("decision_reason") or "", "reason_type": req.get("decision_reason_type") or ""}
-            if kind == "tool" and not self.silent and self._auto_safe_rm(rid, req, info):
+            if kind == "tool" and not self.silent and self._auto_allow(rid, info):
                 return
             self.pending[rid] = info
             self.activity = "응답 기다림: " + ("질문" if kind == "question" else "계획 승인" if kind == "plan" else tool)
@@ -1243,26 +1248,46 @@ class Run:
         except Exception:
             pass
 
-    def _auto_safe_rm(self, rid, req, info):
-        """「모두 허용」 세션에서 CLI가 안전 확인으로 따로 묻는 rm — 대상이 /tmp·프로젝트 폴더 안의 고정 경로뿐이면 대신 허용한다.
-        판별은 saferm.check(조금이라도 모르면 False → 평소처럼 카드로 묻는다). 설정 auto_safe_rm 으로 끈다."""
+    def _auto_allow(self, rid, info):
+        """「모두 허용」 세션에서 CLI가 따로 묻는 도구 권한 요청을 Bridge가 대신 허용한다.
+
+        CLI는 bypassPermissions에서도 안전 확인(decision_reason_type = safetyCheck — `bash -c '… rm …'`, `rm $(…)`,
+        .git·설정 파일 쓰기 등)은 따로 묻고, 이것은 허용 규칙으로 끌 수 없다. 그래서 여기서 답한다.
+        - 설정 auto_allow_bypass(기본 켬): 모두 허용. 단 rm 대상이 / · ~ · $HOME · /Users 처럼 뿌리 경로를 글자 그대로
+          가리키면(saferm.catastrophic) 카드로 묻는다.
+        - 그것을 끄면 예전처럼 auto_safe_rm: /tmp·프로젝트 폴더 안 고정 경로의 rm 만(saferm.check).
+        질문(AskUserQuestion)·계획 승인(ExitPlanMode)은 여기로 오지 않는다(kind != tool)."""
         try:
-            if info["tool"] != "Bash" or info["reason_type"] != "safetyCheck" or not saferm.REASON.search(info["reason"]):
-                return False
-            if store.settings().get("auto_safe_rm") is False:
-                return False
             s = store.session(self.sid) or {}
             if (s.get("mode") or "bypassPermissions") != "bypassPermissions":
                 return False
-            proj = store.project(s.get("project")) or {}
-            ok, why = saferm.check(info["input"].get("command"), s.get("cwd") or proj.get("path") or "", proj.get("path") or "")
-            info["auto_why"] = why                     # 묻게 되면 카드에 「자동 허용하지 않은 까닭」으로 보인다
-            if not ok:
-                return False
+            st = store.settings()
+            cmd = info["input"].get("command") if info["tool"] == "Bash" else None
+            if st.get("auto_allow_bypass") is not False:
+                bad = saferm.catastrophic(cmd) if cmd else None
+                if bad:
+                    info["auto_why"] = bad             # 묻게 되면 카드에 「자동 허용하지 않은 까닭」으로 보인다
+                    return False
+                if cmd:
+                    why = saferm.rm_parts(str(cmd)) or " ".join(str(cmd).split())[:160]
+                else:
+                    why = "%s %s" % (info["tool"], info["input"].get("file_path") or info["input"].get("path") or "")
+                    why = why.strip()[:160]
+                tag = "bypass"
+            else:
+                if (info["tool"] != "Bash" or info["reason_type"] != "safetyCheck" or not saferm.REASON.search(info["reason"])
+                        or st.get("auto_safe_rm") is False):
+                    return False
+                proj = store.project(s.get("project")) or {}
+                ok, why = saferm.check(cmd, s.get("cwd") or proj.get("path") or "", proj.get("path") or "")
+                info["auto_why"] = why
+                if not ok:
+                    return False
+                tag = "safe-rm"
             self._write({"type": "control_response",
                          "response": {"subtype": "success", "request_id": rid,
                                       "response": {"behavior": "allow", "updatedInput": info["input"]}}})
-            _audit("auto-allow %s Bash safe-rm %s" % (self.sid, why))
+            _audit("auto-allow %s %s %s [%s] %s" % (self.sid, info["tool"], tag, info["reason_type"] or "-", why))
             self._pub({"t": "perm_auto", "sid": self.sid, "tool_use_id": info["tool_use_id"], "why": why}, self.sid)
             return True
         except Exception:

@@ -2,8 +2,9 @@
 
   /opt/homebrew/bin/python3.13 tests/saferm_live.py
 
-「모두 허용」 세션에서 ① `bash -c 'rm -f /tmp/…/a.txt; …'` 는 카드 없이 지나가고(자동 허용 흔적·감사 기록, 파일이 지워짐)
-② 변수가 섞인 rm 은 지금처럼 카드로 묻는지(시험은 거부로 답함).
+「모두 허용」 세션(설정 auto_allow_bypass 기본 켬)에서 CLI가 안전 확인으로 묻는 두 명령 —
+① `bash -c 'rm -f /tmp/…/a.txt; …'` ② 변수가 섞인 rm — 이 모두 카드 없이 지나가는지(자동 허용 흔적·감사 기록, 파일이 지워짐).
+카드가 뜨면 시험은 거부로 답하고 FAIL 로 알린다. 뿌리 경로 rm 을 묻는 것은 saferm_test.py 에서(실제로 돌리지 않음).
 """
 import http.client
 import json
@@ -124,13 +125,12 @@ try:
             if e.get("t") == "msg":
                 print("   msg:", json.dumps(e.get("msg"), ensure_ascii=False)[:400])
     check("턴이 끝남", any(e.get("t") == "result" for e in events))
-    check("/tmp 고정 경로 rm → 자동 허용 흔적", len(autos) == 1 and "a.txt" in autos[0].get("why", ""), autos)
+    check("/tmp 고정 경로 rm → 자동 허용 흔적", len(autos) >= 1 and "a.txt" in autos[0].get("why", ""), autos)
     check("그 명령이 실제로 실행됨(파일 지워짐)", not os.path.exists(victim))
     log = open(os.path.join(data, "logs", "audit.log"), encoding="utf-8").read()
-    check("감사 기록", "auto-allow %s Bash safe-rm" % sid in log)
-    check("변수가 섞인 rm → 카드로 물음(안전 확인 사유·자동 허용하지 않은 까닭)",
-          len(asked) == 1 and asked[0]["tool"] == "Bash" and "BRIDGE_NOPE_UNSET" in asked[0]["input"].get("command", "")
-          and asked[0].get("reason_type") == "safetyCheck" and asked[0].get("auto_why"), [dict(a, input=str(a.get("input"))[:120]) for a in asked])
+    check("감사 기록", "auto-allow %s Bash bypass [safetyCheck]" % sid in log, log[-400:])
+    check("변수가 섞인 rm 도 자동 허용 흔적", len(autos) == 2 and "BRIDGE_NOPE_UNSET" in autos[1].get("why", ""), autos)
+    check("카드가 한 번도 뜨지 않음", not asked, [dict(a, input=str(a.get("input"))[:120]) for a in asked])
     stop.set()
 finally:
     srv.terminate()

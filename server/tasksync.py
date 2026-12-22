@@ -20,19 +20,24 @@ import traceback
 import urllib.request
 import uuid
 
-from . import config, i18n, qwenuse, store, taskconv, tasks
+from . import config, i18n, llmroute, llmstate, qwenuse, store, taskconv, tasks
 
 
 
-def llm_url():
-    return os.environ.get("BRIDGE_TASKS_LLM_URL") or config.LLM_URL
+def llm_url(feature="tasks"):
+    """이 기능이 지금 부를 로컬 모델 주소(못 쓰면 첫 로컬 모델 · BRIDGE_LLM_URL)."""
+    try:
+        rt = llmroute.resolve(feature)
+        if rt["kind"] == "llm":
+            return rt["url"]
+    except OSError:
+        pass
+    return os.environ.get("BRIDGE_TASKS_LLM_URL") or (config.LOCAL_LLMS[0]["url"] if config.LOCAL_LLMS else config.LLM_URL)
 
 
-def llm_model():
-    """기록에 남기는 보조 모델 이름."""
-    if config.HELPER == "claude":
-        return "claude:" + config.HELPER_CLAUDE_MODEL
-    return os.environ.get("BRIDGE_TASKS_LLM_MODEL") or config.LLM_MODEL
+def llm_model(feature="tasks"):
+    """기록에 남기는 보조 모델 이름 — 그 기능이 지금 부르면 쓸 것."""
+    return llmroute.name(feature)
 
 JOB_DIR = os.path.join(tasks.STATE_DIR, "jobs")
 PLACE_FILE = os.path.join(tasks.STATE_DIR, "placements.json")
@@ -165,33 +170,47 @@ def _call_claude(system, user):
                  "completion_tokens": u.get("output_tokens") or 0, "cost": o.get("total_cost_usd") or 0.0}
 
 
-def call_llm(system, user, temperature=0.3, max_tokens=6000):
-    if config.HELPER == "off":
-        raise config.HelperOff(config.HELPER_OFF_MSG)
-    if config.HELPER == "claude":
-        return _call_claude(system + i18n.llm_rule(), user + i18n.user_rule())
-    url = llm_url()
+def openai_json(rt, system, user, temperature=0.3, max_tokens=6000):
+    """로컬 모델(OpenAI 형식)에 JSON 답을 묻는다 — rt 는 llmroute.resolve 의 결과. (내용 글, usage)."""
+    url = rt["url"]
     body = {
-        "model": llm_model(),
-        "messages": [{"role": "system", "content": system + i18n.llm_rule()}, {"role": "user", "content": user + i18n.user_rule()}],   # 화면이 영어면 답도 영어로
+        "model": rt["model"],
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "response_format": {"type": "json_object"},
         "chat_template_kwargs": {"enable_thinking": False},
         "temperature": temperature, "max_tokens": max_tokens,
     }
+    if rt.get("effort"):             # 추론이 늘 켜진 모델(Muse 등)은 짧게 — BRIDGE_LOCAL_LLM_EFFORT
+        body["reasoning_effort"] = rt["effort"]
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=config.llm_headers(url))
-    with config.llm_slot(), urllib.request.urlopen(req, timeout=300) as r:
-        d = json.load(r)
-        qwenuse.note_openai(url, body["model"], d, r.headers)
-    return d["choices"][0]["message"]["content"], d.get("usage", {})
+    try:
+        with config.llm_slot(), urllib.request.urlopen(req, timeout=300) as r:
+            d = json.load(r)
+            qwenuse.note_openai(url, body["model"], d, r.headers)
+    except Exception as e:
+        if llmstate.conn_error(e):
+            llmstate.note_fail(e)
+        raise
+    llmstate.note_ok(rt["model"])
+    return d["choices"][0]["message"]["content"] or "", d.get("usage", {})
 
 
-def ask_json(system, prompt, rec):
+def call_llm(system, user, temperature=0.3, max_tokens=6000, feature="tasks", local_only=False):
+    """기능(feature)마다 고른 모델로 부른다(server/llmroute.py) — 못 쓰면 HelperOff(끔·없음) 또는 llmstate.Down(꺼져 있음), 둘 다 OSError."""
+    rt = llmroute.resolve(feature, local_only)
+    if rt["kind"] == "claude":
+        return _call_claude(system + i18n.llm_rule(), user + i18n.user_rule())
+    return openai_json(rt, system + i18n.llm_rule(), user + i18n.user_rule(), temperature, max_tokens)   # 화면이 영어면 답도 영어로
+
+
+def ask_json(system, prompt, rec, feature="tasks"):
     """JSON 답을 받는다. 한자가 섞이면 한 번 더 묻는다."""
-    raw, usage = call_llm(system, prompt)
+    rec["model"] = llm_model(feature)
+    raw, usage = call_llm(system, prompt, feature=feature)
     data = json.loads(raw)
     if _has_hanja(data):
         rec["retried"] = "한자 섞임 → 다시 요청"
-        raw, usage = call_llm(system + "\n\n주의: 직전 답에 한자가 섞였다. 한글만 쓴다.", prompt, temperature=0.2)
+        raw, usage = call_llm(system + "\n\n주의: 직전 답에 한자가 섞였다. 한글만 쓴다.", prompt, temperature=0.2, feature=feature)
         data = json.loads(raw)
     rec["hanja"] = _has_hanja(data)
     rec["usage"] = usage
@@ -607,6 +626,8 @@ def _enqueue(rec, front=False):
 def _scheduler():
     while True:
         time.sleep(3)
+        if llmroute.available("tasks")[2]:
+            continue                 # 업무 지도에 정한 로컬 모델이 꺼져 있는 동안은 미뤄 둔다 — 켜지면 그때 돈다
         now = time.time()
         due = []
         with _lock:
@@ -679,8 +700,10 @@ def start():
 
 def on_turn(sid, turns):
     """runner가 Bridge 세션의 턴이 끝날 때마다 부른다 — 빨리 돌아와야 한다."""
-    if config.HELPER == "off":
-        return                       # 보조 모델이 없으면 자동 연결·동기화는 쉰다
+    if llmroute.choice("tasks") == "off":
+        return                       # 업무 지도에 쓸 모델을 정하지 않았으면 자동 연결·동기화는 쉰다
+    if not store.settings().get("auto_refresh", True):
+        return                       # 자동 갱신 전체 끔(설정) — 업무 지도에서 손으로 동기화한다
     try:
         board = tasks.load()
         st = tasks.settings(board)

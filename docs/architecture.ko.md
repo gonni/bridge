@@ -76,8 +76,13 @@ CLI 프로세스는 서버의 자식이 아닙니다. `server/holder.py`가 전�
 - **검토만**은 CLI를 `--permission-mode dontAsk`, `--disallowedTools Edit Write MultiEdit NotebookEdit`, 덧붙인
   읽기 전용 지시로 띄우고 메시지마다 꼬리표를 붙입니다. 거부 목록은 띄울 때만 들어가므로, 이 방식으로 바꾸거나 풀면 쉬는 프로세스를
   다시 띄웁니다.
-- **안전한 rm 자동 허용**(「모두 허용」 세션만). 권한을 우회해도 CLI는 `bash -c '…'` 스크립트 안의 `rm`을 검사하지 못하면
-  따로 묻습니다(`decision_reason_type: safetyCheck`, 허용 규칙으로는 끌 수 없음). `server/saferm.py`가 모든 `rm` 대상이
+- **안전 확인 자동 허용**(「모두 허용」 세션만, 설정 `auto_allow_bypass` 기본 켬). 권한을 우회해도 CLI는 몇 가지 명령을 안전
+  확인으로 따로 묻습니다(`decision_reason_type: safetyCheck` — `bash -c '…'` 속 `rm`, `rm $(…)`·변수 대상, `.git` 쓰기 등,
+  허용 규칙으로는 끌 수 없음). Bridge(`runner._auto_allow`)가 이런 도구 권한 요청에 모두 대신 「허용」으로 답합니다. 질문
+  (AskUserQuestion)과 계획 승인은 그대로 묻고, `rm` 대상이 `/`·`~`·`$HOME`·`/Users[/이름]`·`/Volumes/디스크`·시스템 폴더(또는 그
+  바로 아래 전체 `/*`)를 글자 그대로 가리킬 때만(`saferm.catastrophic`) 카드로 묻습니다. 자동 허용은 `logs/audit.log`와 대화 화면
+  한 줄로 남습니다.
+- **안전한 rm 자동 허용**(위 설정을 껐을 때만, `auto_safe_rm`). `server/saferm.py`가 모든 `rm` 대상이
   `/tmp`나 프로젝트 폴더 안의 고정 경로임을 확인하면 Bridge가 그 요청에만 대신 답합니다 — 변수·`$( )`·`~`·`..`·중괄호·맨 위
   전체 지우기·`.git`·폴더 밖을 가리키는 링크는 통과하지 못하고, 알 수 없는 `cd`·`source`·`eval`이 있는 명령은 절대 경로 대상만
   통과합니다. 확인하지 못한 것은 지금처럼 카드로 묻고 까닭을 함께 보여 줍니다. 자동 허용은 `logs/audit.log`와 대화 화면 한 줄로

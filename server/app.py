@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import i18n
 from . import decide
 from . import setup as envsetup
-from . import archive, auth, btw, codexuse, config, deep, digest, engines, mcpman, persona, preview, files, kofix, gpu2, links, push, qsum, relay, runner, sessref, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, tidy, transcript, usage, window
+from . import archive, auth, btw, codexuse, config, deep, digest, engines, llmroute, llmstate, mcpman, persona, preview, files, kofix, gpu2, links, push, qsum, relay, runner, sessref, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, tidy, transcript, usage, window
 from .runner import HUB, RATE
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -73,6 +73,7 @@ def setup_watch():
             if config.reload_if_changed():
                 audit("setup reloaded (file changed)")
                 gpu2.reset()
+                llmstate.kick()
                 HUB.publish({"t": "setup"})
         except Exception:
             traceback.print_exc()
@@ -637,7 +638,13 @@ class H(BaseHTTPRequestHandler):
                     b["auto_archive_days"] = max(0, min(365, float(b["auto_archive_days"] or 0)))
                 except (TypeError, ValueError):
                     b.pop("auto_archive_days")
-            return self.send_json({"settings": store.update_settings(**b)})
+            if "llm_routes" in b:
+                b["llm_routes"] = llmroute.clean(b["llm_routes"])
+            res = {"settings": store.update_settings(**b)}
+            if "llm_routes" in b:
+                res["llm_routes"] = llmroute.view()
+                HUB.publish({"t": "llm", "llm": llmstate.status(), "routes": res["llm_routes"]})
+            return self.send_json(res)
         if path == "/api/projects":
             return self.create_project(self.body())
         if path == "/api/projects/order":
@@ -858,6 +865,8 @@ class H(BaseHTTPRequestHandler):
             "settings": store.settings(),
             "rate": RATE,
             "qwen": qwenuse.summary(),
+            "llm": llmstate.status(),       # 로컬 모델들이 지금 살아 있나(server/llmstate.py)
+            "llm_routes": llmroute.view(),  # 기능마다 어느 모델로 뒷일을 하나(server/llmroute.py)
             "codex": codexuse.summary(),
             "version": config.VERSION,
             "build": build_id(),
@@ -1077,7 +1086,10 @@ class H(BaseHTTPRequestHandler):
         b = self.body(limit=2 * 1024 * 1024)
         if act == "update":
             upd = {}
-            if b.get("title_auto"):          # 제목을 다시 자동으로 — 다음 정리 때 모델이 내용에 맞게 짓는다
+            if b.get("title_auto"):          # 제목을 다시 자동으로 — 지금 한 번 짓고(뒤에서), 그 뒤로는 자동 갱신이 켜져 있을 때 정리가 맡는다
+                ok, why, _ = llmroute.available("titles")
+                if not ok:
+                    raise ApiError(503, why)
                 upd["title_by"], upd["title_at"] = "auto", None
             elif "title" in b:
                 upd["title"] = str(b["title"])[:120]
@@ -1146,6 +1158,8 @@ class H(BaseHTTPRequestHandler):
                     r.relaunch, r.relaunch_why = True, again
             store.update_session(sid, **upd)
             r.publish_sess()
+            if b.get("title_auto"):
+                tidy.retitle_now(sid)
             return self.send_json(runner.public_session(sid))
         if act == "btw":   # 곁 질문 — 본 작업을 멈추지 않음
             text = (b.get("text") or "").strip()
@@ -1166,7 +1180,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 res = kofix.fix_and_save(sid, text)
             except Exception as e:
-                raise ApiError(502, "Qwen4 호출 실패: %s" % e)
+                raise ApiError(502, "로컬 모델 호출 실패: %s" % e)
             audit("kofix %s found=%s left=%s ip=%s" % (sid, res.get("found"), res.get("left"), self.client_ip()))
             return self.send_json(res)
         if act == "decide":    # 결정 도우미: 마지막 답 → 정할 것을 객관식으로(server/decide.py, 보조 모델). 대화에는 아무것도 넣지 않는다
@@ -1583,6 +1597,8 @@ def main():
     tidy.PUBLISH = HUB.publish       # 제목 자동 짓기 · 오래 안 본 대화 자동 보관
     tidy.PUBLISH_SESS = lambda sid: HUB.publish({"t": "sess", "sid": sid, "sess": runner.public_session(sid), "quiet": True})
     tidy.ACTIVE = runner.activity_of
+    llmstate.PUBLISH = lambda ev: HUB.publish(dict(ev, routes=llmroute.view()))   # 로컬 모델 꺼짐·켜짐 → 상태 표시줄 · 기능별 쉼
+    threading.Thread(target=llmstate.loop, daemon=True).start()
     threading.Thread(target=tidy.loop, daemon=True).start()
     threading.Thread(target=window.warm, daemon=True).start()   # 5시간 창 사용처 미리 셈
     HUB.hooks.append(lambda ev: push.on_event(ev, lambda pid: (store.project(pid) or {}).get("name", "")))   # 앱 푸시

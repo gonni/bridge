@@ -1,4 +1,6 @@
-"""안전한 rm 자동 허용(server/saferm.py + runner 의 _auto_safe_rm) 시험.
+"""「모두 허용」 세션의 자동 허용(server/saferm.py + runner 의 _auto_allow) 시험.
+
+확인(설정 auto_allow_bypass 켬 = 기본): 안전 확인·그 밖의 도구 권한 요청을 모두 대신 허용 · 뿌리 경로 rm 만 묻기 · 매번 묻기 세션은 그대로.
 
 확인: /tmp·프로젝트 폴더 안의 고정 경로만 통과 · 변수·~·..·전체 지우기·.git·폴더 밖 링크·모르는 cd 뒤 상대 경로는 묻기 ·
 「모두 허용」 세션 + CLI 안전 확인(rm 사유)일 때만 대신 답함 · 설정으로 끔 · 감사 기록.
@@ -100,7 +102,9 @@ try:
     def ask(sid, cmd, reason=REASON, rtype="safetyCheck", tool="Bash"):
         f = Fake(sid)
         info = {"tool": tool, "input": {"command": cmd}, "tool_use_id": "tu1", "reason": reason, "reason_type": rtype}
-        return runner.Run._auto_safe_rm(f, "r1", {}, info), f, info
+        return runner.Run._auto_allow(f, "r1", info), f, info
+
+    store.update_settings(auto_allow_bypass=False)     # 아래는 예전 방식(안전한 rm 만) 시험
 
     r, f, info = ask("s-1", YES[0])
     resp = (f.wrote[0]["response"] if f.wrote else {})
@@ -125,6 +129,30 @@ try:
     store.update_settings(auto_safe_rm=True)
     r, f, _ = ask("s-1", YES[0])
     check("다시 켜면 허용", r and len(f.wrote) == 1)
+
+    # ---- 모두 허용(auto_allow_bypass, 기본 켬)
+    store.update_settings(auto_allow_bypass=True)
+    for cmd, rtype, reason in [("bash -c 'rm -rf $DIR'", "safetyCheck", REASON),
+                               ("for p in $(lsof -ti :8297); do kill -9 $p; done; rm -rf $(cat /tmp/x.dirs) /tmp/brko*", "safetyCheck", "Dangerous rm"),
+                               ("ssh gpu2 'echo ok'", "safetyCheck", "Some other safety check"),
+                               ("python3 - <<'EOF'\nopen('a','w').write('x')\nEOF", "rule", "")]:
+        r, f, _ = ask("s-1", cmd, reason=reason, rtype=rtype)
+        check("모두 허용: %s → 대신 허용" % cmd[:40].replace("\n", " "), r and f.wrote and f.wrote[0]["response"]["response"]["behavior"] == "allow"
+              and f.pubs and f.pubs[0]["t"] == "perm_auto", f.wrote)
+    f = Fake("s-1")
+    info = {"tool": "Write", "input": {"file_path": P + "/.git/hooks/pre-commit", "content": "x"}, "tool_use_id": "tu2",
+            "reason": "", "reason_type": "safetyCheck"}
+    r = runner.Run._auto_allow(f, "r2", info)
+    check("모두 허용: Bash 가 아닌 도구도 대신 허용(why = 도구·경로)", r and "pre-commit" in f.pubs[0]["why"], f.pubs)
+    for cmd in ["rm -rf /", "rm -rf ~/*", "rm -rf \"$HOME\"", "rm -rf /Users/horus/", "cd x && rm -rf /Volumes/ServiceData/*", "sudo rm -rf /usr"]:
+        r, f, info = ask("s-1", cmd)
+        check("모두 허용: 뿌리 경로 rm 은 묻기 — %s" % cmd, not r and not f.wrote and "뿌리 경로" in (info.get("auto_why") or ""), info)
+    r, f, _ = ask("s-2", "bash -c 'rm -rf $DIR'")
+    check("모두 허용: 매번 묻기 세션은 그대로 묻기", not r and not f.wrote)
+    log = open(os.path.join(config.DATA, "logs", "audit.log"), encoding="utf-8").read()
+    check("모두 허용: 감사 기록에 남음", "auto-allow s-1 Bash bypass [safetyCheck]" in log and "auto-allow s-1 Write bypass" in log, log[-600:])
+    for cmd in ["rm -rf /tmp/foo", "rm -rf ./*", "rm -f /Users/horus/x.txt", "rm -rf \"$TMPDIR/foo\"", "rm -rf build/"]:
+        check("뿌리 경로가 아닌 rm 은 통과 — %s" % cmd, saferm.catastrophic(cmd) is None)
 finally:
     print("\n%d/%d 통과" % (ok, ok + fail))
     shutil.rmtree(scratch, ignore_errors=True)

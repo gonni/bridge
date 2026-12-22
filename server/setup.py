@@ -30,6 +30,8 @@ FIELDS = {
     "BRIDGE_LLM_URL": "url",
     "BRIDGE_LLM_MODEL": "text",
     "BRIDGE_LLM_KEY": "path",
+    "BRIDGE_LOCAL_LLMS": "pairs",
+    "BRIDGE_LOCAL_LLM_EFFORT": "text",
     "BRIDGE_LLM_PARALLEL": "int",
     "BRIDGE_HELPER_CLAUDE_MODEL": "text",
     "BRIDGE_HELPER_LABEL": "text",

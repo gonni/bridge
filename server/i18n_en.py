@@ -49,6 +49,8 @@ EN = {
     "물을 내용이 없습니다": "Nothing to ask",
     "정제할 글이 없습니다": "No text to clean up",
     "Qwen4 호출 실패: {}": "Qwen4 call failed: {}",
+    "로컬 모델 호출 실패: {}": "Local model call failed: {}",
+    "로컬 모델": "Local model",
     "보낼 내용이 없습니다": "Nothing to send",
     "데스크톱/터미널에서 방금까지 쓰던 대화입니다. 그쪽을 멈춘 뒤 보내거나 '그래도 보내기'를 누르세요":
         "This conversation was just in use in the desktop app or terminal. Stop it there first, or press 'Send anyway'",
@@ -225,6 +227,7 @@ EN = {
     "모르는 rm 옵션 {}": "Unknown rm option {}",
     "현재 폴더를 알 수 없는 상대 경로 {}": "Relative path with unknown current folder {}",
     "/tmp·프로젝트 폴더 안의 고정 경로가 아님: {}": "Not a fixed path inside /tmp or the project folder: {}",
+    "뿌리 경로를 지우는 rm: {}": "rm on a root path: {}",
 
     # ---------------------------------------------------------------- transcript.py — 대화 표시
     "대화가 요약(압축)되었습니다": "Conversation was compacted",
@@ -243,6 +246,8 @@ EN = {
     "Qwen4({})에 닿지 않습니다": "Can't reach Qwen4 ({})",
     "Qwen4에 닿지 않아 Claude로 분석했습니다": "Couldn't reach Qwen4, so Claude did the analysis",
     "Qwen4가 도중에 응답하지 않아 나머지는 Claude로 분석했습니다": "Qwen4 stopped responding, so Claude analyzed the rest",
+    "로컬 모델에 닿지 않아 Claude로 분석했습니다": "Couldn't reach the local model, so Claude did the analysis",
+    "로컬 모델이 도중에 응답하지 않아 나머지는 Claude로 분석했습니다": "The local model stopped responding, so Claude analyzed the rest",
     "Claude API를 쓰지 못해 구독(claude -p)으로 분석했습니다 — {}": "Couldn't use the Claude API, so the subscription (claude -p) was used — {}",
     "API 끔(BRIDGE_DIGEST_API_MODEL 비움)": "API off (BRIDGE_DIGEST_API_MODEL is empty)",
     "API 키 파일을 읽지 못했습니다({})": "Couldn't read the API key file ({})",
@@ -387,6 +392,10 @@ EN = {
     "{}: {}": "{}: {}",
     "{} · {}": "{} · {}",
     # ---- 환경 설정(server/setup.py) · 엔진 · GPU
+    "로컬 모델이 꺼져 있습니다 — 다시 켜지면 저절로 이어집니다": "The local model is off — this resumes by itself once it is back",
+    "{}이(가) 꺼져 있습니다 — 다시 켜지면 저절로 이어집니다": "{} is off — this resumes by itself once it is back",
+    "로컬 모델이 등록돼 있지 않습니다 — 설정 › 환경에서 정하세요": "No local model is registered — set one under Settings › Environment",
+    "「{}」 모델이 등록돼 있지 않습니다 — 설정에서 다른 모델을 고르세요": "Model \"{}\" isn't registered — pick another one in Settings",
     "자동 정리 모델이 설정되지 않았습니다 — 설정 › 환경에서 정하세요": "No background model is set up — choose one under Settings › Environment",
     "Claude Code CLI를 찾지 못했습니다: {}": "Claude Code CLI not found: {}",
     "로컬 모델 열쇠가 없습니다 — 설정 › 환경에서 넣으세요": "The local model key is missing — add it under Settings › Environment",
@@ -425,5 +434,6 @@ EN = {
     "페르소나 분석이 아직 없습니다 — 페르소나 화면에서 먼저 분석하세요": "No persona analysis yet — run it on the Persona page first",
     "Qwen 주소(BRIDGE_LLM_URL)가 정해지지 않았습니다": "No Qwen endpoint (BRIDGE_LLM_URL) is set",
     "Qwen({})에 닿지 못했습니다: {}": "Could not reach Qwen ({}): {}",
+    "{}에 닿지 못했습니다: {}": "Could not reach {}: {}",
     "페르소나 예측을 만들지 못했습니다(Qwen): {}": "Could not build the persona prediction (Qwen): {}",
 }

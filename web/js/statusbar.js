@@ -2,7 +2,7 @@
 // Claude 칸은 Claude 엔진이 있으면 값이 없어도 보인다(눌러서 「지금 확인」). Qwen 칸은 두 방식 — vLLM 지표(내 GPU 서버) · 직접 세기(사내 게이트웨이, Q.src === 'bridge').
 // 예전에는 사이드바 위(GPU 한 줄)·아래(사용 한도)에 있어 세션 목록 자리를 먹었다(12-15 사용자 요청으로 한 줄로 모음).
 import { h, icon, menu, api, $, LS, toastErr } from './util.js';
-import { S, on, runState, project } from './state.js';
+import { S, on, runState, project, llmPausedNames } from './state.js';
 import { netBadge } from './net.js';
 import { openArchive } from './archive.js';
 import { t, tn, L, LOCALE, EN_UI } from './i18n.js';
@@ -60,7 +60,7 @@ export function initStatusBar(actions) {
   sessEl = h('div.sb-sess');
   termEl = h('button.sb-item.sb-btn', { title: t('터미널 열기/닫기 (Ctrl+`)'), onclick: () => A.toggleTerm() });
   bar.replaceChildren(
-    h('div.sb-l', netBadge('sb'), gpuEl, rateEl, codexEl, qwenEl),
+    h('div.sb-l', netBadge('sb only-sm'), gpuEl, rateEl, codexEl, qwenEl),
     h('div.sb-m', sessEl),
     h('div.sb-r',
       termEl,
@@ -102,7 +102,7 @@ function drawGpu() {
   if (q || r) tips.push(t('작업 줄: 실행 {0} · 대기 {1}', r, q));
   tips.push(t('막대: 왼쪽 = 코어, 오른쪽 = VRAM · 눌러서 자세히'));
   gpuEl.title = tips.join('\n');
-  gpuEl.replaceChildren(h('span.dot.' + v.level), h('b', S.gpuName), h('span.sb-t.hide-md', v.text), cells,
+  gpuEl.replaceChildren(h('span.dot.' + v.level), h('b', S.gpuName), cells,
     q ? h('span.sb-chip.warn', t('대기 {0}', q)) : null);
 }
 
@@ -257,20 +257,53 @@ function qwenToday() {
   return { Q, t, total, cost: dayCost(t, Q), peak, over: !!peak && total > peak.total, pct: peak ? Math.min(100, total / peak.total * 100) : 0 };
 }
 
+/** 로컬 모델이 꺼져 있으면 {since, why, target} — 켜져 있거나 정하지 않았으면 null */
+function llmDown() {
+  const L = S.llm;
+  return L && L.on && !L.up ? L : null;
+}
+/** 로컬 모델이 여럿이면 각각 켜짐·꺼짐, 정한 모델이 꺼져 쉬는 기능 — 마우스를 올렸을 때·자세히 칸 */
+function llmLines() {
+  const L = S.llm;
+  const out = [];
+  if (L && L.models && L.models.length > 1) {
+    out.push(t('로컬 모델: {0}', L.models.map((m) => (m.up ? '● ' : '○ ') + m.label + (!m.up ? t(' 꺼짐') : m.id === L.active ? t(' (활성)') : '')).join(' · ')));
+  }
+  const ps = llmPausedNames();
+  if (ps.length) out.push(t('쉬는 기능(정한 모델이 꺼짐): {0}', ps.join(', ')));
+  return out;
+}
+/** 로컬 모델이 여럿일 때 지금 활성인 것의 이름(상태 표시줄 칸에 작게) */
+const activeName = () => (S.llm && S.llm.models && S.llm.models.length > 1 && S.llm.active_label) || '';
+const downLine = (d) => t('로컬 모델 꺼짐 — {0}부터 ({1}{2}). 제목 짓기·요약·업무 지도 동기화처럼 이 모델을 쓰는 기능은 쉬고, 다시 켜지면 저절로 이어집니다',
+  tm(d.since), d.target, d.why ? ' · ' + d.why : '');
+
 function drawQwen() {
   if (!qwenEl) return;
   const q = qwenToday();
-  qwenEl.hidden = !q;
-  if (!q) return;
+  const down = llmDown();
+  qwenEl.hidden = !q && !down;
+  qwenEl.classList.toggle('off', !!down);
+  if (!q) {      // 사용량 기록은 없지만 꺼진 것은 알린다
+    if (down) {
+      qwenEl.title = downLine(down);
+      qwenEl.replaceChildren(h('b', (S.qwen && S.qwen.label) || (S.helper && S.helper.name) || 'Qwen'), h('span.sb-chip.off', t('꺼짐')));
+    }
+    return;
+  }
   const gw = q.Q.src === 'bridge', K = q.Q.key;
   qwenEl.title = [
+    down ? downLine(down) : null,
+    ...(down ? [] : llmLines()),
     t('{0} 오늘 {1} 토큰(입력 + 출력) · 호출 {2}회', q.Q.model, q.total.toLocaleString(LOCALE), q.t.req.toLocaleString(LOCALE)) + (gw ? ' — ' + t('Bridge 에서 부른 것만') : ''),
     gw ? t('게이트웨이 단가로 {0} ≈ {1}', usd(q.cost), krw(q.cost, q.Q.price)) : t('산정 비용 {0} ≈ {1} (API로 썼다면)', usd(q.cost), krw(q.cost, q.Q.price)),
     gw && K ? t('이 열쇠의 누적 사용액 {0} (다른 도구 몫 포함)', usd(K.spend)) : null,
     gw && q.Q.rpm ? t('분당 호출 한도 {0}회', q.Q.rpm.limit.toLocaleString(LOCALE)) : null,
     q.peak ? (q.over ? t('지난 최고 {0}를 넘어 최고 경신 중', fmtTok(q.peak.total)) : t('지난 최고 {0} 대비 {1}%', fmtTok(q.peak.total), Math.round(q.pct))) : t('지난 기록 없음'),
     t('눌러서 자세히')].filter(Boolean).join('\n');
+  const an = activeName();
   qwenEl.replaceChildren(h('b', q.Q.label || 'Qwen'),
+    down ? h('span.sb-chip.off', { title: downLine(down) }, t('꺼짐')) : an ? h('span.sb-t', an) : null,
     h('span.sb-meter', h('span.sb-bar', h('i' + (q.over ? '.rec' : q.pct >= 90 ? '.hi' : ''), { style: { width: (q.peak ? q.pct : 0) + '%' } })), h('span.sb-num', fmtTok(q.total))),
     h('span.sb-t.hide-md', usd(q.cost)));
 }
@@ -286,7 +319,10 @@ function qwenDetail() {
   const hrs = td.hours && td.hours.length ? td.hours : new Array(24).fill([0, 0]);
   const curH = new Date().getHours();
   const max = Math.max(1, ...hrs.map((x) => x[1]));
+  const down = llmDown();
   return h('div.sbp',
+    down ? h('div.sbp-off', h('b', t('꺼짐')), ' ', downLine(down)) : null,
+    ...(down ? [] : llmLines().map((x) => h('div.sbp-s', x))),
     h('div.sbp-t', t('{0} — 오늘 {1}', Q.model, md(Q.today)), td.from ? h('span.sbp-s', ' ' + t('{0}부터 기록', tm(td.from))) : null),
     h('div.sbp-big', h('b', t('{0} 토큰', fmtTok(total))), h('span', `${usd(cost)} ≈ ${krw(cost, P)}`)),
     gw ? h('div.sbp-s', t('입력(맥락) {0} + 출력 {1}', fmtTok(td.prompt), fmtTok(td.gen)) + ' · ' + t('호출 {0}회', td.req.toLocaleString(LOCALE)) + ' — ' + t('Bridge 에서 부른 것만'))

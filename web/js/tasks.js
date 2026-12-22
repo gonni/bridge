@@ -1,13 +1,14 @@
 // 업무 지도: 업무를 노드 그래프로(순차 = 화살표, 병렬 = 세로로 나란히), 노드 ↔ 대화 세션 연결,
-// 로컬 Qwen4가 대화를 읽고 자동으로 자리 정하기·진행 동기화·그래프 짜기(server/tasksync.py).
+// 업무 지도에 정한 모델(설정 › 뒷일 모델, server/llmroute.py)이 대화를 읽고 자동으로 자리 정하기·진행 동기화·그래프 짜기(server/tasksync.py).
 // 가운데 화면(#/tasks[/노드]) · 오른쪽 판 「업무」 탭(지금 대화의 업무) · 사이드바 한 줄 · 세션 머리줄 표시.
 import { h, icon, api, ago, toast, toastErr, confirmDlg, modal, LS, narrow } from './util.js';
-import { S, on, emit } from './state.js';
+import { S, on, emit, llmPaused, llmFeat, llmFeatModel, llmRouteOpts, saveLlmRoute } from './state.js';
 import * as TX from './tasktext.js';
 import { t, tn, L } from './i18n.js';
 
 const ST = ['todo', 'doing', 'blocked', 'done', 'drop'];
 // 상태 이름은 짧은 낱말이라 다른 화면 사전과 겹치지 않게 L()로 직접 고른다
+const B_BUSY = L('분석', 'AI');   // 업무 노드가 자동 정리 중일 때 붙는 작은 표 — 예전엔 「Qwen」
 const STK = { todo: L('대기', 'To do'), doing: L('진행', 'Doing'), blocked: L('막힘', 'Blocked'), done: L('완료', 'Done'), drop: L('보류', 'Dropped') };
 const LEAF_W = 210, LEAF_H = 74, HEAD = 40, PAD = 16, MIN_GW = 330, GX = 56, GY = 18, PACK_GAP = 28;
 const JOB_KO = { queued: L('줄 섬', 'Queued'), running: L('분석 중', 'Analyzing'), applied: L('적용함', 'Applied'), ready: L('검토 대기', 'Awaiting review'),
@@ -238,7 +239,7 @@ const B_NOW = L('지금', 'Now'), B_FRESH = L('새 대화', 'New chat');
 const LINKED_CHATS = t('연결된 대화');
 function badges(id) {
   const b = [];
-  if ((T.board.busy || []).includes(id)) b.push('<b class="tk-badge busy">Qwen</b>');
+  if ((T.board.busy || []).includes(id)) b.push('<b class="tk-badge busy">' + B_BUSY + '</b>');
   if (isReady(id)) b.push('<b class="tk-badge ready">' + B_NOW + '</b>');
   if (T.board.fresh[id]) b.push('<b class="tk-badge fresh">' + B_FRESH + '</b>');
   return b.join('');
@@ -290,7 +291,7 @@ function buildPage() {
       h('button.btn.small', { onclick: fit }, t('맞춤'))),
     h('div.tk-legend', ...ST.map((s) => h('span', h('i.tk-dot.st-' + s), STK[s])), h('span.sep'),
       h('span', t('→ 순차')), h('span', t('세로로 나란히 = 병렬')), h('span.sep'),
-      h('span', h('b.tk-badge.ready', B_NOW), t('시작 가능')), h('span', h('b.tk-badge.fresh', B_FRESH), t('동기화 전')), h('span', h('b.tk-badge.busy', 'Qwen'), t('분석 중'))));
+      h('span', h('b.tk-badge.ready', B_NOW), t('시작 가능')), h('span', h('b.tk-badge.fresh', B_FRESH), t('동기화 전')), h('span', h('b.tk-badge.busy', B_BUSY), t('모델이 읽는 중'))));
   const empty = h('div.tk-empty', { hidden: true }, h('p'), h('button.btn.primary', { onclick: () => addDialog({ parent: T.view }) }, t('+ 추가')));
   const topics = h('div.tk-topics');
   const grid = h('div.tk-grid', { hidden: true });
@@ -306,8 +307,8 @@ function buildPage() {
   const tools = h('div.tools', depth,
     h('button.btn.small.primary', { onclick: () => addDialog({ parent: T.view }) }, icon('plus'), T.view ? L('단계', 'Step') : L('업무', 'Task')),
     h('button.icon-btn.tk-text-btn', { title: t('그래프를 텍스트(Markdown · JSON)로 보기·고치기'), onclick: toggleText }, icon('file')),
-    h('button.icon-btn.tk-side-btn', { title: t('요약 칸(진행·막힘·Qwen 작업) 열기/닫기'), onclick: () => { const open = !(T.sideOpen || T.sel); T.sideOpen = open; T.sel = null; LS.set('tasks.side', open); renderPage(); } }, icon('panel')),
-    h('button.icon-btn', { title: t('자동화 설정(Qwen)'), onclick: settingsDlg }, icon('sparkle')),
+    h('button.icon-btn.tk-side-btn', { title: t('요약 칸(진행·막힘·자동 작업) 열기/닫기'), onclick: () => { const open = !(T.sideOpen || T.sel); T.sideOpen = open; T.sel = null; LS.set('tasks.side', open); renderPage(); } }, icon('panel')),
+    h('button.icon-btn', { title: t('자동화 설정'), onclick: settingsDlg }, icon('sparkle')),
     h('button.icon-btn', { title: t('변경 기록'), onclick: historyDlg }, icon('clock')),
     h('button.icon-btn', { title: t('되돌리기 (⌘Z)'), onclick: undo }, icon('refresh')));
   T.page = { root, svg, world, g, stage, side, empty, crumbs, tools, depth, topics, grid, dock, text, active: false };
@@ -422,7 +423,7 @@ function topicCard(id) {
     line('blocked', STK.blocked, blocked), line('doing', STK.doing, doing), doing.length ? null : line('ready', L('다음', 'Next'), ready),
     pr.length ? h('div.tk-tc-line', h('b', L('앞', 'After')), h('span', pr.map((x) => N(x).title).join(' · '))) : null,
     h('div.tk-tc-foot', ses.size ? h('span', tn(ses.size, '💬 대화 {0}', '💬 {0} chat', '💬 {0} chats')) : h('span.faint', t('연결된 대화 없음')),
-      fresh ? h('b.tk-badge.fresh', B_FRESH) : null, busy ? h('b.tk-badge.busy', 'Qwen') : null,
+      fresh ? h('b.tk-badge.fresh', B_FRESH) : null, busy ? h('b.tk-badge.busy', B_BUSY) : null,
       h('span.grow'), h('span.faint', ago(n.updated))));
 }
 
@@ -594,13 +595,15 @@ function overviewSide() {
     h('h3', T.view ? N(T.view).title : t('전체 업무')),
     h('div.tk-note', t('노드를 누르면 자세히 보고 고칩니다. 두 번 누르면 안으로 들어갑니다. 노드 오른쪽 끝 동그라미를 끌어 다른 노드에 놓으면 순차 연결입니다.')),
     T.view ? h('div.tk-acts', { style: { marginTop: '8px' } }, h('button.btn.small', { onclick: () => select({ type: 'node', id: T.view }) }, t('이 업무 편집'))) : null,
-    h('div.tk-auto', icon('sparkle'), h('span', t('Qwen 자동화: '),
+    h('div.tk-auto', icon('sparkle'), h('span', t('자동화({0}): ', llmFeatModel('tasks')),
       [st.auto_place && t('새 대화 자리 정하기'), st.auto_sync && t('턴 끝 동기화'), st.auto_build && t('새 업무 그래프')].filter(Boolean).join(' · ') || t('꺼짐'),
-      st.auto_apply ? t(' (바로 적용)') : t(' (변경안 검토)')), h('a', { onclick: settingsDlg }, t('설정'))),
+      st.auto_apply ? t(' (바로 적용)') : t(' (변경안 검토)'),
+      S.settings && S.settings.auto_refresh === false ? h('b.tk-paused', t(' — 자동 갱신 전체 꺼짐(설정)이라 쉬는 중')) : llmPaused('tasks') ? h('b.tk-paused', t(' — 로컬 모델 꺼짐, 켜지면 이어서')) : null),
+      h('a', { onclick: settingsDlg }, t('설정'))),
     ...sec(t('진행 중'), doing, t('없음')), ...sec(STK.blocked, blocked, t('없음')),
     ...sec(t('지금 시작할 수 있는 일'), ready, t('선행 단계가 끝난 대기 노드가 없습니다')),
     ...sec(t('동기화 전 새 대화가 있는 업무'), fresh, t('없음')),
-    h('h4', t('최근 Qwen 작업')), jobsBox);
+    h('h4', t('최근 자동 작업')), jobsBox);
 }
 
 function edgeSide() {
@@ -637,7 +640,7 @@ export function nodeDetail(id, { inPage } = {}) {
       h('div.tk-prog', { style: { margin: '6px 0' } }, h('i', { style: { width: a.pct + '%' } }))] : null,
     isReady(id) ? h('div.tk-note', h('b.tk-badge.ready', B_NOW), t(' 선행 단계가 모두 끝나 바로 시작할 수 있습니다.')) : null,
     h('h4', t('설명')), detail,
-    h('h4', 'Qwen ', (T.board.busy || []).includes(id) ? h('span.chip.accent', t('분석 중')) : null),
+    h('h4', t('자동 정리') + ' ', (T.board.busy || []).includes(id) ? h('span.chip.accent', t('분석 중')) : null),
     h('div.tk-acts',
       h('button.btn.small' + (T.board.fresh[id] ? '.primary' : ''), { title: t('연결된 대화를 읽고 상태·기록·새 단계를 반영'), onclick: () => runJob(id, 'sync') }, icon('refresh'), t('진행 동기화')),
       h('button.btn.small', { title: t('설명·대화로 하위 단계를 짬'), onclick: () => runJob(id, 'build') }, icon('sparkle'), t('하위 그래프 짜기'))),
@@ -677,7 +680,7 @@ export function nodeDetail(id, { inPage } = {}) {
   return el;
 }
 
-const srcLabel = (s) => !s ? '' : s.startsWith('qwen') ? t('Qwen 자동') : s.startsWith('web') ? t('화면') : s.startsWith('claude') ? 'Claude(tb)'
+const srcLabel = (s) => !s ? '' : s.startsWith('qwen') ? t('자동 정리') : s.startsWith('web') ? t('화면') : s.startsWith('claude') ? 'Claude(tb)'
   : s === '텍스트' ? t('텍스트') : s;   // i18n-ok — 「텍스트」는 applyText가 저장하는 출처 값
 
 async function fillSessions(id, box) {
@@ -699,7 +702,7 @@ async function fillSessions(id, box) {
     }),
     (n.projects || []).map((p) => h('div.tk-item', h('div.grow', h('div.t', '📁 ', short(p)), h('div.s', t('이 폴더의 최근 대화도 동기화에 씁니다'))),
       h('button.x', { title: t('연결 끊기'), onclick: () => ops([{ op: 'unlink', id, project: p }]) }, '×'))),
-    ids.length || (n.projects || []).length ? null : h('div.tk-note', t('없음 — 대화를 연결하면 Qwen이 그 내용으로 진행 상황을 맞춥니다')));
+    ids.length || (n.projects || []).length ? null : h('div.tk-note', t('없음 — 대화를 연결하면 모델이 그 내용으로 진행 상황을 맞춥니다')));
 }
 
 async function loadJobs(id, box) {
@@ -724,7 +727,7 @@ function jobItem(j) {
 async function runJob(id, kind) {
   try {
     await api('/api/tasks/run', { node: id, kind });
-    toast(t('Qwen이 「{0}」 {1}을 시작했습니다 — 보통 10~40초', N(id).title, KIND_KO[kind]));
+    toast(t('「{0}」 {1}을 시작했습니다({2}) — 보통 10~40초', N(id).title, KIND_KO[kind], llmFeatModel('tasks')));
     loadBoard(true);
   } catch (e) { toastErr(e); }
 }
@@ -793,7 +796,7 @@ function renderDock() {
     };
     tick(); T.pjTimer = setInterval(tick, 1000);
     D.status.className = 'tk-pstatus busy';
-    D.status.replaceChildren(q, h('div.tk-pres', h('span.tk-spin'), h('span', j.state === 'queued' ? t('줄에서 기다리는 중') : t('Qwen이 그래프를 고치는 중')), sec));
+    D.status.replaceChildren(q, h('div.tk-pres', h('span.tk-spin'), h('span', j.state === 'queued' ? t('줄에서 기다리는 중') : t('모델이 그래프를 고치는 중')), sec));
     return;
   }
   const n = j.n_applied || 0;
@@ -952,7 +955,7 @@ async function applyText() {
 function addDialog({ parent = null, after = [], before = [], pre = [], title }) {
   const st = (T.board && T.board.settings) || {};
   const ti = h('input.input', { placeholder: t('짧게'), autofocus: true });
-  const d = h('textarea.input', { rows: 4, placeholder: t('무엇을, 어디까지 — Qwen이 하위 그래프를 짤 때 이 설명을 씁니다') });
+  const d = h('textarea.input', { rows: 4, placeholder: t('무엇을, 어디까지 — 모델이 하위 그래프를 짤 때 이 설명을 씁니다') });
   const s = h('select.input', ST.map((x) => h('option', { value: x }, STK[x])));
   const build = h('input', { type: 'checkbox', checked: !!st.auto_build && !parent ? true : null });
   const more = h('input', { type: 'checkbox' });
@@ -971,7 +974,7 @@ function addDialog({ parent = null, after = [], before = [], pre = [], title }) 
     title: title || (parent ? t('「{0}」 안에 새 단계', N(parent).title) : t('새 업무')),
     body: h('div.tk-form', h('div.tk-note', parent ? t('위치: {0}', pathOf(parent)) : t('맨 위 업무로 등록합니다')), rel ? h('div.tk-note', rel) : null,
       h('label', t('제목')), ti, h('label', t('설명 (선택)')), d, h('label', L('상태', 'Status')), s,
-      h('label.tk-check', build, t(' Qwen이 하위 그래프 짜기')), h('label.tk-check', more, t(' 저장 뒤 같은 자리에 하나 더'))),
+      h('label.tk-check', build, t(' 모델이 하위 그래프 짜기')), h('label.tk-check', more, t(' 저장 뒤 같은 자리에 하나 더'))),
     foot: [h('button.btn', { onclick: () => m.close() }, t('취소')), h('button.btn.primary', { onclick: go }, L('추가', 'Add'))],
   });
 }
@@ -1082,8 +1085,8 @@ export async function openJob(jid) {
     foot.push(h('span.tk-note', { style: { marginRight: 'auto' } }, t('{0} 자동 적용', (j.created || '').replace('T', ' '))),
       h('button.btn.danger', { onclick: async () => { try { await api('/api/tasks/job/revert', { id: jid }); m.close(); await loadBoard(true); toast(t('되돌렸습니다')); } catch (e) { toastErr(e); } } }, t('이 작업 되돌리기')));
   }
-  if (j.kind === 'place' && j.sid) foot.push(h('button.btn', { onclick: async () => { await api('/api/tasks/place', { sid: j.sid }); m.close(); toast(t('Qwen이 다시 판단합니다')); } }, t('다시 판단')));
-  const m = modal({ title: `Qwen ${KIND_KO[j.kind] || ''} — ${JOB_KO[j.state] || j.state}`, cls: 'lg',
+  if (j.kind === 'place' && j.sid) foot.push(h('button.btn', { onclick: async () => { await api('/api/tasks/place', { sid: j.sid }); m.close(); toast(t('모델이 다시 판단합니다')); } }, t('다시 판단')));
+  const m = modal({ title: `${KIND_KO[j.kind] || ''} — ${JOB_KO[j.state] || j.state}${j.model ? ' · ' + j.model : ''}`, cls: 'lg',
     body: h('div', h('div.tk-note', meta), j.text ? h('div.tk-pq', h('b', t('지시')), j.text) : null, dec, j.error ? h('div.err', j.error) : null, j.summary ? h('p', { style: { lineHeight: 1.6 } }, j.summary) : null,
       boxes.length ? boxes : (j.kind !== 'place' && !j.error ? h('div.tk-note', t('바꿀 것이 없다고 판단했습니다.')) : null),
       j.skipped && j.skipped.length ? h('div.tk-note', t('적용하지 못한 것: {0}', j.skipped.join(' / '))) : null),
@@ -1100,17 +1103,30 @@ async function historyDlg() {
 
 function settingsDlg() {
   const st = { ...(T.board.settings || {}) };
+  let route = null;      // 고른 모델(바뀌었을 때만 저장)
+  const routeRow = () => {
+    const f = llmFeat('tasks');
+    const opts = llmRouteOpts('tasks');
+    if (!f || !opts.length) return h('div.tk-note', t('{0}이(가) 대화를 읽고 업무 지도를 맞춥니다. 작업은 한 번에 하나씩 차례로 돕니다.', llmFeatModel('tasks')));
+    const now = f.ok ? t('지금: {0}', f.use) : f.paused ? t('쉼 — {0}', f.why) : f.why;
+    const sel = h('select.input', { onchange: (e) => { route = e.target.value; } }, opts.map(([v, l]) => h('option', { value: v, selected: v === (f.value || '') ? true : null }, l)));
+    return h('div.tk-route',
+      h('label', t('대화를 읽고 업무 지도를 맞출 모델')), sel,
+      h('div.tk-note' + (f.ok ? '' : '.tk-paused'), now),
+      h('div.tk-note', t('작업은 한 번에 하나씩 차례로 돕니다. 다른 기능의 모델은 설정 › 뒷일 모델에서 고릅니다.')));
+  };
   const row = (k, ttl, s) => h('label.tk-setting', h('input', { type: 'checkbox', checked: st[k] ? true : null, onchange: (e) => { st[k] = e.target.checked; } }), h('div', h('b', ttl), h('div.tk-note', s)));
   const iv = h('select.input', [1, 3, 5, 10, 30].map((m) => h('option', { value: m * 60, selected: (st.min_interval || 180) === m * 60 ? true : null }, tn(m, '{0}분', '{0} min'))));
-  const m = modal({ title: t('Qwen 자동화'), body: h('div.tk-form',
-    h('div.tk-note', t('{0} Qwen4가 대화를 읽고 업무 지도를 맞춥니다. 작업은 한 번에 하나씩 차례로 돕니다.', S.where)),
+  const m = modal({ title: t('업무 지도 자동화'), body: h('div.tk-form',
+    routeRow(),
+    S.settings && S.settings.auto_refresh === false ? h('div.tk-note', h('b', t('지금은 설정 › 자동 갱신이 꺼져 있어 아래 자동 동작이 모두 쉽니다.'))) : null,
     row('auto_place', t('새 대화 자리 정하기'), t('Bridge 새 세션의 첫 턴이 끝나면 기존 업무에 연결하거나, 새 업무로 등록하고 그래프를 짜거나, 일회성 대화면 그냥 둡니다.')),
     row('auto_sync', t('턴 끝 진행 동기화'), t('업무에 연결된 대화의 턴이 끝나면 상태·진행 기록·새로 드러난 단계를 반영합니다.')),
-    row('auto_build', t('새 업무 그래프 짜기'), t('업무를 등록할 때 「Qwen이 하위 그래프 짜기」를 기본으로 켭니다.')),
+    row('auto_build', t('새 업무 그래프 짜기'), t('업무를 등록할 때 「모델이 하위 그래프 짜기」를 기본으로 켭니다.')),
     row('auto_apply', t('바로 적용'), t('끄면 변경안만 만들고, 알림에서 골라 적용합니다. 켜 두어도 작업마다 되돌릴 수 있습니다.')),
     h('label', t('같은 업무 동기화 최소 간격')), iv),
     foot: [h('button.btn', { onclick: () => m.close() }, t('취소')), h('button.btn.primary', { onclick: async () => {
-      try { await api('/api/tasks/settings', { ...st, min_interval: +iv.value }); m.close(); await loadBoard(true); toast(t('저장했습니다')); } catch (e) { toastErr(e); }
+      try { await api('/api/tasks/settings', { ...st, min_interval: +iv.value }); if (route !== null) await saveLlmRoute('tasks', route); m.close(); await loadBoard(true); toast(t('저장했습니다')); } catch (e) { toastErr(e); }
     } }, t('저장'))] });
 }
 
@@ -1126,14 +1142,14 @@ export async function renderTasksTab(box) {
   let info;
   try { info = await api('/api/tasks/for-session?sid=' + sid); } catch (e) { box.replaceChildren(h('div.tk-pad', h('div.err', e.message))); return; }
   if (S.cur !== sid) return;
-  const jobs = info.jobs.length ? h('div', h('h4', t('이 대화의 Qwen 작업')), h('div.tk-list', info.jobs.map(jobItem))) : null;
+  const jobs = info.jobs.length ? h('div', h('h4', t('이 대화의 자동 작업')), h('div.tk-list', info.jobs.map(jobItem))) : null;
   if (!info.nodes.length) {
     const pl = info.placement;
-    const why = !pl ? (info.settings.auto_place ? t('첫 턴이 끝나면 Qwen이 이 대화의 자리를 정합니다.') : t('자동 배치가 꺼져 있습니다.'))
-      : pl.action === 'ignore' ? t('Qwen이 일회성 대화로 보고 업무에 넣지 않았습니다. 대화가 이어지면 다시 봅니다.') : t('연결이 끊겨 있습니다.');
+    const why = !pl ? (info.settings.auto_place ? t('첫 턴이 끝나면 모델이 이 대화의 자리를 정합니다.') : t('자동 배치가 꺼져 있습니다.'))
+      : pl.action === 'ignore' ? t('모델이 일회성 대화로 보고 업무에 넣지 않았습니다. 대화가 이어지면 다시 봅니다.') : t('연결이 끊겨 있습니다.');
     box.replaceChildren(h('div.tk-pad', h('h3', t('이 대화의 업무')), h('div.tk-note', why),
       h('div.tk-acts', { style: { marginTop: '10px' } },
-        h('button.btn.small.primary', { onclick: async () => { await api('/api/tasks/place', { sid }); toast(t('Qwen이 자리를 정합니다 — 10~30초')); } }, icon('sparkle'), t('Qwen에게 맡기기')),
+        h('button.btn.small.primary', { onclick: async () => { await api('/api/tasks/place', { sid }); toast(t('모델이 자리를 정합니다 — 10~30초')); } }, icon('sparkle'), t('모델에게 맡기기')),
         h('button.btn.small', { onclick: () => pickNodeFor(sid) }, t('직접 고르기')),
         h('button.btn.small', { onclick: () => newTaskFromSession(sid) }, t('새 업무로 등록'))),
       jobs));

@@ -83,10 +83,14 @@ export async function envSetup() {
   const hModel = inp(V('BRIDGE_LLM_MODEL'), { placeholder: t('비우면 그 서버의 기본 모델') });
   const hKey = inp('', { type: 'password', placeholder: lk.set ? keyPh(lk) : st.llm_key_shared ? t('로컬 모델 열쇠를 함께 씀') : t('없음(열쇠가 필요 없는 주소면 비워 둠)'), autocomplete: 'new-password' });
   const hPar = inp(V('BRIDGE_LLM_PARALLEL'), { type: 'number', min: 0, max: 64, placeholder: t('제한 없음'), style: { width: '110px' } });
+  const hLocal = inp(V('BRIDGE_LOCAL_LLMS'), { placeholder: 'qwen4-35b-a3b=http://gpu-box:8001/v1, muse-glimmer-1.5=http://gpu-box:8002/v1' });
+  const hLEff = inp(V('BRIDGE_LOCAL_LLM_EFFORT'), { placeholder: 'muse-glimmer-1.5=low' });
   const hClaude = inp(V('BRIDGE_HELPER_CLAUDE_MODEL'), { placeholder: 'haiku' });
   const hLabel = inp(V('BRIDGE_HELPER_LABEL'), { placeholder: st.helper.name || t('자동') });
   const hLlm = h('div.setup-sub', row(field(t('주소(chat/completions)'), hUrl), field(t('모델 이름'), hModel)),
-    row(field(t('열쇠'), hKey, t('위 로컬 모델과 같은 서버면 비워도 그 열쇠를 씁니다')), field(t('동시에 부르는 수'), hPar, t('열쇠마다 동시 호출 한도가 있는 게이트웨이에서 정합니다'))));
+    row(field(t('열쇠'), hKey, t('위 로컬 모델과 같은 서버면 비워도 그 열쇠를 씁니다')), field(t('동시에 부르는 수'), hPar, t('열쇠마다 동시 호출 한도가 있는 게이트웨이에서 정합니다'))),
+    field(t('로컬 모델 여럿(선택)'), hLocal, t('GPU 한 장에 모델을 번갈아 올릴 때 — 「모델 이름=주소」를 쉼표로 잇습니다(앞쪽이 먼저). 각각 살아 있는지 지켜보고, 설정 › 뒷일 모델에서 기능마다 「활성 로컬 모델 · …일 때만 · Claude」를 고릅니다. 비우면 위 주소·모델 하나')),
+    field(t('뒷일 호출의 추론 단계(선택)'), hLEff, t('추론이 늘 켜진 모델은 「모델=low」처럼 정하면 제목·요약 같은 짧은 일을 빨리 끝냅니다')));
   const hCl = h('div.setup-sub', field(t('Claude 모델'), hClaude, t('제목 짓기 · 요약 · 업무 지도 · 진행 현황을 Claude Code CLI 로 처리합니다. 대화가 나아갈 때마다 자동으로 부르므로 요금제 한도를 조금씩 씁니다. 가벼운 모델을 권합니다')));
   const hOff = h('p.muted.setup-sub', t('제목 자동 짓기 · 흐름 요약 · 업무 지도 자동화 · 페르소나 분석이 꺼집니다. 대화(코딩 세션)는 그대로 됩니다. 오늘의 진행 현황은 Claude 로 분석합니다.'));
 
@@ -149,6 +153,8 @@ export async function envSetup() {
     BRIDGE_LLM_URL: hUrl.value.trim(),
     BRIDGE_LLM_MODEL: hModel.value.trim(),
     BRIDGE_LLM_PARALLEL: hPar.value.trim(),
+    BRIDGE_LOCAL_LLMS: hLocal.value.trim(),
+    BRIDGE_LOCAL_LLM_EFFORT: hLEff.value.trim(),
     BRIDGE_HELPER_CLAUDE_MODEL: hClaude.value.trim(),
     BRIDGE_HELPER_LABEL: hLabel.value.trim(),
     BRIDGE_GPU_MODE: gMode.value,

@@ -92,6 +92,46 @@ def _target_ok(t, bases, roots, proj_roots):
     return True
 
 
+_ROOTISH = re.compile(r"^(?:|~|\$HOME|\$\{HOME\}|/(?:Users|Volumes)(?:/[^/]+)?"
+                      r"|/(?:System|Library|Applications|usr|bin|sbin|etc|var|private|opt|cores|dev|tmp))$")
+
+
+def catastrophic(cmd):
+    """「모두 허용」 자동 허용에서도 사람에게 물을 rm — 대상이 뿌리 경로(/ · ~ · $HOME · /Users[/이름] · /Volumes/디스크 ·
+    /System 같은 시스템 폴더, 또는 그 바로 아래 전체 /*)를 글자 그대로 가리킬 때만. 까닭 문자열, 아니면 None.
+    (변수·$( ) 로 만들어지는 대상은 보지 않는다 — 그것까지 묻는 것이 CLI의 안전 확인이고, 이 함수는 그것을 대신 허용할 때의 마지막 보험)"""
+    if not isinstance(cmd, str):
+        return None
+    for m in _RM.finditer(cmd):
+        rest = cmd[m.end():m.end() + 4000]
+        e = _END.search(rest)
+        for t in (rest[:e.start()] if e else rest).split():
+            t = t.strip("\"'")
+            if not t or t.startswith("-"):
+                continue
+            n = t
+            while True:                       # 끝의 / · /* · /. 을 벗겨 뿌리만 남긴다
+                for suf in ("/*", "/.", "/"):
+                    if n.endswith(suf):
+                        n = n[:-len(suf)]
+                        break
+                else:
+                    break
+            if _ROOTISH.match(n):
+                return "뿌리 경로를 지우는 rm: %s" % t[:60]
+    return None
+
+
+def rm_parts(cmd, limit=160):
+    """명령 속 rm 부분들(「rm -f a b」)만 이어 붙인 짧은 글 — 자동 허용 흔적에 보일 설명. rm 이 없으면 빈 글."""
+    out = []
+    for m in _RM.finditer(cmd or ""):
+        rest = cmd[m.end():m.end() + 400]
+        e = re.search(r"[;&|\n]", rest)            # $( ) 대상은 그대로 보이게 — 괄호에서 끊지 않는다
+        out.append(("rm" + (rest[:e.start()] if e else rest)).strip().rstrip("'\""))
+    return " · ".join(" ".join(x.split()) for x in out)[:limit]
+
+
 def check(cmd, cwd="", project=""):
     """(허용해도 되는가, 까닭). cwd = 세션 작업 폴더, project = 프로젝트 폴더."""
     if not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 20000:

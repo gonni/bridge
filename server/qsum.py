@@ -67,7 +67,7 @@ def summarize(text):
             return hit
         raise RuntimeError("요약을 만들지 못했습니다")
     try:
-        data = tasksync.ask_json(SYSTEM, "요청 원문:\n\n" + text[:12000], {})
+        data = tasksync.ask_json(SYSTEM, "요청 원문:\n\n" + text[:12000], {}, feature="qsum")
         pts = [str(p).strip()[:80] for p in (data.get("points") or []) if str(p).strip()][:6]
         out = {"title": str(data.get("title") or "").strip()[:40], "points": pts}
         if not out["title"] and not pts:

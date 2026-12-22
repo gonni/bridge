@@ -111,12 +111,18 @@ def helper():
         name = config.HELPER_LABEL
     elif mode == "claude":
         name = "Claude " + config.HELPER_CLAUDE_MODEL.capitalize()
+    elif mode == "llm" and len(config.LOCAL_LLMS) > 1:
+        from . import i18n
+        name = i18n.tr("로컬 모델")   # 여럿을 번갈아 쓴다 — 기능마다 지금 쓰는 모델은 llm_routes 에
     elif mode == "llm":
         mid = config.LLM_MODEL
         name = next((l for m, l in config.QWEN_MODELS if m == mid and l != m), "") or ("Qwen4" if mid.lower().startswith("qwen4") else mid)
     else:
         name = ""
-    return {"mode": mode, "on": mode != "off", "name": name, "model": config.HELPER_CLAUDE_MODEL if mode == "claude" else config.LLM_MODEL if mode == "llm" else ""}
+    from . import llmroute
+    on = any(llmroute.choice(k) != "off" for k, _, _ in llmroute.FEATURES)   # 기능 하나라도 모델을 정해 두었나
+    return {"mode": mode, "on": mode != "off" or on, "name": name, "kofix": llmroute.choice("kofix") != "off",
+            "model": config.HELPER_CLAUDE_MODEL if mode == "claude" else config.LLM_MODEL if mode == "llm" else ""}
 
 
 # ---------------------------------------------------------------- 관문 모델(qwen)

@@ -93,4 +93,8 @@ export default {
   'GPU 상태 — 눌러서 자세히 보기': 'GPU status — click for details',
   'GPU가 설정되지 않았습니다. 설정 › 환경 설정에서 GPU 정보를 얻는 길(SSH · API)을 정하면 이 칸에 상태가 보입니다.': 'No GPU is set up. Choose how to read GPU information (SSH or API) under Settings › Environment and its status appears here.',
   'GPU를 쓰는 프로세스': 'Processes using the GPU',
+  '로컬 모델 여럿(선택)': 'Several local models (optional)',
+  'GPU 한 장에 모델을 번갈아 올릴 때 — 「모델 이름=주소」를 쉼표로 잇습니다(앞쪽이 먼저). 각각 살아 있는지 지켜보고, 설정 › 뒷일 모델에서 기능마다 「활성 로컬 모델 · …일 때만 · Claude」를 고릅니다. 비우면 위 주소·모델 하나': 'When you swap models on one GPU — list "model name=URL" separated by commas (first ones first). Each is watched for being up, and under Settings › Background model you pick per feature "Active local model · Only when … · Claude". Leave empty to use the single URL and model above',
+  '뒷일 호출의 추론 단계(선택)': 'Reasoning effort for background calls (optional)',
+  '추론이 늘 켜진 모델은 「모델=low」처럼 정하면 제목·요약 같은 짧은 일을 빨리 끝냅니다': 'For models that always reason, set "model=low" so short jobs like titles and summaries finish quickly',
 };

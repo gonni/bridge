@@ -29,7 +29,7 @@ import traceback
 import urllib.error
 import urllib.request
 
-from . import config, i18n, kofix, store, sumup, taskconv, tasksync
+from . import config, i18n, kofix, llmroute, llmstate, store, sumup, taskconv, tasksync
 
 DIR = os.path.join(config.DATA, "digest")
 SESS_DIR = os.path.join(DIR, "sessions")
@@ -352,37 +352,23 @@ def _prior_context(sid, path, rec, start_off):
 
 # ======================================================================== 모델 부르기
 
-def _models_url():
-    u = tasksync.llm_url()
-    return u.split("/chat/completions")[0] + "/models" if "/chat/completions" in u else u
+def helper_down(feature="digest"):
+    """그 기능의 뒷일 모델을 못 쓰는 까닭 한 줄(화면에 보인다)."""
+    ok, why, _ = llmroute.available(feature)
+    return "" if ok else why
 
 
-def helper_down():
-    """보조 모델을 못 쓰는 까닭 한 줄(화면에 보인다)."""
-    if config.HELPER == "off":
-        return config.HELPER_OFF_MSG
-    if config.HELPER == "claude":
-        return "Claude Code CLI를 찾지 못했습니다: %s" % config.CLAUDE_BIN
-    return "Qwen4(%s)에 닿지 않습니다" % _models_url()
+def qwen_ok(feature="digest"):
+    """그 기능의 뒷일 모델을 지금 쓸 수 있나(이름은 예전 그대로 — 보조 모델이 Qwen4 하나뿐이던 때의 것).
+    로컬 모델이면 server/llmstate.py 가 지켜본 값(오래됐으면 다시 봄)."""
+    llmstate.up_now()
+    return llmroute.available(feature)[0]
 
 
-def qwen_ok():
-    """보조 모델을 지금 쓸 수 있나(이름은 예전 그대로 — 보조 모델이 Qwen4 하나뿐이던 때의 것)."""
-    if config.HELPER == "off":
-        return False
-    if config.HELPER == "claude":
-        return os.path.isfile(config.CLAUDE_BIN)
-    try:
-        with urllib.request.urlopen(urllib.request.Request(_models_url(), headers=config.llm_headers(tasksync.llm_url())), timeout=4) as r:
-            return r.status == 200
-    except Exception:
-        return False
-
-
-def _ask_qwen(system, prompt, acc):
+def _ask_qwen(system, prompt, acc, feature="digest"):
     rec = {}
     try:
-        data = tasksync.ask_json(system, prompt, rec)
+        data = tasksync.ask_json(system, prompt, rec, feature=feature)
     except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
         raise QwenDown(str(e))
     u = rec.get("usage") or {}
@@ -581,7 +567,7 @@ class _Engine:
         if mode in ("auto", "qwen") and not qwen_ok():
             if mode == "qwen":
                 raise QwenDown(helper_down())
-            self.qwen_down, self.note = True, "Qwen4에 닿지 않아 Claude로 분석했습니다"
+            self.qwen_down, self.note = True, "로컬 모델에 닿지 않아 Claude로 분석했습니다"
 
     @property
     def now(self):
@@ -605,7 +591,7 @@ class _Engine:
             except QwenDown:
                 if self.mode == "qwen":
                     raise
-                self.qwen_down, self.note = True, "Qwen4가 도중에 응답하지 않아 나머지는 Claude로 분석했습니다"
+                self.qwen_down, self.note = True, "로컬 모델이 도중에 응답하지 않아 나머지는 Claude로 분석했습니다"
             except ValueError:   # JSON이 깨짐 — 한 번 더, 그래도 깨지면 Qwen만 고른 게 아니면 Claude로
                 if attempt == 1 and self.mode == "qwen":
                     raise

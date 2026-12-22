@@ -2,7 +2,7 @@
 import { h, icon, api, ago, clock, dur, tok, toast, toastErr, confirmDlg, promptDlg, lightbox, uuid, LS, $, U } from './util.js';
 import { renderMd, setMd, splitAttachments } from './markdown.js';
 import { toolCard, partialTool, thinkingEl, setCwd, rel, lineDiff, diffView } from './blocks.js';
-import { S, on, emit, watch, runState, project, engine, engineKind, engineModel, engineName, engineChip, cleanModel } from './state.js';
+import { S, on, emit, watch, runState, project, engine, engineKind, engineModel, engineName, engineChip, cleanModel, llmPaused } from './state.js';
 import { Composer, dropZone, modeLabel, modelShort, modelLabel, engineModelLabel, CONTINUE_TEXT } from './composer.js';
 import { sessMenu, markCurrent } from './sidebar.js';
 import { ctxMeter, sessionUsage } from './usage.js';
@@ -117,7 +117,7 @@ function updatePin() {
     h('span.qpin-n', { title: t('이 응답을 부른 질의') }, t('질의 {0}/{1}', i + 1, us.length)),
     qpinBody(txt, mode, () => go(i)),
     long ? h('div.seg.qpin-seg',
-      h('button' + (mode === 'sum' ? '.on' : ''), { title: t('로컬 모델이 줄인 요점'), onclick: () => setMode('sum') }, t('요약')),
+      h('button' + (mode === 'sum' ? '.on' : ''), { title: t('로컬 모델이 줄인 요점'), onclick: () => { QASK.add(txt); setMode('sum'); } }, t('요약')),
       h('button' + (mode === 'full' ? '.on' : ''), { title: t('질의 전체(길면 안에서 스크롤)'), onclick: () => setMode('full') }, L('전체', 'Full'))) : null,
     when ? h('span.qpin-t', when) : null,
     h('button.icon-btn.sm', { title: t('앞 질의'), disabled: i <= 0 ? true : null, onclick: () => go(i - 1) }, icon('chev')),
@@ -126,7 +126,11 @@ function updatePin() {
 }
 
 // 긴 질의: 「요약」 = 로컬 모델이 줄인 요점(서버 /api/qsum, 같은 글은 저장해 둔 것), 「전체」 = 원문 전부
+const kofixOn = () => (S.helper.kofix ?? S.helper.mode === 'llm');   // 한국어 정제에 쓸 로컬 모델을 정해 두었나
 const QS = new Map();   // 원문 → {sum} | {err, t} | {busy}
+const QASK = new Set();  // 자동 갱신이 꺼져 있을 때 「요약」을 눌러 직접 부탁한 질의
+const llmDown = () => llmPaused('qsum');   // 긴 질의 요약에 정한 로컬 모델이 꺼져 있음
+on('llm', () => { if (V && V.qpin) { V.pinIdx = -1; updatePin(); } });   // 로컬 모델이 다시 켜지면 띠를 다시 그려 요약을 부른다
 const cleanQ = (s) => s.split('\n').map((l) => l.trim()).filter((l) => l && !/^[-=_*]{3,}$/.test(l)).join(' · ').replace(/\s+/g, ' ');
 function qpinBody(txt, mode, onGo) {
   const q = (kids, cls = '') => h('div.qpin-q' + cls, { title: t('눌러서 그 질의로'), onclick: onGo }, kids);
@@ -138,6 +142,10 @@ function qpinBody(txt, mode, onGo) {
     return q([s.title ? h('b.qpin-st', s.title) : null, s.points && s.points.length ? h('ul.qpin-pts', s.points.map((p) => h('li', p))) : null], '.sum');
   }
   const prev = cleanQ(txt);
+  const autoOff = S.settings && S.settings.auto_refresh === false && !QASK.has(txt);
+  if (autoOff || (llmDown() && !hit)) {    // 부르지 않고 앞부분만 — 무엇을 하면 되는지 알린다
+    return q([h('span.qpin-prev', prev), h('span.qpin-note', autoOff ? t(' (자동 요약 꺼짐 — 「요약」을 누르면 이 질의만)') : t(' (로컬 모델 꺼짐 — 켜지면 요약)'))], '.sum');
+  }
   if (!hit || (hit.err && Date.now() - hit.t > 60000)) {
     QS.set(txt, { busy: true });
     api('/api/qsum', { text: txt }).then((r) => { QS.set(txt, r.summary ? { sum: r.summary } : { err: t('빈 답'), t: Date.now() }); })
@@ -181,7 +189,7 @@ export function showHome() {
       qa('inbox', t('기존 세션 가져오기'), t('데스크톱 앱·터미널에서 하던 대화 이어 하기'), () => A.importSessions()),
       qa('list', t('오늘의 진행 현황'), t('세션마다 어디까지 왔고 내가 무엇을 정해야 하는지'), () => A.openDigest()),
       qa('plug', t('MCP 서버'), t('세션에 붙는 바깥 도구 — 등록·연결 시험·도구 목록'), () => A.openMcp()),
-      qa('map', t('업무 지도'), t('업무 그래프 · 대화 연결 · Qwen 자동 동기화'), () => A.openTasks(null)),
+      qa('map', t('업무 지도'), t('업무 그래프 · 대화 연결 · 자동 동기화'), () => A.openTasks(null)),
       S.gpuOn ? qa('gpu', t('{0} 상태', S.gpuName), t('GPU 사용률과 돌고 있는 작업 보기'), () => A.openPanel('gpu'))
         : qa('gear', t('환경 설정'), t('대화 모델 · 자동 정리 모델 · GPU 등록'), () => A.envSetup()),
       qa('term', t('터미널'), t('프로젝트 폴더에서 셸 열기'), (e) => S.projects.length ? A.pickProject(e, (pid) => A.openTerminal(pid)) : A.newProject())),
@@ -243,7 +251,7 @@ export async function openSession(sid) {
   let wseq = 0;
   try { wseq = await watch(sid); } catch { }
   let hist;
-  const kofixP = s.backend === 'qwen' && S.helper.mode === 'llm' ? api(`/api/sessions/${sid}/kofix`).catch(() => ({})) : null;   // 정제해 둔 답
+  const kofixP = s.backend === 'qwen' && kofixOn() ? api(`/api/sessions/${sid}/kofix`).catch(() => ({})) : null;   // 정제해 둔 답
   try { hist = await api(`/api/sessions/${sid}/history`); }
   catch (e) {
     if (V !== v) return;
@@ -441,7 +449,7 @@ function asstBlock(b) {
   if (b.type === 'text') {
     if (!b.text || !b.text.trim()) return null;
     const md = renderMd(b.text, mdCtx);
-    return V && V.sess && V.sess.backend === 'qwen' && S.helper.mode === 'llm' && foreignCount(b.text) ? kofixWrap(b.text, md) : md;
+    return V && V.sess && V.sess.backend === 'qwen' && kofixOn() && foreignCount(b.text) ? kofixWrap(b.text, md) : md;
   }
   if (b.type === 'thinking') return b.text && b.text.trim() ? thinkingEl(b.text, false).el : null;
   if (b.type === 'tool_use') {
@@ -470,7 +478,7 @@ function kofixWrap(text, md) {
   const key = kofixKey(text);
   const st = { fixed: null, showing: 'orig' };
   const body = h('div.kofix-body', md);
-  const btn = h('button.btn.small.ghost.kofix-btn', { title: t('Qwen 답에 섞인 한자·간체자·가나 등을 한국어 낱말로 바꿔 보여 줍니다(코드·주소는 그대로). 원문은 그대로 남습니다') });
+  const btn = h('button.btn.small.ghost.kofix-btn', { title: t('답에 섞인 한자·간체자·가나 등을 로컬 모델로 한국어 낱말로 바꿔 보여 줍니다(코드·주소는 그대로). 원문은 그대로 남습니다') });
   const info = h('span.kofix-info');
   const show = (which) => {
     st.showing = which;
@@ -816,7 +824,7 @@ function renderHead() {
       h('div.t', { title: s.title_by === 'user' ? t('이름 바꾸기 — 직접 정한 제목이라 자동으로 바뀌지 않습니다') : t('이름 바꾸기 — 지금은 대화 내용에 맞춰 자동으로 짓습니다(직접 정하면 고정)'), onclick: rename }, s.title || t('새 세션')),
       h('div.s', { title: s.cwd || '' }, sub)),
     tools(s.project),
-    h('button.icon-btn', { title: t('대화 흐름 요약 (Qwen) · 맥락 이어 새 세션'), onclick: () => openSummary(s.id) }, icon('list')),
+    h('button.icon-btn', { title: t('대화 흐름 요약 · 맥락 이어 새 세션'), onclick: () => openSummary(s.id) }, icon('list')),
     bell(),
     h('span.sep'),
     h('button.icon-btn', { title: t('세션 메뉴'), onclick: (e) => sessMenu(e, s.id) }, icon('more')));

@@ -38,6 +38,78 @@ export function emit(type, data) {
 // ---------- 엔진(어느 CLI · 어느 모델) — 목록은 서버가 준다(server/engines.py). claude · qwen(관문 모델) · codex
 const ENGINE_FALLBACK = { claude: { id: 'claude', kind: 'claude', label: 'Claude', ok: true }, qwen: { id: 'qwen', kind: 'gateway', label: 'Qwen', ok: true, models: [] },
   codex: { id: 'codex', kind: 'codex', label: 'Codex', ok: false, models: [] } };
+/** 뒷일 기능 이름(server/llmroute.py FEATURES 와 같은 순서) */
+export const LLM_FEATS = [
+  ['titles', () => t('대화 제목 짓기')],
+  ['tasks', () => t('업무 지도(자리 정하기 · 진행 동기화)')],
+  ['digest', () => t('한눈에 — 진행 현황 분석')],
+  ['sumup', () => t('세션 요약')],
+  ['qsum', () => t('긴 질의 요약')],
+  ['persona', () => t('페르소나')],
+  ['decide', () => t('결정 도우미')],
+  ['kofix', () => t('한국어 정제')],
+];
+export const llmFeatName = (key) => { const f = LLM_FEATS.find((x) => x[0] === key); return f ? f[1]() : key; };
+/** 정한 로컬 모델이 꺼져 있어 쉬는 기능 이름들 */
+export function llmPausedNames() {
+  const R = S.llmRoutes;
+  return R && R.features ? R.features.filter((f) => f.paused).map((f) => llmFeatName(f.key)) : [];
+}
+
+/** 선택지 하나의 화면 이름(server/llmroute.py view().choices 의 항목) */
+export function llmChoiceLabel(c) {
+  if (c.value === 'active') return t('활성 로컬 모델');
+  if (c.value === 'off') return t('쓰지 않음');
+  if (c.value === 'claude') return c.label + t(' (요금제 한도)');
+  const id = c.value.slice(6), m = ((S.llm && S.llm.models) || []).find((x) => x.id === id);
+  return t('{0}일 때만', m ? m.label : id + t(' (등록 안 됨)'));
+}
+/** 기능 하나의 모델 고르기 선택지 [[값, 이름]] — 첫 칸 '' = 기본 따름 */
+export function llmRouteOpts(key) {
+  const R = S.llmRoutes;
+  if (!R || !R.choices) return [];
+  const f = llmFeat(key);
+  const claudeOk = !f || f.claude;
+  const base = R.choices.find((x) => x.value === (R.default || R.base));
+  return [['', t('기본 따름 — {0}', base ? llmChoiceLabel(base) : R.default || R.base)],
+    ...R.choices.filter((c) => claudeOk || c.value !== 'claude').map((c) => [c.value, llmChoiceLabel(c)])];
+}
+/** 기능 하나의 모델만 바꿔 저장(다른 기능 값은 그대로) */
+export async function saveLlmRoute(key, value) {
+  const R = S.llmRoutes;
+  const cur = {};
+  if (R && R.default) cur['*'] = R.default;
+  for (const f of (R && R.features) || []) if (f.value) cur[f.key] = f.value;
+  if (value) cur[key] = value; else delete cur[key];
+  const r = await api('/api/settings', { llm_routes: cur });
+  S.settings = r.settings;
+  if (r.llm_routes) S.llmRoutes = r.llm_routes;
+  emit('llm');
+}
+/** 그 기능이 지금 쓰는(또는 쓰려는) 모델 이름 — 화면 문구용 */
+export function llmFeatModel(key) {
+  const f = llmFeat(key);
+  if (!f) return (S.helper && S.helper.name) || 'Qwen4';
+  if (f.ok && f.use) return f.use;
+  const c = f.choice || '';
+  if (c === 'off') return t('모델 없음');
+  if (c === 'claude') return 'Claude';
+  if (c.startsWith('model:')) { const m = ((S.llm && S.llm.models) || []).find((x) => x.id === c.slice(6)); return m ? m.label : c.slice(6); }
+  return t('로컬 모델');
+}
+
+/** 기능(titles·tasks·digest·sumup·qsum·persona·decide·kofix)의 뒷일 모델 상태 {ok, why, paused, use, choice} | null(예전 서버) */
+export function llmFeat(key) {
+  const R = S.llmRoutes;
+  return (R && R.features && R.features.find((f) => f.key === key)) || null;
+}
+/** 그 기능에 정한 로컬 모델이 지금 꺼져 있어 쉬는 중인가(예전 서버: 로컬 모델 전체 꺼짐) */
+export function llmPaused(key) {
+  const f = llmFeat(key);
+  if (f) return !!f.paused;
+  return !!(S.llm && S.llm.on && !S.llm.up);
+}
+
 export function engine(id) {
   id = id || 'claude';
   return (S.engines || []).find((e) => e.id === id) || ENGINE_FALLBACK[id] || ENGINE_FALLBACK.claude;
@@ -85,6 +157,8 @@ export async function loadState() {
   S.settings = st.settings;
   S.rate = st.rate || {};
   S.qwen = st.qwen || null;
+  S.llm = st.llm || null;      // 로컬 모델들이 지금 살아 있나 {on, up, models:[{id,label,up,since,why,host}], active, since, why, target}(server/llmstate.py)
+  S.llmRoutes = st.llm_routes || null;   // 기능마다 뒷일 모델 {default, base, features:[{key, value, choice, ok, why, paused, use}]}(server/llmroute.py)
   S.codex = st.codex || null;
   S.terms = st.terms || [];
   S.home = st.home;
@@ -168,6 +242,12 @@ function handle(ev) {
     case 'qwen':     // Qwen4 하루 사용량(1분마다, 바뀌었을 때만)
       S.qwen = ev.qwen;
       emit('rate');
+      return;
+    case 'llm':      // 로컬 모델 꺼짐·켜짐 · 기능별 모델 설정이 바뀜
+      S.llm = ev.llm;
+      if (ev.routes) S.llmRoutes = ev.routes;
+      emit('rate');
+      emit('llm');
       return;
     case 'tasks':      // 업무 지도가 바뀜(전역 사건 — 예전엔 여기서 버려져 화면이 늦게 따라왔다)
       emit('tasks', ev);

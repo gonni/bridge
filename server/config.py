@@ -169,6 +169,26 @@ def _apply():
     g["LLM_KEY_FILE"] = os.path.expanduser(_e("BRIDGE_LLM_KEY", ""))
     g["HELPER_CLAUDE_MODEL"] = _e("BRIDGE_HELPER_CLAUDE_MODEL", "").strip() or "haiku"
     g["HELPER_LABEL"] = _e("BRIDGE_HELPER_LABEL", "").strip()
+    # 로컬 모델 여러 개(GPU 한 장에 번갈아 올리는 경우 등): BRIDGE_LOCAL_LLMS="qwen4-35b-a3b=http://gpu:8001/v1, muse-glimmer-1.5=http://gpu:8002/v1"
+    # (모델 이름=OpenAI 형식 주소, 앞에 적은 것이 먼저). 각각 살아 있는지 server/llmstate.py 가 지켜보고,
+    # 기능마다 「활성 로컬 모델 · 이 모델일 때만 · Claude · 끔」을 고른다(server/llmroute.py). 비우면 BRIDGE_LLM_URL·BRIDGE_LLM_MODEL 하나
+    loc = []
+    for mid, u in _pairs(_e("BRIDGE_LOCAL_LLMS", ""), bare=False):
+        u = u.strip().rstrip("/")
+        if not mid or not u.lower().startswith(("http://", "https://")):
+            continue
+        if not u.endswith("/chat/completions"):
+            u += "/chat/completions"
+        loc.append((mid, u))
+    if not loc and lurl:
+        loc = [(g["LLM_MODEL"], lurl)]
+    labels = dict(QWEN_MODELS)
+    # 살아 있는지 볼 주소를 따로 둘 때(호출은 LiteLLM 같은 관문으로, 확인은 모델 서버로): BRIDGE_LOCAL_LLM_HEALTH="qwen4-35b-a3b=http://gpu:8001/v1/models".
+    # 관문의 /models 는 모델 서버가 꺼져도 이름을 돌려주므로 확인용으로 맞지 않다. 비우면 호출 주소의 /models
+    health = {k: v.strip() for k, v in _pairs(_e("BRIDGE_LOCAL_LLM_HEALTH", ""), bare=False) if v.strip().lower().startswith(("http://", "https://"))}
+    g["LOCAL_LLMS"] = [{"id": m, "url": u, "health": health.get(m, ""), "label": labels.get(m) if labels.get(m) not in (None, m) else m} for m, u in loc]
+    # 뒷일 호출에 보낼 reasoning_effort(추론이 늘 켜진 모델용): "muse-glimmer-1.5=low". 정하지 않은 모델은 보내지 않는다
+    g["LOCAL_LLM_EFFORT"] = {k: v for k, v in _pairs(_e("BRIDGE_LOCAL_LLM_EFFORT", ""), bare=False) if v}
     # 오늘 비용 산정 단가(USD / 100만 토큰): 입력(캐시 안 맞음), 캐시 적중 입력, 출력.
     # 기준 = DeepInfra Qwen3.5-35B-A3B 공개가(2026-12 확인, 같은 35B-A3B급). 자체 장비라 실제로 내는 돈이 아니라 「API로 썼다면」 값.
     try:

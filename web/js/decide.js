@@ -127,11 +127,11 @@ export function openDecide(sid, { send, fill, setup }) {
           h('button.btn.small', { type: 'button', title: t('「덧붙일 말」 칸에 넣습니다'), onclick: () => { extra.value = pr.reply; sync(); } }, t('넣기'))));
       pbar.replaceChildren(icon('brain'), h('span.grow', t('페르소나 예측 — {0}', pr.model || 'Qwen') + (pr.cached ? ' · ' + t('저장해 둔 결과') : '')),
         qs.length ? h('button.btn.small.primary', { type: 'button', title: t('페르소나가 고른 선택지와 예상 답변을 모두 채웁니다 — 보내기 전에 고칠 수 있습니다'), onclick: () => applyAll(pr) }, t('페르소나대로 채우기')) : null,
-        h('button.btn.small.ghost', { type: 'button', title: t('Qwen에게 다시 예측시킵니다'), onclick: () => loadPersona(true) }, icon('refresh')));
+        h('button.btn.small.ghost', { type: 'button', title: t('다시 예측시킵니다'), onclick: () => loadPersona(true) }, icon('refresh')));
     };
     const loadPersona = async (fresh) => {
       pbar.className = 'dc-pbar';
-      pbar.replaceChildren(h('span.spin'), h('span.grow', t('페르소나가 무엇을 고를지 Qwen이 예측하는 중…')));
+      pbar.replaceChildren(h('span.spin'), h('span.grow', t('페르소나가 무엇을 고를지 예측하는 중…')));
       try {
         const pr = await api(`/api/sessions/${sid}/decide-persona`, { fresh: !!fresh });
         if (alive) drawPersona(pr);

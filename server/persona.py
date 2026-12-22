@@ -412,7 +412,7 @@ def _own(rec):
 # ======================================================================== 2) 세션별 관찰(Qwen4)
 
 def qwen_ok():
-    return digest.qwen_ok()
+    return digest.qwen_ok("persona")
 
 
 def _ask(system, prompt, acc, max_tokens=9000):
@@ -420,7 +420,7 @@ def _ask(system, prompt, acc, max_tokens=9000):
     last = None
     for attempt in range(2):
         try:
-            raw, usage = tasksync.call_llm(system, prompt, temperature=0.2 if attempt else 0.3, max_tokens=max_tokens)
+            raw, usage = tasksync.call_llm(system, prompt, temperature=0.2 if attempt else 0.3, max_tokens=max_tokens, feature="persona")
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
             raise QwenDown(str(e))
         acc["calls"] += 1
@@ -1003,7 +1003,7 @@ def _run(fresh):
     acc = {"calls": 0, "prompt": 0, "completion": 0}
     try:
         if not qwen_ok():
-            raise QwenDown(digest.helper_down())
+            raise QwenDown(digest.helper_down("persona"))
         scan()
         recs = _humans()
         todo = recs if fresh else _pending(recs)

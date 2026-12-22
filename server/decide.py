@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import config, i18n, persona, qwenuse, tasksync, transcript
+from . import config, i18n, llmroute, persona, qwenuse, tasksync, transcript
 
 PATH = os.path.join(config.DATA, "decide.json")
 LIMIT = 300
@@ -162,10 +162,10 @@ def make(sid, cwd=None, fresh=False):
         prompt = ("## 사용자의 직전 요청\n%s\n\n## 도우미의 답\n%s\n\n## 할 일\n위 답에서 사용자가 정해야 할 것을 객관식으로 정리하라."
                   % (_clip(ask, ASK_MAX) or "(없음)", _clip(answer, ANSWER_MAX)))
         rec = {}
-        out = _clean(tasksync.ask_json(SYSTEM, prompt, rec))
+        out = _clean(tasksync.ask_json(SYSTEM, prompt, rec, feature="decide"))
         if not out["summary"] and not out["questions"]:
             raise RuntimeError("빈 답")
-        out.update(model=tasksync.llm_model(), ts=time.time())
+        out.update(model=rec.get("model") or tasksync.llm_model("decide"), ts=time.time())
         with _lock:
             db = _load()
             db.pop(k, None)
@@ -258,23 +258,16 @@ def persona_brief():
 
 
 def _qwen(system, prompt, temperature=0.3, max_tokens=4000):
-    """Qwen(BRIDGE_LLM_URL)에 직접 — 보조 모델이 Claude 로 정해져 있어도 여기는 Qwen 만."""
-    url = tasksync.llm_url()
-    model = os.environ.get("BRIDGE_TASKS_LLM_MODEL") or config.LLM_MODEL
-    if not url or not model:
-        raise QwenOff("Qwen 주소(BRIDGE_LLM_URL)가 정해지지 않았습니다")
-    body = {"model": model,
-            "messages": [{"role": "system", "content": system + i18n.llm_rule()}, {"role": "user", "content": prompt + i18n.user_rule()}],
-            "response_format": {"type": "json_object"}, "chat_template_kwargs": {"enable_thinking": False},
-            "temperature": temperature, "max_tokens": max_tokens}
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=config.llm_headers(url))
+    """로컬 모델에 직접 — 페르소나 자료가 밖으로 나가지 않게, 결정 도우미를 Claude 로 정해 두어도 여기는 로컬 모델만(server/llmroute.py local_only)."""
     try:
-        with config.llm_slot(), urllib.request.urlopen(req, timeout=300) as r:
-            d = json.load(r)
-            qwenuse.note_openai(url, model, d, r.headers)
+        rt = llmroute.resolve("decide", local_only=True)
+    except OSError as e:
+        raise QwenOff(str(e))
+    try:
+        raw, _ = tasksync.openai_json(rt, system + i18n.llm_rule(), prompt + i18n.user_rule(), temperature, max_tokens)
     except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
-        raise QwenOff("Qwen(%s)에 닿지 못했습니다: %s" % (model, e))
-    return json.loads(d["choices"][0]["message"]["content"]), model
+        raise QwenOff("%s에 닿지 못했습니다: %s" % (rt["label"], e))
+    return json.loads(raw), rt["model"]
 
 
 def _clean_pick(data, qs):

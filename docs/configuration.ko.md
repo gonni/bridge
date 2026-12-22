@@ -67,7 +67,7 @@ deploy.env · 환경 변수            →   설치할 때 정한 값
 | `BRIDGE_QWEN_KEY` | `~/.config/bridge/local-llm.key` | 모델 서버 API 키가 든 파일 |
 | `BRIDGE_QWEN_MODELS` | `qwen4-35b-a3b` | 고를 수 있는 로컬 모델. `모델 이름=화면 이름`을 쉼표로 잇고, 맨 앞이 기본. 예전 `BRIDGE_QWEN_MODEL`(하나)도 됨 |
 | `BRIDGE_QWEN_EFFORTS` | *(없음)* | 모델이 받는 effort 단계. `모델=low/high/xhigh, 다른모델=low/medium/high, *=…`. 비우면 `bridge models --probe` 결과 → 이름으로 짐작 순 |
-| `BRIDGE_QWEN_CTX` | *(없음)* | 모델의 맥락 한도(토큰). `모델=262144` 또는 `모델=256K`·`*=131072` 꼴(K·M은 1024배) — 맥락 % 막대의 한도. 로컬 모델은 CLI가 한도를 알려 주지 않아 정하지 않으면 %가 100만 토큰 기준으로 나옵니다 |
+| `BRIDGE_QWEN_CTX` | *(없음)* | 모델의 맥락 한도(토큰). `모델=262144` 또는 `모델=256K`·`*=131072` 꼴(K·M은 1024배) — 맥락 % 막대의 한도. 로컬 모델은 CLI가 한도를 알려 주지 않아 정하지 않으면 %가 100만 토큰 기준으로 나옵니다. 10만 이상이면 CLI에 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`로도 넘겨, 서버 맥락이 차기 전에 자동 압축되게 합니다 |
 | `BRIDGE_QWEN_LABEL` / `BRIDGE_QWEN_WHERE` | `Qwen` / GPU 이름 | 엔진 단추 이름, 어디서 도는지 알리는 말(예: `로컬`, `사내`) |
 | `BRIDGE_CODEX` | PATH의 `codex` → ChatGPT 앱 | Codex CLI 경로. `off`면 Codex 엔진을 끔. 모델·effort 목록은 Codex가 받아 둔 `~/.codex/models_cache.json`에서 읽음 |
 | `BRIDGE_HELPER` | 주소가 있으면 `llm`, 없으면 `off` | 자동 정리 모델(제목·요약·업무 지도·진행 현황)을 무엇으로 할지. `llm` = 아래 주소, `claude` = Claude Code CLI(요금제 한도를 씀), `off` = 쓰지 않음(그 기능만 꺼짐) |
@@ -76,6 +76,9 @@ deploy.env · 환경 변수            →   설치할 때 정한 값
 | `BRIDGE_LLM_URL` | *(없음)* | 자동 정리 모델의 OpenAI 형식 주소(`…/v1/chat/completions`) |
 | `BRIDGE_LLM_MODEL` | 그 서버의 기본 모델 | 그 주소에서 부를 모델 이름 |
 | `BRIDGE_LLM_KEY` | *(없음)* | 그 주소에 쓸 열쇠 파일. 비워도 주소가 로컬 모델과 같은 호스트면 그 열쇠를 씀 |
+| `BRIDGE_LOCAL_LLMS` | `BRIDGE_LLM_URL`·`BRIDGE_LLM_MODEL` 하나 | 로컬 모델 여럿(GPU 한 장에 번갈아 올릴 때). `모델 이름=주소(…/v1)`를 쉼표로 잇고 앞쪽이 먼저. 각각의 `/models`를 지켜보고(그 이름이 목록에 없으면 꺼짐), 기능마다 「활성 로컬 모델 · 이 모델일 때만 · Claude · 끔」을 **설정 › 뒷일 모델**에서 고릅니다. 활성 = 살아 있는 것 가운데 앞쪽. 「…일 때만」은 다른 모델이 떠 있으면 쉬었다가 돌아오면 이어서. 한국어 정제·결정 도우미의 페르소나 답은 로컬 모델만 |
+| `BRIDGE_LOCAL_LLM_HEALTH` | *(없음)* | 모델이 살아 있는지만 확인할 주소(모델마다). `qwen4-35b-a3b=http://gpu:8001/v1/models` 꼴. `BRIDGE_LOCAL_LLMS`를 LiteLLM 같은 관문으로 둘 때 씁니다 — 관문의 `/models`는 모델 서버가 꺼져도 이름을 계속 돌려줍니다 |
+| `BRIDGE_LOCAL_LLM_EFFORT` | *(없음)* | 뒷일 호출에 보낼 `reasoning_effort`. 추론이 늘 켜진 모델에 `모델=low`처럼 |
 | `BRIDGE_LLM_PARALLEL` | *(제한 없음)* | 자동 정리 작업(요약·정제·업무 지도)이 한꺼번에 부르는 최대 수. 열쇠 하나에 동시 호출 한도가 있는 게이트웨이에서 씀 |
 | `BRIDGE_TASKS_LLM_URL` / `BRIDGE_TASKS_LLM_MODEL` | `BRIDGE_LLM_URL` / `BRIDGE_QWEN_MODEL` | 업무 지도·요약만 따로 지정 |
 | `BRIDGE_DIGEST_API_MODEL` | `claude-opus-5-5` | 오늘의 진행 현황을 Claude로 분석할 때 먼저 부르는 Messages API 모델. 비우면 API를 쓰지 않음 |
@@ -124,7 +127,7 @@ deploy.env · 환경 변수            →   설치할 때 정한 값
 ## 화면에서 정하는 설정
 
 `~/bridge-data/state.json`에 저장되어 기기 사이에 공유됩니다. 새 세션의 기본 엔진·모델·권한 방식·effort, 프로젝트 순서(직접 또는
-활동순), 조용한 CLI 프로세스를 내리기까지의 시간(기본 30분), 「모두 허용」 세션의 안전한 rm 자동 허용(기본 켬 — 구조 문서 「권한 방식」),
+활동순), 조용한 CLI 프로세스를 내리기까지의 시간(기본 30분), 「모두 허용」 세션의 안전 확인 자동 허용(`auto_allow_bypass`, 기본 켬, 끄면 안전한 rm만 — 구조 문서 「권한 방식」),
 대화 제목 자동 짓기(`auto_title`, 기본 켬), 오래 안 본 대화 자동 보관 일수(`auto_archive_days`, 기본 3, 0 = 끔),
 앱 푸시(기기마다 켜고 끄며, 구독은 `push/`에 — https 주소에서만, iPhone·iPad는 홈 화면에 추가한 앱에서), 화면 언어(`lang`: `ko` 또는 `en`, `BRIDGE_LANG`보다 우선),
 프로젝트별 기본값. 업무 지도 자동화 스위치(새 대화 자리 정하기, 턴 끝

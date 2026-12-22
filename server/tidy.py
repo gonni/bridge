@@ -14,7 +14,7 @@ import threading
 import time
 import traceback
 
-from . import config, store, sumup, taskconv, tasksync
+from . import config, llmroute, llmstate, store, sumup, taskconv, tasksync
 
 PUBLISH = None            # app.main이 HUB.publish를 넣어 준다
 PUBLISH_SESS = None       # app.main이 넣어 준다: sid → 그 세션의 바뀐 정보를 화면에 알림
@@ -129,7 +129,7 @@ def retitle(sid, ask=None):
         store.update_session(sid, title_at=mark)
         return None
     rec = {}
-    data = (ask or tasksync.ask_json)(SYSTEM, prompt, rec)
+    data = ask(SYSTEM, prompt, rec) if ask else tasksync.ask_json(SYSTEM, prompt, rec, feature="titles")
     t = clean_title((data or {}).get("title"))
     s = store.session(sid)
     if not s or s.get("title_by") == "user":      # 그 사이 사용자가 직접 정했다
@@ -150,8 +150,11 @@ def retitle(sid, ask=None):
 def titles_pass(now=None):
     global _off_until
     now = now or time.time()
-    if not store.settings().get("auto_title", True) or now < _off_until or config.HELPER == "off":
+    st = store.settings()
+    if not st.get("auto_title", True) or not st.get("auto_refresh", True) or now < _off_until:
         return 0
+    if not llmroute.available("titles")[0]:
+        return 0                                       # 제목에 정한 모델이 꺼져 있거나 「쓰지 않음」 — 켜지면 다음 바퀴에
     cands = [s for s in store.sessions() if _due(s, now)]
     cands.sort(key=lambda s: s.get("updated") or 0, reverse=True)
     n = 0
@@ -161,9 +164,11 @@ def titles_pass(now=None):
         try:
             retitle(s["id"])
             n += 1
-        except Exception as e:                         # 모델이 꺼져 있음 등 — 한동안 쉰다
+        except llmstate.Down:
+            break
+        except Exception as e:                         # 모델 오류 등 — 한동안 쉰다(꺼짐은 llmstate 가 따로 지켜본다)
             print("tidy title", s["id"][:8], type(e).__name__, e, flush=True)
-            _off_until = time.time() + BACKOFF
+            _off_until = time.time() + (60 if llmstate.conn_error(e) else BACKOFF)
             break
     return n
 
@@ -213,3 +218,14 @@ def loop():
             traceback.print_exc()
         n += 1
         time.sleep(60)
+
+
+def retitle_now(sid):
+    """세션 메뉴 「제목 다시 짓기」 — 자동 갱신이 꺼져 있어도 이 대화 하나는 지금 짓는다(뒤에서)."""
+    def run():
+        with _lock:
+            try:
+                retitle(sid)
+            except Exception as e:
+                print("tidy retitle", sid[:8], type(e).__name__, e, flush=True)
+    threading.Thread(target=run, daemon=True).start()

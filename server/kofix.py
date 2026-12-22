@@ -13,16 +13,10 @@ import re
 import threading
 import urllib.request
 
-from . import config, qwenuse
+from . import config, llmroute, llmstate, qwenuse
 
 
 
-def llm_url():
-    return os.environ.get("BRIDGE_KOFIX_LLM_URL") or config.LLM_URL
-
-
-def llm_model():
-    return os.environ.get("BRIDGE_KOFIX_LLM_MODEL") or config.LLM_MODEL
 
 
 # 한자(통합·확장 A·호환)·가나·키릴·아랍·히브리·태국·데바나가리 — 한국어 서술에 섞이면 안 되는 글자
@@ -99,19 +93,28 @@ def _replace(text, mapping):
 
 
 def _ask(batch):
-    if config.HELPER != "llm":       # 정제는 OpenAI 형식 보조 모델로만 한다(낱말 단위 호출이 많다)
-        raise config.HelperOff(config.HELPER_OFF_MSG)
-    url = llm_url()
-    body = {"model": llm_model(), "temperature": 0.0, "max_tokens": 60 * len(batch) + 300,
+    # 정제는 OpenAI 형식 로컬 모델로만 한다(낱말 단위 호출이 많다) — 설정의 「한국어 정제」 칸(server/llmroute.py)
+    rt = llmroute.resolve("kofix", local_only=True)
+    url = rt["url"]
+    body = {"model": rt["model"], "temperature": 0.0, "max_tokens": 60 * len(batch) + 300,
             "chat_template_kwargs": {"enable_thinking": False},
             "messages": [{"role": "system", "content": SYS},
                          {"role": "user", "content": json.dumps({"items": [{"word": w, "context": c} for w, c in batch]},
                                                                 ensure_ascii=False)}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "kofix", "schema": SCHEMA}}}
+    if rt.get("effort"):              # 추론이 늘 켜진 모델 — 짧게, 추론 몫만큼 한도를 늘린다
+        body["reasoning_effort"] = rt["effort"]
+        body["max_tokens"] += 2000
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=config.llm_headers(url))
-    with config.llm_slot(), urllib.request.urlopen(req, timeout=120) as r:
-        d = json.load(r)
-        qwenuse.note_openai(url, body["model"], d, r.headers)
+    try:
+        with config.llm_slot(), urllib.request.urlopen(req, timeout=120) as r:
+            d = json.load(r)
+            qwenuse.note_openai(url, body["model"], d, r.headers)
+    except Exception as e:
+        if llmstate.conn_error(e):
+            llmstate.note_fail(e)
+        raise
+    llmstate.note_ok(rt["model"])
     got = json.loads(d["choices"][0]["message"]["content"]).get("items") or []
     # 순서로 짝짓는다 — Qwen4가 word 칸까지 한글로 바꿔 돌려줄 때가 있다(신의눈 실측)
     if len(got) == len(batch):

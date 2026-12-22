@@ -68,7 +68,7 @@ Qwen and the like) and **Codex** (the OpenAI Codex CLI). `bridge models` prints 
 | `BRIDGE_QWEN_KEY` | `~/.config/bridge/local-llm.key` | File holding the gateway API key |
 | `BRIDGE_QWEN_MODELS` | `qwen4-35b-a3b` | Selectable local models: comma-separated `model name=label`, first is the default. The old single `BRIDGE_QWEN_MODEL` still works |
 | `BRIDGE_QWEN_EFFORTS` | *(empty)* | Effort levels each model accepts: `model=low/high/xhigh, other=low/medium/high, *=…`. Empty = the `bridge models --probe` result, then a guess from the name |
-| `BRIDGE_QWEN_CTX` | *(empty)* | Context limit (tokens) per model: `model=262144` or `model=256K` (K/M = ×1024), `*=131072` for the rest — the limit behind the context % bar. Local models get no limit from the CLI, so without this the bar is measured against 1M tokens |
+| `BRIDGE_QWEN_CTX` | *(empty)* | Context limit (tokens) per model: `model=262144` or `model=256K` (K/M = ×1024), `*=131072` for the rest — the limit behind the context % bar. Local models get no limit from the CLI, so without this the bar is measured against 1M tokens. It is also passed to the CLI as `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (when ≥ 100000) so sessions auto-compact before the server's context runs out |
 | `BRIDGE_QWEN_LABEL` / `BRIDGE_QWEN_WHERE` | `Qwen` / GPU name | Engine button label, and the word for where it runs (e.g. `local`, `in-house`) |
 | `BRIDGE_CODEX` | `codex` on PATH → the ChatGPT app | Path to the Codex CLI; `off` disables the Codex engine. Models and effort levels come from Codex's own `~/.codex/models_cache.json` |
 | `BRIDGE_HELPER` | `llm` when a URL is set, else `off` | What does the background work (titles, summaries, task map, Today's progress). `llm` = the endpoint below, `claude` = the Claude Code CLI (uses your plan limits), `off` = none (only those features are turned off) |
@@ -77,6 +77,9 @@ Qwen and the like) and **Codex** (the OpenAI Codex CLI). `bridge models` prints 
 | `BRIDGE_LLM_URL` | *(empty)* | OpenAI-style endpoint of the background model (`…/v1/chat/completions`) |
 | `BRIDGE_LLM_MODEL` | the gateway default model | Model name to call on that endpoint |
 | `BRIDGE_LLM_KEY` | *(empty)* | Key file for that endpoint. When empty and the endpoint is on the gateway's host, the gateway key is used |
+| `BRIDGE_LOCAL_LLMS` | the single `BRIDGE_LLM_URL`/`BRIDGE_LLM_MODEL` | Several local models (when you swap models on one GPU): comma-separated `model name=URL (…/v1)`, first ones first. Each one's `/models` is watched (missing from the list = off), and per feature you pick "Active local model · Only when this model is up · Claude · Off" under **Settings › Background model**. Active = the first one that is up. "Only when …" pauses while another model is up and resumes once it is back. Korean clean-up and the decision helper's persona answers use local models only |
+| `BRIDGE_LOCAL_LLM_HEALTH` | *(empty)* | Per-model URL used only to check that the model is up, e.g. `qwen4-35b-a3b=http://gpu:8001/v1/models`. Use it when `BRIDGE_LOCAL_LLMS` points at a gateway such as LiteLLM — the gateway's `/models` keeps listing the model even when its server is down |
+| `BRIDGE_LOCAL_LLM_EFFORT` | *(empty)* | `reasoning_effort` sent with background calls — e.g. `model=low` for models that always reason |
 | `BRIDGE_LLM_PARALLEL` | *(no cap)* | Most helper calls (summaries, clean-up, task map) in flight at once — for gateways that cap concurrent calls per key |
 | `BRIDGE_TASKS_LLM_URL` / `BRIDGE_TASKS_LLM_MODEL` | `BRIDGE_LLM_URL` / `BRIDGE_QWEN_MODEL` | Override for the task map and summaries only |
 | `BRIDGE_DIGEST_API_MODEL` | `claude-opus-5-5` | Messages API model for Claude analysis of Today's progress (tried first). Empty = never use the API |
@@ -128,7 +131,7 @@ Claude Code's (`~/.claude.json`, `.mcp.json`).
 
 Stored in `~/bridge-data/state.json` and shared across devices: default backend / model / permission mode / effort
 for new sessions, project order (manual or by activity), idle timeout before a quiet CLI process is stopped
-(default 30 minutes), safe-rm auto-allow for allow-all sessions (on by default — see architecture, Permission modes),
+(default 30 minutes), safety-check auto-allow for allow-all sessions (`auto_allow_bypass`, on by default; when off, safe rm only — see architecture, Permission modes),
 automatic titles (`auto_title`, on by default), days before an unopened conversation is archived
 (`auto_archive_days`, default 3, 0 = off), app push (switched per device; subscriptions in `push/` — https only, and
 on iPhone/iPad only from the app added to the home screen), interface language (`lang`: `ko` or `en`; overrides `BRIDGE_LANG`),

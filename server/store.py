@@ -25,10 +25,13 @@ DEFAULT_SETTINGS = {
     "default_effort": "",
     "enter_sends": True,
     "project_sort": "manual",    # 사이드바 프로젝트 순서: manual(직접 끌어 정함) | activity(최근 활동 많은 순)
+    "auto_refresh": True,        # 자동 갱신 전체 스위치 — 끄면 제목 자동 짓기·업무 지도 자동 연결·동기화·진행 현황 자동 분석·긴 질의 자동 요약이 모두 쉰다(각 화면의 단추로 손으로)
+    "llm_routes": {},            # 기능마다 뒷일 모델: {"*": 기본, "titles"|"tasks"|…: "active" | "model:<id>" | "claude" | "off"}(server/llmroute.py)
     "auto_title": True,          # 사용자가 직접 정하지 않은 대화 제목을 로컬 모델이 내용에 맞게 다시 짓는다(server/tidy.py)
     "auto_archive_days": 3,      # 이만큼(일) 열지도 쓰지도 않은 대화를 보관 영역으로 옮긴다(목록만, 0 = 끔)
-    "auto_safe_rm": True,
-    "lang": config.LANG,         # 화면 언어 ko | en — 로컬 모델이 쓰는 제목·요약 등도 이 언어로(server/i18n.py)        # 「모두 허용」 세션: CLI가 안전 확인으로 묻는 rm 중 /tmp·프로젝트 폴더 안 고정 경로만 Bridge가 대신 허용
+    "auto_allow_bypass": True,   # 「모두 허용」 세션: CLI가 안전 확인으로 따로 묻는 도구 권한도 Bridge가 모두 대신 허용(뿌리 경로 rm 만 예외, runner._auto_allow)
+    "auto_safe_rm": True,        # 위를 껐을 때만: 안전 확인 rm 중 /tmp·프로젝트 폴더 안 고정 경로만 대신 허용
+    "lang": config.LANG,         # 화면 언어 ko | en — 로컬 모델이 쓰는 제목·요약 등도 이 언어로(server/i18n.py)
 }
 
 

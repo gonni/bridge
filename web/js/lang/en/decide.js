@@ -33,7 +33,7 @@ export default {
   '페르소나 예측 — {0}': 'Persona prediction — {0}',
   '페르소나가 고른 선택지와 예상 답변을 모두 채웁니다 — 보내기 전에 고칠 수 있습니다': 'Fills in every persona pick and likely answer — you can still change them before sending',
   '페르소나대로 채우기': 'Fill as my persona',
-  'Qwen에게 다시 예측시킵니다': 'Ask Qwen to predict again',
-  '페르소나가 무엇을 고를지 Qwen이 예측하는 중…': 'Qwen is predicting what your persona would pick…',
+  '다시 예측시킵니다': 'Predict again',
+  '페르소나가 무엇을 고를지 예측하는 중…': 'Predicting what your persona would pick…',
   '다시': 'Retry',
 };

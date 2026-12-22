@@ -184,7 +184,8 @@ body.resizing-x iframe { pointer-events: none; }
 .side-head { padding: 12px 12px 8px; display: flex; flex-direction: column; gap: 10px; padding-top: max(12px, env(safe-area-inset-top)); }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; }
 .brand .brand-mark { width: 24px; height: 24px; border-radius: 7px; }
-.brand .grow { letter-spacing: -.01em; }
+.brand .brand-name { letter-spacing: -.01em; }
+.brand .net-badge { margin-left: 2px; }
 .gpu-pill {
   display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: 9px;
   border: 1px solid var(--line); background: var(--bg-2); cursor: pointer; text-align: left; font-size: 12.5px;
@@ -1056,3 +1057,19 @@ p.setup-sub { font-size: 12.5px; line-height: 1.55; margin-bottom: 0; }
 .dc-ps-a { display: flex; align-items: center; gap: 8px; color: var(--ink-2); line-height: 1.5; }
 .dc-ps-a i { font-style: normal; color: var(--ink); }
 .dc-ps.reply { margin-top: 2px; }
+
+/* 자동 갱신(설정) — 전체 스위치가 꺼지면 딸린 항목을 흐리게 */
+.auto-sub { display: flex; flex-direction: column; gap: 6px; padding-left: 26px; }
+.auto-sub.dim { opacity: .45; }
+label.check.dim { opacity: .45; }
+.auto-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
+.tk-paused { color: var(--warn); font-weight: 600; }
+
+/* 뒷일 모델 — 기능마다(설정, server/llmroute.py) */
+.lr-grid { display: grid; grid-template-columns: max-content minmax(150px, 230px) 1fr; gap: 6px 10px; align-items: center; font-size: 13px; margin-bottom: 6px; }
+.lr-grid select.input { padding-top: 3px; padding-bottom: 3px; font-size: 12.5px; }
+.lr-grid > span.faint, .lr-grid > .lr-paused { font-size: 12px; line-height: 1.4; }
+.lr-paused { color: var(--warn); }
+@media (max-width: 640px) { .lr-grid { grid-template-columns: 1fr 1fr; } .lr-grid > :nth-child(3n) { grid-column: 1 / -1; } }
+.tk-route { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.tk-route > label { font-weight: 600; font-size: 13px; }

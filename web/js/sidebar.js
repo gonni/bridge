@@ -1,6 +1,7 @@
 // 왼쪽: 메뉴 한 줄(업무 지도·오늘 진행·페르소나·MCP) · 찾기 · 프로젝트(세션 묶음)·세션 목록 — 활성 | 보관 영역
 // GPU 한 줄·사용 한도·가져오기·설정은 아래 상태 표시줄(statusbar.js)로 옮겼다(12-15 — 목록 자리를 넓히려고).
 import { h, icon, api, ago, agoShort, menu, promptDlg, confirmDlg, toast, toastErr, $, LS } from './util.js';
+import { netBadge } from './net.js';
 import { S, sessionsOf, runState, on, engineMark, engineKind, engineName } from './state.js';
 import { projectUsage, sessionUsage } from './usage.js';
 import { openArchive, archiveSession, reviveOpen } from './archive.js';
@@ -39,7 +40,7 @@ export function initSidebar(actions) {
   barEl = h('div.list-bar');
   side.replaceChildren(
     h('div.side-head',
-      h('div.brand', h('span.brand-mark'), h('span.grow', 'Bridge'),
+      h('div.brand', h('span.brand-mark'), h('span.brand-name', 'Bridge'), netBadge('brand'), h('span.grow'),
         h('button.icon-btn', { title: t('새 프로젝트(폴더) 추가'), onclick: () => A.newProject() }, icon('plus'))),
       h('div.side-nav', navBtn(tasksPill(), t('업무 지도')), navBtn(digestPill(), t('한눈에')), navBtn(personaPill(), t('페르소나')), navBtn(mcpPill(), 'MCP')),
       h('div.search-box', icon('search'), search)),
@@ -365,7 +366,7 @@ export function sessMenu(e, sid) {
   const alive = s.run && s.run.pid;
   menu(e, [
     { icon: 'rename', label: t('이름 바꾸기'), fn: async () => { const v = await promptDlg(t('세션 이름'), s.title || ''); if (v != null) api(`/api/sessions/${sid}`, { title: v }).catch(toastErr); } },
-    { icon: 'sparkle', label: s.title_by === 'user' ? t('제목을 자동으로 되돌리기') : t('제목 다시 짓기(자동)'), fn: () => api(`/api/sessions/${sid}`, { title_auto: true }).then(() => toast(t('1분 안에 대화 내용에 맞춰 제목을 다시 짓습니다'))).catch(toastErr) },
+    { icon: 'sparkle', label: s.title_by === 'user' ? t('제목을 자동으로 되돌리기') : t('제목 다시 짓기(자동)'), fn: () => api(`/api/sessions/${sid}`, { title_auto: true }).then(() => toast(t('대화 내용에 맞춰 제목을 다시 짓는 중입니다 — 몇 초 뒤 바뀝니다'))).catch(toastErr) },
     { icon: 'info', label: s.note ? t('세션 정보·메모') : t('세션 정보·메모 남기기'), fn: () => sessionUsage(sid) },
     { icon: 'pin', label: s.pinned ? t('고정 풀기') : t('맨 위에 고정'), fn: () => api(`/api/sessions/${sid}`, { pinned: !s.pinned }).catch(toastErr) },
     { icon: 'move', label: t('다른 프로젝트로 옮기기'), fn: () => moveMenu(e, s) },
@@ -373,7 +374,7 @@ export function sessMenu(e, sid) {
     { icon: 'copy', label: t('터미널에서 이어 하는 명령 복사'), fn: () => A.copyResume(sid) },
     { icon: 'clock', label: t('이 폴더의 이전 대화 이어 하기 (/resume)'), fn: () => A.resume(s.project, sid) },
     '-',
-    { icon: 'list', label: t('대화 흐름 요약 (Qwen)'), fn: () => openSummary(sid) },
+    { icon: 'list', label: t('대화 흐름 요약'), fn: () => openSummary(sid) },
     { icon: 'ext', label: t('맥락 이어 새 세션'), fn: () => openHandoff(sid) },
     alive ? { icon: 'power', label: t('프로세스 끄기(대화는 남음)'), fn: () => api(`/api/sessions/${sid}/stop`, {}).catch(toastErr) } : null,
     '-',

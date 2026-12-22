@@ -107,4 +107,9 @@ export default {
   '완료': 'Done',
   '{0} {1}개 — 눌러서 고르기': '{0}: {1} — click to choose',
   '터미널': 'Terminal',
+  '로컬 모델 꺼짐 — {0}부터 ({1}{2}). 제목 짓기·요약·업무 지도 동기화처럼 이 모델을 쓰는 기능은 쉬고, 다시 켜지면 저절로 이어집니다': 'Local model off since {0} ({1}{2}). Features that use it — titles, summaries, task map sync — pause and resume by themselves once it is back',
+  '로컬 모델: {0}': 'Local models: {0}',
+  ' 꺼짐': ' off',
+  ' (활성)': ' (active)',
+  '쉬는 기능(정한 모델이 꺼짐): {0}': 'Paused features (their model is off): {0}',
 };

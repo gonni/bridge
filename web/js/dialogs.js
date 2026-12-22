@@ -1,6 +1,6 @@
 // 대화상자: 프로젝트 추가·설정, 세션 가져오기, 설정, 빠른 전환(⌘K), 프로젝트 고르기
 import { h, icon, api, ago, size, toast, toastErr, modal, menu, confirmDlg, debounce, LS } from './util.js';
-import { S, project, runState, engineChip, engineMark, engineName } from './state.js';
+import { S, project, runState, engineChip, engineMark, engineName, LLM_FEATS, llmChoiceLabel } from './state.js';
 import { reviveOpen } from './archive.js';
 import { pushSection } from './push.js';
 import { MODE_OPTS, optionEls, BACKENDS, engineModelOptions, effortOptions } from './composer.js';
@@ -186,14 +186,52 @@ export async function importSessions(pid, { resume = false, cur = null } = {}) {
 
 // ======================================================================== 설정
 
+/** 기능마다 뒷일 모델 고르기(server/llmroute.py) — { el, value() } | null(예전 서버) */
+function llmRoutesSection() {
+  const R = S.llmRoutes;
+  if (!R || !R.choices) return null;
+  const baseLabel = (v) => { const c = R.choices.find((x) => x.value === v); return c ? llmChoiceLabel(c) : v; };
+  const opts = (claudeOk, first) => [['', first], ...R.choices.filter((c) => claudeOk || c.value !== 'claude').map((c) => [c.value, llmChoiceLabel(c)])];
+  const def = sel(opts(true, t('환경 설정 따름 — {0}', baseLabel(R.base))), R.default || '');
+  const rows = [];
+  const sels = {};
+  const now = (f) => f.ok ? h('span.faint', t('지금: {0}', f.use)) : h('span' + (f.paused ? '.lr-paused' : '.faint'), f.paused ? t('쉼 — {0}', f.why) : f.why);
+  for (const [key, name] of LLM_FEATS) {
+    const f = R.features.find((x) => x.key === key);
+    if (!f) continue;
+    sels[key] = sel(opts(f.claude, t('기본 따름')), f.value || '');
+    rows.push(h('span', name()), sels[key], now(f));
+  }
+  const el = h('div',
+    h('div.lr-grid', h('b', t('기본')), def, h('span.faint', t('기능 칸이 「기본 따름」이면 이 값')), ...rows),
+    h('small.faint', t('활성 로컬 모델 = 지금 떠 있는 로컬 모델(앞에 등록한 것부터). 「…일 때만」은 그 모델이 떠 있을 때만 돌고, 다른 모델이 떠 있으면 쉬었다가 돌아오면 저절로 이어집니다. Claude 는 요금제 한도를 씁니다. 한국어 정제와 결정 도우미의 페르소나 답은 로컬 모델에서만 돕니다.')));
+  const value = () => {
+    const out = {};
+    if (def.value) out['*'] = def.value;
+    for (const k in sels) if (sels[k].value) out[k] = sels[k].value;
+    return out;
+  };
+  return { el, value };
+}
+
 export function settings() {
   const st = S.settings;
   const { backend, model, effort } = engineSelects({ backend: st.default_backend, model: st.default_model, effort: st.default_effort }, false);
   const mode = sel(MODE_SEL, st.default_mode || 'bypassPermissions');
   const idle = h('input.input', { type: 'number', min: 0, max: 1440, value: st.idle_minutes ?? 30, style: { width: '100px' } });
   const enter = h('input', { type: 'checkbox', checked: st.enter_sends !== false });
+  const allowAll = h('input', { type: 'checkbox', checked: st.auto_allow_bypass !== false });
   const saferm = h('input', { type: 'checkbox', checked: st.auto_safe_rm !== false });
+  const saferRow = h('label.check', saferm, t('「모두 허용」 세션에서 안전한 rm은 묻지 않고 허용'), h('span.faint', ' ' + t('(위를 껐을 때만 씁니다. 대상이 /tmp·프로젝트 폴더 안의 고정 경로일 때만, 변수·~·.. 가 섞이면 묻습니다)')));
+  const syncSafer = () => saferRow.classList.toggle('dim', allowAll.checked);
+  allowAll.addEventListener('change', syncSafer);
+  syncSafer();
   const autoTitle = h('input', { type: 'checkbox', checked: st.auto_title !== false });
+  const routes = llmRoutesSection();
+  const autoAll = h('input', { type: 'checkbox', checked: st.auto_refresh !== false });
+  const autoSub = h('div.auto-sub');
+  const syncAuto = () => autoSub.classList.toggle('dim', !autoAll.checked);
+  autoAll.addEventListener('change', syncAuto);
   const arcDays = h('input.input', { type: 'number', min: 0, max: 365, step: 1, value: st.auto_archive_days ?? 3, style: { width: '100px' } });
   const notif = h('input', { type: 'checkbox', checked: LS.get('notify', true) });
   const langSel = sel([['ko', '한국어'], ['en', 'English']], st.lang || 'ko');   // i18n-ok (언어 이름은 그 언어로)
@@ -201,8 +239,9 @@ export function settings() {
   const nw = h('input.input', { type: 'password', placeholder: t('새 비밀번호(10자 이상)'), autocomplete: 'new-password' });
   const save = async () => {
     try {
-      const r = await api('/api/settings', { default_backend: backend.value, default_model: model.value, default_mode: mode.value, default_effort: effort.value, idle_minutes: Math.max(0, parseInt(idle.value || '0', 10)), enter_sends: enter.checked, auto_safe_rm: saferm.checked, auto_title: autoTitle.checked, auto_archive_days: Math.max(0, parseFloat(arcDays.value || '0') || 0), lang: langSel.value });
+      const r = await api('/api/settings', { default_backend: backend.value, default_model: model.value, default_mode: mode.value, default_effort: effort.value, idle_minutes: Math.max(0, parseInt(idle.value || '0', 10)), enter_sends: enter.checked, auto_allow_bypass: allowAll.checked, auto_safe_rm: saferm.checked, auto_title: autoTitle.checked, auto_refresh: autoAll.checked, auto_archive_days: Math.max(0, parseFloat(arcDays.value || '0') || 0), lang: langSel.value, ...(routes ? { llm_routes: routes.value() } : {}) });
       S.settings = r.settings;
+      if (r.llm_routes) S.llmRoutes = r.llm_routes;
       LS.set('notify', notif.checked);
       if (notif.checked && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
       m.close();
@@ -230,12 +269,24 @@ export function settings() {
       h('div.sect-h', { style: { padding: '6px 0 0' } }, t('동작')),
       field(t('화면 언어 · Language'), langSel, t('화면과 로컬 모델이 짓는 제목·요약의 언어. 모든 기기에 함께 적용됩니다')),
       h('label.check', enter, t('Enter로 보내기 (Shift+Enter 줄바꿈 · 휴대폰에서는 늘 줄바꿈)')),
-      h('label.check', saferm, t('「모두 허용」 세션에서 안전한 rm은 묻지 않고 허용'), h('span.faint', ' ' + t('(대상이 /tmp·프로젝트 폴더 안의 고정 경로일 때만. 변수·~·.. 가 섞이면 지금처럼 묻습니다)'))),
+      h('label.check', allowAll, t('「모두 허용」 세션에서는 CLI의 안전 확인도 묻지 않고 허용'), h('span.faint', ' ' + t('(bash -c 속 rm, $( ) 대상 rm, .git 쓰기 등. 질문·계획 승인은 그대로 묻고, / · ~ · /Users 같은 뿌리 경로를 지우는 rm만 묻습니다)'))),
+      saferRow,
       h('label.check', notif, t('다른 세션이 끝나거나 응답을 기다리면 브라우저 알림'), h('span.faint', ' ' + t('(지금 권한: {0})', { granted: t('허용'), denied: t('막힘'), default: t('아직 묻지 않음'), unsupported: t('지원 안 함') }[perm]))),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, t('앱 푸시(브라우저를 닫아도 알림)')),
       pushSection(),
+      routes ? h('div.sect-h', { style: { padding: '6px 0 0' } }, t('뒷일 모델 — 기능마다')) : null,
+      routes ? routes.el : null,
+      h('div.sect-h', { style: { padding: '6px 0 0' } }, t('자동 갱신')),
+      h('label.check', autoAll, h('b', t('자동 갱신 켜기')), h('span.faint', ' ' + t('(끄면 아래 기능이 모두 쉬고, 각 화면의 단추로 필요할 때만 갱신합니다)'))),
+      (autoSub.replaceChildren(
+        h('label.check', autoTitle, t('대화 제목을 내용에 맞춰 자동으로 짓기'), h('span.faint', ' ' + t('(정한 모델이 대화가 몇 턴 나아갈 때마다 다시 지음. 직접 정한 제목은 건드리지 않음 — 세션 메뉴에서 자동으로 되돌릴 수 있음)'))),
+        h('ul.auto-list',
+          h('li', t('업무 지도 — 새 대화 자리 정하기 · 턴 끝 진행 동기화'), h('span.faint', ' · ' + t('손으로: 업무 지도에서 「진행 동기화」'))),
+          h('li', t('한눈에 — 오늘의 진행 현황 분석'), h('span.faint', ' · ' + t('손으로: 한눈에 화면의 「새로 고침」'))),
+          h('li', t('긴 질의 요약(대화 위쪽 띠)'), h('span.faint', ' · ' + t('손으로: 띠의 「요약」을 누르면 그 질의만'))),
+          h('li', t('대화 제목'), h('span.faint', ' · ' + t('손으로: 세션 메뉴 「제목 다시 짓기」')))),
+        h('small.faint', t('기능에 정한 로컬 모델이 꺼져 있는 동안에는 켜 둬도 쉬었다가, 다시 켜지면 저절로 이어집니다(상태 표시줄에 마우스를 올리면 쉬는 기능이 보입니다).'))), syncAuto(), autoSub),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, t('대화 목록 정리')),
-      h('label.check', autoTitle, t('대화 제목을 내용에 맞춰 자동으로 짓기'), h('span.faint', ' ' + t('({0} Qwen4가 대화가 몇 턴 나아갈 때마다 다시 지음. 직접 정한 제목은 건드리지 않음 — 세션 메뉴에서 자동으로 되돌릴 수 있음)', S.where))),
       field(t('오래 안 본 대화 자동 보관(일)'), arcDays, t('이만큼 열지도 쓰지도 않은 대화를 보관 영역으로 옮깁니다(목록에서만 — 대화 기록 파일은 그대로). 고정한 대화·작업 중·확인 안 한 결과는 빼고. 찾기(⌘K)로 열거나 메시지를 보내면 활성으로 돌아옵니다. 0 = 끄기')),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, t('프로세스')),
       field(t('쉬는 프로세스 끄기(분)'), idle, t('마지막 활동 뒤 이만큼 조용하면 Claude Code 프로세스를 내립니다. 대화는 남고, 다음 메시지에서 이어 띄웁니다. 0 = 끄지 않음')),

@@ -2,7 +2,7 @@
 // 기본은 로컬 Qwen4가 새로 늘어난 대화만 읽어 고친다. Qwen4를 쓸 수 없거나 「Claude」를 고르면 Claude가 분석한다.
 // 가운데 화면(#/today) · 사이드바 한 줄 · 첫 화면 바로가기.
 import { h, icon, api, ago, clock, dur, tok, toast, toastErr, menu, LS } from './util.js';
-import { S, on, runState, engineChip } from './state.js';
+import { S, on, runState, engineChip, llmPaused } from './state.js';
 import { t, tn, L } from './i18n.js';
 
 let A = {};
@@ -77,6 +77,8 @@ async function refresh({ engine, sid, fresh, auto } = {}) {
 function maybeAuto() {
   const d = D.data;
   if (!d || D.run || d.running || !d.stale) return;
+  if (S.settings && S.settings.auto_refresh === false) return;   // 자동 갱신 전체 끔 — 「새로 고침」 단추로
+  if (llmPaused('digest')) return;                                 // 진행 현황에 정한 로컬 모델이 꺼짐 — 켜지면 다음 읽기 때
   const key = d.range + ':' + d.items.filter((x) => x.stale).map((x) => x.sid).join(',');
   if (D.autoTried[key] || (D.err && D.err.qwen_down)) return;
   D.autoTried[key] = true;
