@@ -6,6 +6,7 @@ import { S, on, runState, project, llmPausedNames } from './state.js';
 import { netBadge } from './net.js';
 import { openArchive } from './archive.js';
 import { t, tn, L, LOCALE, EN_UI } from './i18n.js';
+import { schedSection, schedCount } from './sched.js';
 
 let A, bar, gpuEl, rateEl, codexEl, qwenEl, sessEl, termEl, pop = null;
 
@@ -69,6 +70,7 @@ export function initStatusBar(actions) {
       h('button.sb-item.sb-btn', { title: t('설정'), onclick: () => A.settings() }, icon('gear'))));
   on('gpu', drawGpu);
   on('rate', () => { drawRate(); drawCodex(); drawQwen(); if (pop) pop.redraw(); });
+  on('sched', () => { drawRate(); if (pop && pop.kind === 'rate') pop.redraw(); });   // 예약 지시 개수·목록
   on('state', drawAll);
   on('sess', drawSess);
   on('term', drawTerm);
@@ -131,7 +133,9 @@ function drawRate() {
     h('span.sb-k', lbl), h('span.sb-bar', h('i' + lvl(w.u), { style: { width: Math.min(100, w.u) + '%' } })), h('span.sb-num', w.past ? '—' : w.u + '%'));
   const tip = (lbl, w) => !w ? null : !w.reset ? `${lbl} ${w.u}%` : w.past ? t('{0} — 초기화됨(다음 Claude 응답 때 새 값)', lbl) : t('{0} {1}% · {2} 초기화({3} 남음)', lbl, w.u, whenLabel(w.reset), leftLabel(w.reset - Date.now()));
   rateEl.title = [t('Claude 구독 사용 한도'), tip(t('5시간'), a), tip(L('7일', '7-day'), b), t('눌러서 자세히')].filter(Boolean).join('\n');
-  rateEl.replaceChildren(h('b', 'Claude'), cell('5h', a), cell('7d', b));
+  const nS = schedCount();
+  if (nS) rateEl.title += '\n' + tn(nS, '예약 지시 {0}개 기다림', '{0} scheduled message waiting', '{0} scheduled messages waiting');
+  rateEl.replaceChildren(h('b', 'Claude'), cell('5h', a), cell('7d', b), nS ? h('span.sb-chip', icon('clock'), String(nS)) : null);
 }
 
 function rateDetail() {
@@ -153,6 +157,7 @@ function rateDetail() {
     row(t('5시간 창'), r.five_hour), row(t('7일 창'), r.seven_day),
     h('div.sbp-s', t('Claude Code가 응답 때 알려 주는 값입니다(이 Mac의 모든 Claude 사용 합계).') +
       (r.ts ? ' ' + t('마지막 확인 {0}', whenLabel(new Date(r.ts * 1000))) : '')),
+    schedSection(() => pop && pop.close()),
     windowUse());
 }
 

@@ -10,6 +10,7 @@
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -22,6 +23,9 @@ from collections import deque
 
 from . import codexuse, config, engines, qwenuse, saferm, store, tasksync, transcript
 from . import i18n
+
+# Claude Code 가 요금제 한도에 걸렸을 때 쓰는 글(2.1.346: 「You've hit your limit · resets 3pm (Asia/Seoul)」 등)
+LIMIT_RE = re.compile(r"hit your (?:\w+ )?limit|usage limit|limit reached|(?:session|weekly|5-hour|opus|sonnet) limit", re.I)
 
 _NO_TR = {"d", "msg", "blk", "think", "partial_clear", "sess", "state", "hello", "qwen", "rate", "models", "commands", "init"}
 
@@ -130,6 +134,8 @@ def rate_stale(now=None):
 
 
 _rate_probe = threading.Lock()
+LAST_PROBE = {}   # 마지막 확인 결과: ts · answered(답이 옴) · status(allowed·rejected…) · error — 한도 초기화 감지(server/sched.py)가 읽는다
+LIMIT_HOOK = None  # app.main 이 sched.on_limit 을 넣어 준다: (sid, rate_limit_info, 결과 글) — 턴이 한도 때문에 끝났을 때
 
 
 def probe_rate(timeout=60):
@@ -151,6 +157,7 @@ def probe_rate(timeout=60):
         timer = threading.Timer(timeout, lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))
         timer.start()
         ok, why = False, ""
+        lp = {"ts": time.time(), "answered": False, "status": "", "error": ""}
         try:
             for line in p.stdout:
                 try:
@@ -159,9 +166,16 @@ def probe_rate(timeout=60):
                     continue
                 if o.get("type") == "rate_limit_event":
                     ok = set_rate(o.get("rate_limit_info")) or ok
-                elif o.get("type") == "result" and o.get("is_error"):
-                    why = str(o.get("result") or "")[:300]
+                    lp["status"] = (o.get("rate_limit_info") or {}).get("status") or lp["status"]
+                elif o.get("type") == "result":
+                    if o.get("is_error"):
+                        why = str(o.get("result") or "")[:300]
+                        lp["error"] = why or str(o.get("subtype") or "error")
+                    else:
+                        lp["answered"] = True
         finally:
+            LAST_PROBE.clear()
+            LAST_PROBE.update(lp)
             timer.cancel()
             try:
                 p.wait(timeout=5)
@@ -570,6 +584,8 @@ class Run:
         self.silent = False             # 다시 붙을 때 이미 처리했던 줄을 조용히 다시 읽는 중(화면 사건·기록 갱신 없음)
         self._off = 0                   # out.jsonl 에서 처리한 위치
         self._off_t = 0.0
+        self.limit_info = None          # 이번 턴에 Claude Code 가 「한도 막힘(rejected)」을 알렸나(rate_limit_info)
+        self.limit_msg = ""             # 이번 턴에 한도 오류 글(가짜 assistant 응답)이 왔나
 
     def _pub(self, ev, sid=None):
         if self.silent:
@@ -1073,6 +1089,10 @@ class Run:
                     m["echo"] = True
             if t == "assistant":
                 mid = (o.get("message") or {}).get("id")
+                if o.get("error") == "rate_limit" or o.get("isApiErrorMessage"):
+                    txt = " ".join(b.get("text") or "" for b in (o.get("message") or {}).get("content") or [] if isinstance(b, dict))
+                    if o.get("error") == "rate_limit" or LIMIT_RE.search(txt):
+                        self.limit_msg = txt[:300] or "rate_limit"
                 self._drop_partial(mid, m)
                 self._note_usage(o)
                 if m and not m.get("ptu"):
@@ -1112,6 +1132,9 @@ class Run:
         if t == "rate_limit_event":
             if not self.silent:         # 다시 붙으며 다시 읽는 옛 값으로 덮지 않는다
                 set_rate(o.get("rate_limit_info"))
+                info = o.get("rate_limit_info") or {}
+                if info.get("status") == "rejected" and not info.get("isUsingOverage"):
+                    self.limit_info = info
             return
 
     @staticmethod
@@ -1321,6 +1344,12 @@ class Run:
                     learn_ctx_window(k, v["contextWindow"])
             if isinstance(main, dict) and main.get("contextWindow"):
                 upd["ctx_window"] = int(main["contextWindow"])
+        # 한도에 걸려 끝난 턴인가(server/sched.py 이어 하기) — 아니면 지난번 「한도에 걸려 멈춤」 표시를 지운다
+        is_err0 = bool(o.get("is_error")) or (o.get("subtype") not in (None, "success"))
+        res_txt = str(o.get("result") or "")
+        limited = bool(self.limit_msg) or (is_err0 and (self.limit_info is not None or bool(LIMIT_RE.search(res_txt[:500]))))
+        if not limited and s.get("limit_hit"):
+            upd["limit_hit"], upd["limit_reset"] = None, None
         if not self.silent:             # 다시 붙으며 다시 읽는 결과는 이미 셌다
             if not HUB.watching(self.sid):
                 upd["unread"] = True
@@ -1340,6 +1369,11 @@ class Run:
             self.turn_started = 0
         self.partial.clear()
         self.publish_sess(why="error" if is_err else "done")
+        # 한도에 걸려 끝난 턴 → 초기화 뒤 이어 하기 예약(server/sched.py, 설정 auto_resume)
+        info, lmsg = self.limit_info, self.limit_msg
+        self.limit_info, self.limit_msg = None, ""
+        if limited and not self.silent and LIMIT_HOOK:
+            threading.Thread(target=LIMIT_HOOK, args=(self.sid, info, lmsg or res_txt[:300]), daemon=True).start()
         # 심층·울트라: 사용자 요청 턴이 끝나면(뒤에 줄 선 메시지가 없을 때) 자동 검토를 한 번 보낸다
         if not self.silent and self.unechoed == 0 and s.get("review_due"):
             store.update_session(self.sid, review_due=False)

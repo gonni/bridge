@@ -116,4 +116,7 @@ export default {
   '뒷일 모델 — 기능마다': 'Background model — per feature',
   '(정한 모델이 대화가 몇 턴 나아갈 때마다 다시 지음. 직접 정한 제목은 건드리지 않음 — 세션 메뉴에서 자동으로 되돌릴 수 있음)': '(the chosen model renames it every few turns. Titles you set yourself are left alone — switch back to automatic from the session menu)',
   '기능에 정한 로컬 모델이 꺼져 있는 동안에는 켜 둬도 쉬었다가, 다시 켜지면 저절로 이어집니다(상태 표시줄에 마우스를 올리면 쉬는 기능이 보입니다).': 'While the local model chosen for a feature is off, it pauses even when turned on and resumes by itself once the model is back (hover the status bar to see paused features).',
+  "예: 집 Mac, 회사, gpu2 — 비우면 숨김": "e.g. Home Mac, Office, gpu2 — leave empty to hide",
+  "이 Bridge의 별칭": "Name for this Bridge",
+  "왼쪽 위 Bridge 로고 옆과 브라우저 탭 제목에 보입니다 — 여러 원격 기기에 Bridge를 띄울 때 어느 곳인지 구분하려고": "Shown next to the Bridge logo (top left) and in the browser tab title — to tell instances apart when you run Bridge on several remote machines",
 };

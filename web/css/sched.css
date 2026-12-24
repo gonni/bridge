@@ -1,0 +1,57 @@
+/* 예약 지시(sched.js) — 한도 초기화 뒤·정한 시각에 세션에 보낼 메시지 */
+.sched-chip { cursor: pointer; gap: 3px; }
+.sched-chip svg { width: 11px; height: 11px; }
+.sched-mark {
+  flex: none; display: inline-flex; align-items: center; gap: 2px; margin-right: 4px; padding: 0 5px; height: 17px; border-radius: 9px;
+  font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); background: var(--accent-soft); cursor: pointer;
+}
+.sched-mark svg { width: 11px; height: 11px; }
+.sched-mark:hover { filter: brightness(1.15); }
+.sched-modal { width: min(640px, 96vw); }
+.sched-body { display: flex; flex-direction: column; gap: 10px; }
+.sched-list { display: flex; flex-direction: column; gap: 6px; }
+.sched-item { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; display: flex; flex-direction: column; gap: 4px; background: var(--bg-2); }
+.sched-item.done { opacity: .65; }
+.sched-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
+.sched-top .grow { flex: 1; }
+.sched-st { display: inline-flex; color: var(--accent); }
+.sched-st svg { width: 14px; height: 14px; }
+.sched-st.ok { color: var(--ok); }
+.sched-st.bad { color: var(--bad); }
+.sched-st.mute { color: var(--faint); }
+.sched-when { color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sched-sess { font-weight: 700; color: var(--ink); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-note { font-size: 12px; color: var(--mute); }
+.sched-text { font-size: 12.5px; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; max-height: 6.5em; overflow: auto; }
+.sched-form { display: flex; flex-direction: column; gap: 7px; border-top: 1px solid var(--line); padding-top: 10px; }
+.sched-ta { width: 100%; min-height: 90px; resize: vertical; }
+.sched-at { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sched-list.compact .sched-item { padding: 5px 7px; }
+.sched-list.compact .sched-text { max-height: 3.2em; font-size: 12px; }
+.sched-list.compact .sched-top .btn.small { padding: 0 6px; }
+.sched-sec { border-top: 1px solid var(--line); padding-top: 8px; }
+.sb-chip svg { width: 11px; height: 11px; vertical-align: -1px; margin-right: 2px; }
+.sched-list.compact .sched-when { order: 10; flex-basis: 100%; font-weight: 500; }
+
+/* 대화와 입력창 사이 막대(resumeBar) */
+.sched-bar-wrap { max-width: 860px; width: 100%; margin: 0 auto; padding: 0 22px; }
+.sched-bar-wrap[hidden] { display: none; }
+.sched-bar {
+  margin: 0 0 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 8px 6px 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); font-size: 13px;
+}
+.sched-bar > svg { width: 15px; height: 15px; color: var(--accent); flex: none; }
+.sched-bar.warn { border-color: var(--warn); background: var(--warn-soft); }
+.sched-bar.warn > svg { color: var(--warn); }
+.sched-bar .sb-what { font-weight: 700; color: var(--ink); }
+.sched-bar .sb-when { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.sched-bar .sb-note { font-size: 12px; }
+.sched-bar .grow { flex: 1; }
+.sched-bar .btn svg { width: 13px; height: 13px; }
+.composer .resume-btn { color: var(--ink-2); margin-right: 2px; }
+.composer .resume-btn.hot { color: var(--warn); }
+.composer .resume-btn.on { color: var(--accent); background: var(--accent-soft); }
+.head .icon-btn.sched-on { color: var(--accent); }
+.composer .resume-btn svg { width: 15px; height: 15px; }
+@container composer (max-width: 760px) { .composer .resume-btn .lbl { display: none; } .composer .resume-btn { padding: 0 6px; } }
+.sched-tabs { display: flex; gap: 6px; flex-wrap: wrap; }

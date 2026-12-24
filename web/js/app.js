@@ -166,6 +166,7 @@ async function start() {
   gpuLoop();
   on('sess', onSessEvent);
   on('state', updateTitle);
+  document.addEventListener('bridge-title', updateTitle);
   on('setup', () => refreshGpu(true));      // 환경 설정이 바뀌면 GPU 칸도 새 설정으로 다시 읽는다
   on('conn', (ok) => { document.body.classList.toggle('offline', !ok); });
   keys();
@@ -215,7 +216,8 @@ function updateTitle() {
   let n = 0;
   for (const s of S.sessions.values()) { const st = runState(s); if (st === 'ask' || (st === 'unread' && s.id !== S.cur)) n++; }
   const cur = S.cur && S.sessions.get(S.cur);
-  document.title = (n ? `(${n}) ` : '') + (cur ? (cur.title || t('세션')) + ' · ' : '') + 'Bridge';
+  const inst = ((S.settings && S.settings.instance_name) || '').trim();   // 여러 원격을 띄울 때 탭에서 구분되게
+  document.title = (n ? `(${n}) ` : '') + (cur ? (cur.title || t('세션')) + ' · ' : '') + 'Bridge' + (inst ? ' · ' + inst : '');
 }
 
 // ======================================================================== 데스크톱으로 넘기기

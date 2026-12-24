@@ -1,0 +1,100 @@
+/* 프로젝트 그룹(사이드바) · 인스턴스 별칭 · 프로젝트 창(projhub.js) — 12-23 */
+
+/* ---------- 로고 옆 인스턴스 별칭 ---------- */
+.brand .brand-name { cursor: pointer; }
+.inst-name {
+  --ih: 220;
+  flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  font-size: 11px; font-weight: 700; line-height: 18px; padding: 0 7px; border-radius: 9px;
+  color: hsl(var(--ih) 55% 38%); background: hsl(var(--ih) 70% 93%); border: 1px solid hsl(var(--ih) 45% 82%);
+}
+@media (prefers-color-scheme: dark) {
+  .inst-name { color: hsl(var(--ih) 70% 75%); background: hsl(var(--ih) 35% 20%); border-color: hsl(var(--ih) 30% 32%); }
+}
+.inst-name[hidden] { display: none; }
+
+/* ---------- 사이드바 그룹 ---------- */
+.grp { margin-top: 8px; }
+.grp + .grp { border-top: 1px solid var(--line); padding-top: 4px; }
+.grp-head {
+  display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px; cursor: pointer; user-select: none;
+  font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--mute);
+}
+.grp-head:hover { background: var(--bg-hover); color: var(--ink-2); }
+.grp-head.none { font-weight: 700; color: var(--faint); }
+.grp-head .caret { width: 13px; height: 13px; color: var(--faint); transition: transform .15s; flex: none; }
+.grp.collapsed .grp-head .caret { transform: rotate(-90deg); }
+.grp-head .gname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grp-head .gcnt { font-weight: 600; color: var(--faint); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.grp-head .cnt { margin-left: auto; display: inline-flex; gap: 4px; text-transform: none; letter-spacing: 0; }
+.grp-head .gmore { display: none; }
+.grp-head:hover .gmore { display: inline-flex; }
+.grp-head.drop-in { background: var(--accent-soft); color: var(--accent); outline: 1.5px dashed var(--accent); outline-offset: -1.5px; }
+.grp-body { padding-left: 6px; }
+.grp-body .proj { margin-top: 2px; }
+.grp-drop { font-size: 11.5px; padding: 6px 10px 8px 22px; }
+.grp-empty { margin: 8px 4px; padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: 9px; font-size: 12px; color: var(--mute); }
+.grp-empty p { margin: 0 0 8px; }
+.proj-head .ptodo { display: inline-flex; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 700; color: var(--faint); cursor: pointer; flex: none; font-variant-numeric: tabular-nums; }
+.proj-head .ptodo svg { width: 11px; height: 11px; }
+.proj-head .ptodo:hover { color: var(--accent); }
+
+/* ---------- 프로젝트 창 ---------- */
+.ph-modal .modal-b { padding-top: 10px; }
+.ph { display: flex; flex-direction: column; gap: 12px; min-height: min(520px, 70vh); }
+.ph-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ph-head > svg { width: 15px; height: 15px; color: var(--faint); flex: none; }
+.ph-head .mono { font-size: 11.5px; min-width: 0; }
+.ph-head .ph-grp { flex: none; }
+.ph-tabs { align-self: flex-start; flex-wrap: wrap; }
+.ph-tabs button { font-size: 12.5px; padding: 5px 12px; }
+.ph-tabs button i { font-style: normal; opacity: .7; font-variant-numeric: tabular-nums; }
+.ph-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ph-sec { display: flex; flex-direction: column; gap: 6px; }
+.ph-sub { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); flex-wrap: wrap; }
+.ph-sub > svg { width: 13px; height: 13px; color: var(--faint); flex: none; }
+.ph-sub .faint { font-weight: 400; font-size: 11.5px; }
+.ph-sub.click { cursor: pointer; user-select: none; }
+.ph-sub svg.rot { transform: rotate(-90deg); }
+.ph-empty { font-size: 12.5px; padding: 6px 2px; }
+.ph-add { display: flex; gap: 6px; align-items: center; }
+.ph-add .input { flex: 1; min-width: 0; }
+.ph-rows { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.ph-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12.5px; min-width: 0; }
+.ph-row + .ph-row { border-top: 1px solid var(--line); }
+.ph-row:hover { background: var(--bg-hover); }
+.ph-row > svg { width: 13px; height: 13px; color: var(--faint); flex: none; }
+.ph-row .ell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-row small { flex: none; }
+.ph-row .click { cursor: pointer; }
+.ph-row span.click:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.ph-row.click { cursor: pointer; }
+.ph-row .gone { color: var(--faint); text-decoration: line-through; cursor: default; }
+.ph-row a { color: var(--accent); text-decoration: none; }
+.ph-row a:hover { text-decoration: underline; }
+.ph-row .ph-lbl { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-row .ph-from { max-width: 34%; display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; }
+.ph-row .ph-from svg { width: 11px; height: 11px; flex: none; }
+.ph-row .ph-from:hover { color: var(--accent); }
+.ph-row .icon-btn.sm, .ph-row .btn.small { flex: none; }
+.ph-st { flex: none; font-size: 10.5px; font-weight: 700; padding: 0 6px; height: 17px; line-height: 17px; border-radius: 9px; color: var(--faint); background: var(--bg-hover); }
+.ph-st.doing { color: var(--ok); background: var(--ok-soft); }
+.ph-st.blocked { color: var(--bad); background: var(--bad-soft); }
+.ph-todos { display: flex; flex-direction: column; gap: 2px; }
+.ph-todo { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; font-size: 13px; min-width: 0; }
+.ph-todo:hover { background: var(--bg-hover); }
+.ph-todo.drop { box-shadow: inset 0 2px 0 var(--accent); }
+.ph-todo input[type=checkbox] { flex: none; width: 15px; height: 15px; accent-color: var(--accent); }
+.ph-todo .tx { flex: 1; min-width: 0; overflow-wrap: anywhere; cursor: text; }
+.ph-todo input.tx { height: 28px; }
+.ph-todo.done .tx { color: var(--faint); text-decoration: line-through; }
+.ph-todo small { flex: none; }
+.ph-todo .icon-btn.sm { visibility: hidden; }
+.ph-todo:hover .icon-btn.sm { visibility: visible; }
+.ph-done { display: flex; flex-direction: column; gap: 4px; }
+.ph-body .memo-wrap textarea { min-height: 120px; }
+@media (max-width: 640px) {
+  .ph-head .mono { display: none; }
+  .ph-row .ph-from { display: none; }
+  .ph-add { flex-wrap: wrap; }
+}

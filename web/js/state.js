@@ -160,6 +160,7 @@ export async function loadState() {
   S.llm = st.llm || null;      // 로컬 모델들이 지금 살아 있나 {on, up, models:[{id,label,up,since,why,host}], active, since, why, target}(server/llmstate.py)
   S.llmRoutes = st.llm_routes || null;   // 기능마다 뒷일 모델 {default, base, features:[{key, value, choice, ok, why, paused, use}]}(server/llmroute.py)
   S.codex = st.codex || null;
+  S.sched = st.sched || [];    // 예약 지시(server/sched.py) — 한도 초기화 뒤·정한 시각에 세션에 보낼 메시지
   S.terms = st.terms || [];
   S.home = st.home;
   S.build = st.build;
@@ -234,6 +235,10 @@ function handle(ev) {
     case 'rate':
       S.rate = ev.rate;
       emit('rate');
+      return;
+    case 'sched':    // 예약 지시가 바뀜(만듦·보냄·상태 글)
+      S.sched = ev.items || [];
+      emit('sched');
       return;
     case 'codex':    // Codex 한도(Codex 기록에서 읽음 — 바뀌었을 때만)
       S.codex = ev.codex;

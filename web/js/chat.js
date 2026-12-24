@@ -10,10 +10,11 @@ import { openSummary } from './sumup.js';
 import { openDecide } from './decide.js';
 import { initNotices, bell } from './notices.js';
 import { sessionChip } from './tasks.js';
+import { schedChip, resumeBar, resumeBtn, schedDialog, pendingOf } from './sched.js';
 import { t, tn, L } from './i18n.js';
 
 let A;
-let main, headEl, statusEl, bodyEl, queueEl, composer;
+let main, headEl, statusEl, bodyEl, queueEl, schedBarEl, composer;
 let V = null;   // 지금 보는 화면 {sid|draft|home, …}
 
 export function initChat(actions) {
@@ -23,9 +24,10 @@ export function initChat(actions) {
   statusEl = h('div.statusbar', { hidden: true });
   bodyEl = h('div.convo-wrap');
   queueEl = h('div.queue-area');
+  schedBarEl = h('div.sched-bar-wrap', { hidden: true });   // 예약 지시 · 한도에 걸려 멈춤(sched.js resumeBar)
   composer = new Composer({ onSend: send, onStop: stop, onOpt: setOpt, onDecide: () => decide() });
   const noticeEl = initNotices({ open: (sid) => A.open(sid) });     // 다른 세션 알림 막대 — 머리줄 바로 아래(notices.js)
-  main.replaceChildren(headEl, noticeEl, statusEl, bodyEl, queueEl, composer.el);
+  main.replaceChildren(headEl, noticeEl, statusEl, bodyEl, queueEl, schedBarEl, composer.el);
   dropZone(main, (files) => { if (V && (V.sid || V.draft)) composer.addFiles(files); else toast(t('먼저 세션을 열거나 새로 만드세요'), { err: true }); });
   // 화면 밖에 떨어뜨려도 브라우저가 파일을 열지 않게
   addEventListener('dragover', (e) => e.preventDefault());
@@ -46,7 +48,10 @@ export function initChat(actions) {
   });
   on('gpu', () => { if (V && (V.sid || V.draft)) syncNote(); });
   on('tasksBoard', () => { if (V && V.sid && V.sess) renderHead(); });
+  on('sched', () => { if (V && V.sid && V.sess) { renderHead(); syncSched(); } });   // 예약 지시 칩·막대
+  on('rate', () => syncSched());     // 한도 80% 넘으면 「한도 풀리면 이어 하기」 단추
   setInterval(tick, 1000);
+  setInterval(() => { if (!document.hidden) syncSched(); }, 60000);   // 막대의 「n분 뒤」를 새로
 }
 
 const mdCtx = { onPath: (p) => A.openPath(p) };
@@ -815,6 +820,8 @@ function renderHead() {
   if (s.ctx_tokens || s.ctx_window) sub.push(ctxMeter(s, kind === 'gateway' ? gwModel : (r.model_now || V.init.model || s.ctx_model || s.model)));
   const tk = sessionChip(s.id);
   if (tk) sub.push(tk);
+  const sc = schedChip(s.id);       // 예약 지시(한도 초기화 뒤 이어 하기 등)
+  if (sc) sub.push(sc);
   if (s.archive) sub.push(h('span.chip.arch', { title: t('SSD 보관 폴더에서 읽는 중 — {0}\n메시지를 보내면 원래 자리로 꺼내 이어 씁니다', s.archive.path), onclick: () => sessionUsage(s.id) }, icon('archive'), L('보관됨', 'Archived')));
   else if (s.archived) sub.push(h('span.chip.arch', { title: t('보관 영역에 있는 대화 — 누르면 활성 목록으로 꺼냅니다(메시지를 보내도 저절로 돌아옵니다)'), onclick: () => api(`/api/sessions/${s.id}`, { archived: false }).then(() => toast(t('활성 목록으로 꺼냈습니다'))).catch(toastErr) }, icon('archive'), t('보관됨 · 꺼내기')));
   if (s.note) sub.push(h('span.chip.note', { title: t('메모\n') + s.note, onclick: () => sessionUsage(s.id) }, icon('edit'), t('메모')));
@@ -825,6 +832,7 @@ function renderHead() {
       h('div.s', { title: s.cwd || '' }, sub)),
     tools(s.project),
     h('button.icon-btn', { title: t('대화 흐름 요약 · 맥락 이어 새 세션'), onclick: () => openSummary(s.id) }, icon('list')),
+    h('button.icon-btn' + (pendingOf(s.id).length ? '.sched-on' : ''), { title: t('예약 지시 — 한도 초기화 뒤·정한 시각에 이 세션에 보낼 메시지'), onclick: () => schedDialog(s.id) }, icon('clock')),
     bell(),
     h('span.sep'),
     h('button.icon-btn', { title: t('세션 메뉴'), onclick: (e) => sessMenu(e, s.id) }, icon('more')));
@@ -880,7 +888,7 @@ function tick() {
 // ======================================================================== 입력창 연결
 
 function syncComposer() {
-  if (!V || V.home || V.page) { composer.el.hidden = true; return; }
+  if (!V || V.home || V.page) { composer.el.hidden = true; syncSched(); return; }
   composer.el.hidden = false;
   if (V.draft) {
     const d = S.draft;
@@ -894,6 +902,16 @@ function syncComposer() {
     composer.setCtxInfo(s.ctx_tokens ? t('맥락 {0}', tok(s.ctx_tokens)) : '');
   }
   syncNote();
+  syncSched();
+}
+
+/** 예약 지시 막대(대화와 입력창 사이) · 입력창의 「한도 풀리면 이어 하기」 단추 */
+function syncSched() {
+  const s = V && V.sid && !V.page && !V.home ? V.sess : null;
+  const bar = s ? resumeBar(s) : null;
+  schedBarEl.hidden = !bar;
+  schedBarEl.replaceChildren(...(bar ? [bar] : []));
+  composer.setExtra(s ? resumeBtn(s) : null);
 }
 
 function syncNote() {

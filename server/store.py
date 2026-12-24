@@ -24,11 +24,14 @@ DEFAULT_SETTINGS = {
     "default_mode": "bypassPermissions",
     "default_effort": "",
     "enter_sends": True,
-    "project_sort": "manual",    # 사이드바 프로젝트 순서: manual(직접 끌어 정함) | activity(최근 활동 많은 순)
+    "project_view": "all",       # 사이드바 프로젝트 보기: all(전체 한 줄, 직접 정한 순서) | group(사용자가 만든 그룹별로 묶음)
+    "project_groups": [],        # 프로젝트 그룹(범주) [{id, name, collapsed}] — 순서가 곧 화면 순서. 프로젝트의 group 칸이 id를 가리킨다
+    "instance_name": "",         # 이 Bridge 인스턴스의 별칭 — 머리줄 로고 옆·브라우저 탭 제목에 보인다(여러 원격을 구분하려고)
     "auto_refresh": True,        # 자동 갱신 전체 스위치 — 끄면 제목 자동 짓기·업무 지도 자동 연결·동기화·진행 현황 자동 분석·긴 질의 자동 요약이 모두 쉰다(각 화면의 단추로 손으로)
     "llm_routes": {},            # 기능마다 뒷일 모델: {"*": 기본, "titles"|"tasks"|…: "active" | "model:<id>" | "claude" | "off"}(server/llmroute.py)
     "auto_title": True,          # 사용자가 직접 정하지 않은 대화 제목을 로컬 모델이 내용에 맞게 다시 짓는다(server/tidy.py)
     "auto_archive_days": 3,      # 이만큼(일) 열지도 쓰지도 않은 대화를 보관 영역으로 옮긴다(목록만, 0 = 끔)
+    "auto_resume": True,         # Claude 세션이 요금제 한도에 걸려 멈추면 「한도 초기화 뒤 이어 하기」를 저절로 예약(server/sched.py)
     "auto_allow_bypass": True,   # 「모두 허용」 세션: CLI가 안전 확인으로 따로 묻는 도구 권한도 Bridge가 모두 대신 허용(뿌리 경로 rm 만 예외, runner._auto_allow)
     "auto_safe_rm": True,        # 위를 껐을 때만: 안전 확인 rm 중 /tmp·프로젝트 폴더 안 고정 경로만 대신 허용
     "lang": config.LANG,         # 화면 언어 ko | en — 로컬 모델이 쓰는 제목·요약 등도 이 언어로(server/i18n.py)
@@ -60,6 +63,9 @@ def load():
         for k, v in DEFAULT_SETTINGS.items():
             st["settings"].setdefault(k, v)
         st.setdefault("project_order", list(st["projects"].keys()))
+        st["settings"].pop("project_sort", None)          # 「활동순」 정렬은 12-23 뺐다
+        for p in st["projects"].values():
+            p.pop("activity", None)
         _state = st
         return _state
 
@@ -140,32 +146,23 @@ def add_project(name, path, defaults=None):
         return st["projects"][pid]
 
 
+# 화면이 고칠 수 있는 프로젝트 칸. group = 그룹 id(없으면 미분류), todos = 할 일 [{id, text, done, created, done_at}],
+# roadmap = 추가 개발 예정 메모, plan_docs = 기획 문서로 지정한 경로(프로젝트 기준 상대 또는 절대), links = 고정한 주소 [{url, label}]
+PROJECT_FIELDS = ("name", "color", "collapsed", "defaults", "note", "path", "archived", "group", "todos", "roadmap", "plan_docs", "links")
+
+
 def update_project(pid, **kw):
     with _lock:
         p = project(pid)
         if not p:
             return None
-        for k in ("name", "color", "collapsed", "defaults", "note", "path", "archived"):
+        for k in PROJECT_FIELDS:
             if k in kw and kw[k] is not None:
                 p[k] = kw[k]
         if "archived" in kw and kw["archived"] is not None:      # 프로젝트 보관(12-15): 목록에서만 물러남, 시각을 남긴다
             p["archived"] = time.time() if kw["archived"] else False
         save()
         return p
-
-
-def bump_activity(pid, n=1):
-    """프로젝트 하루 활동(보낸 메시지 수) — 사이드바 「활동순」 정렬에 쓴다. 30일만 남긴다."""
-    with _lock:
-        p = project(pid)
-        if not p:
-            return
-        day = time.strftime("%Y-%m-%d")
-        act = p.setdefault("activity", {})
-        act[day] = act.get(day, 0) + n
-        for d in sorted(act)[:-30]:
-            act.pop(d, None)
-        save()
 
 
 def reorder_projects(order):

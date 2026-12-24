@@ -8,7 +8,7 @@ const comma = (n) => (n || 0).toLocaleString(LOCALE);
 const inSum = (u) => (u.input || 0) + (u.cache_write || 0) + (u.cache_read || 0);
 
 /** 메모 칸 — 입력을 멈추고 0.8초 뒤·칸을 벗어날 때 저장. save(text) → Promise */
-export function memoBox(value, save, placeholder) {
+export function memoBox(value, save, placeholder, label) {
   const st = h('span.memo-st');
   let last = value || '', timer = null;
   const ta = h('textarea.input.memo', { placeholder, rows: 3 });
@@ -25,7 +25,7 @@ export function memoBox(value, save, placeholder) {
   ta.addEventListener('blur', flush);
   ta.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });   // 단축키(⌘K 등)에 먹히지 않게 — Esc는 창 닫기로
   setTimeout(grow, 0);
-  return h('div.memo-wrap', h('div.memo-h', h('b', t('메모')), st), ta);
+  return h('div.memo-wrap', h('div.memo-h', h('b', label || t('메모')), st), ta);
 }
 
 /** 세션의 맥락 한도: CLI가 알려 준 값 → 정해 둔 한도(BRIDGE_QWEN_CTX 등) → 없으면 [1m] 모델만 100만 → 모름(0) */
@@ -120,14 +120,12 @@ function sessInfo(s) {
     memoBox(s.note, (v) => api(`/api/sessions/${s.id}`, { note: v }).then((r) => { s.note = v; return r; }), t('이 대화에 남길 메모 — 왜 시작했는지, 남은 일, 주의할 점…')));
 }
 
-export async function projectUsage(pid, open) {
-  const p = S.projects.find((x) => x.id === pid) || {};
-  const body = h('div.u-dlg', h('p.faint', t('대화 기록을 세는 중… (처음에는 큰 기록이면 몇 초 걸립니다)')));
-  const memo = memoBox(p.note, (v) => api(`/api/projects/${pid}`, { note: v }).then((r) => { p.note = v; return r; }), t('이 프로젝트에 남길 메모 — 목표, 규칙, 할 일, 주소…'));
-  const m = modal({ title: L('프로젝트', 'Project'), body: h('div.u-dlg', h('div.u-head', icon('folder'), h('b', p.name || ''), h('span.faint.mono', p.path || '')), memo, body), cls: 'lg' });
+/** 프로젝트 토큰 사용량을 body 안에 그린다 — 프로젝트 창(projhub.js)의 「사용량」 칸. close() = 창 닫기(세션을 열 때) */
+export async function projectUsageInto(body, pid, open, close) {
+  body.replaceChildren(h('p.faint', t('대화 기록을 세는 중… (처음에는 큰 기록이면 몇 초 걸립니다)')));
   let u;
-  try { u = await api(`/api/projects/${pid}/usage`); } catch (e) { toastErr(e); m.close(); return; }
-  const rows = u.sessions.map((r) => h('tr.click', { onclick: () => { m.close(); open && open(r.id); }, title: t('이 세션 열기') },
+  try { u = await api(`/api/projects/${pid}/usage`); } catch (e) { body.replaceChildren(h('p', t('못 읽었습니다: ') + e.message)); return; }
+  const rows = u.sessions.map((r) => h('tr.click', { onclick: () => { close && close(); open && open(r.id); }, title: t('이 세션 열기') },
     h('th', h('span.ell', r.title || t('(제목 없음)')), h('small', [engineKind(r.backend) === 'claude' ? (r.model || '').replace(/^claude-/, '') : engineName(r), r.archived ? t('보관함') : '', ago(r.updated)].filter(Boolean).join(' · '))),
     h('td', { title: r.ctx_window ? `${comma(r.ctx)} / ${comma(r.ctx_window)}` : comma(r.ctx) }, r.ctx ? [tok(r.ctx), r.ctx_window ? h('small', Math.round(100 * r.ctx / r.ctx_window) + '%') : null] : '–'),
     h('td', { title: comma(inSum(r.tot)) }, tok(inSum(r.tot))),

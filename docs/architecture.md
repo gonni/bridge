@@ -96,6 +96,27 @@ Modes map to the CLI's permission modes, plus one Bridge adds:
   `eval`. Anything it cannot prove is asked as before, and the card shows why. Each auto-allow is written to
   `logs/audit.log` and shown as a one-line note in the chat. Turn it off in Settings.
 
+## Scheduled messages — resume after the limit resets
+
+A model inside a conversation can't wake itself up, so writing "continue when the limit resets" into a limited session
+never restarted it. The Bridge server (`server/sched.py`) watches the clock instead. Schedules live in `schedule.json`
+and survive a server restart.
+
+- **When**: "when the limit resets" (Claude sessions only) or "at a set time". Create, edit, cancel or send now from
+  "Scheduled message" in the session menu or the clock chip in the header. The full list is in the Claude limit
+  popover in the bottom status bar.
+- **Auto-resume** (setting `auto_resume`, on by default): when a Claude session's turn ends because of the limit —
+  the CLI reported `rate_limit_event` `rejected` and the turn ended in error, or a limit error reply such as
+  "You've hit your limit …" arrived — Bridge schedules "continue after the reset" for that session. It won't add one
+  if a schedule is already waiting, and it stops after the resume hits the limit again 4 times in a row.
+- **Detecting the reset**: expected time = the `resetsAt` reported when the limit hit → the `resetsAt` of the blocked
+  window (5-hour or 7-day) → the 5-hour window. After that time + 45 s it sends one word to Haiku (`runner.probe_rate`)
+  to see whether Claude really answers; if another session already got an "allowed" value after that time, it skips the
+  check. If still blocked it waits for the new reset time; if the check fails it retries after 2, 5, 10, 15 minutes.
+- **Sending**: the same path as the Send button (`app.deliver` — unarchive, @session references, review-only tag,
+  deep/ultra). If the session is busy or waiting on a permission/question, it sends after that; sessions waking at
+  once are spaced 3 s apart. Each send triggers an app push and an `sched` line in `logs/audit.log`.
+
 ## Side chat, deep and ultra
 
 All three use the same trick: `claude -p --resume <session> --fork-session --no-session-persistence` with read-only
@@ -272,6 +293,7 @@ server/
   persona.py                                            work persona (extraction, per-session observation, principles, portrait)
   saferm.py                                             decides whether an rm the CLI asks about is safe to auto-allow
   tidy.py  sessref.py  preview.py                       auto titles and archive, conversation references, HTML preview, file links
+  sched.py                                              scheduled messages (detect limit reset → message a session)
   relay.py  push.py  qsum.py  window.py                 dev-server relay, app push, query summaries, 5-hour usage
   decide.py                                             decision helper (last answer → multiple choice)
   mcpman.py                                             MCP servers: read Claude Code config, edit via the CLI, connection test

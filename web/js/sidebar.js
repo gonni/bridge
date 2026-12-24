@@ -3,7 +3,8 @@
 import { h, icon, api, ago, agoShort, menu, promptDlg, confirmDlg, toast, toastErr, $, LS } from './util.js';
 import { netBadge } from './net.js';
 import { S, sessionsOf, runState, on, engineMark, engineKind, engineName } from './state.js';
-import { projectUsage, sessionUsage } from './usage.js';
+import { sessionUsage } from './usage.js';
+import { projectHub } from './projhub.js';
 import { openArchive, archiveSession, reviveOpen } from './archive.js';
 import { tasksPill, T as TK } from './tasks.js';
 import { digestPill } from './digest.js';
@@ -11,9 +12,27 @@ import { personaPill } from './persona.js';
 import { mcpPill } from './mcp.js';
 import { openSummary, openHandoff } from './sumup.js';
 import { t, tn, L } from './i18n.js';
+import { schedDialog, schedMark, pendingOf } from './sched.js';
 
 let A = {};       // 앱이 넘겨주는 동작들
-let scrollEl, barEl;
+let scrollEl, barEl, instEl;
+
+// ---------- 인스턴스 별칭(12-23): 같은 Bridge를 여러 원격에 띄울 때 어느 곳인지 로고 옆에 ----------
+export const instName = () => ((S.settings && S.settings.instance_name) || '').trim();
+function instHue(name) { let x = 0; for (const c of name) x = (x * 31 + c.codePointAt(0)) % 360; return x; }
+function syncInst() {
+  if (!instEl) return;
+  const n = instName();
+  instEl.hidden = !n;
+  instEl.textContent = n;
+  instEl.title = t('이 Bridge 인스턴스: {0}', n) + '\n' + t('눌러서 바꾸기 (설정에서도 고칠 수 있습니다)');
+  instEl.setAttribute('style', n ? `--ih:${instHue(n)}` : '');
+}
+async function editInstName() {
+  const v = await promptDlg(t('이 Bridge의 별칭'), instName(), { placeholder: t('예: 집 Mac, 회사, gpu2 — 비우면 숨김') });
+  if (v == null) return;
+  try { const r = await api('/api/settings', { instance_name: v }); S.settings = r.settings; syncInst(); document.dispatchEvent(new Event('bridge-title')); } catch (e) { toastErr(e); }
+}
 
 /** 메뉴 단추: 한 줄짜리 넓은 단추(.tk-side-pill)를 아이콘 + 짧은 이름으로 줄이고, 자세한 글은 풍선말로 */
 function navBtn(pill, short) {
@@ -38,15 +57,18 @@ export function initSidebar(actions) {
   const search = h('input', { placeholder: t('대화 찾기 — 보관된 것도  (⌘K 빠른 전환)'), value: S.filter, oninput: (e) => { S.filter = e.target.value; renderList(); } });
   scrollEl = h('div.side-scroll');
   barEl = h('div.list-bar');
+  instEl = h('span.inst-name', { onclick: editInstName });
+  syncInst();
   side.replaceChildren(
     h('div.side-head',
-      h('div.brand', h('span.brand-mark'), h('span.brand-name', 'Bridge'), netBadge('brand'), h('span.grow'),
+      h('div.brand', h('span.brand-mark'), h('span.brand-name', { title: t('눌러서 이 Bridge의 별칭 정하기'), onclick: editInstName }, 'Bridge'), instEl, netBadge('brand'), h('span.grow'),
         h('button.icon-btn', { title: t('새 프로젝트(폴더) 추가'), onclick: () => A.newProject() }, icon('plus'))),
       h('div.side-nav', navBtn(tasksPill(), t('업무 지도')), navBtn(digestPill(), t('한눈에')), navBtn(personaPill(), t('페르소나')), navBtn(mcpPill(), 'MCP')),
       h('div.search-box', icon('search'), search)),
     barEl,
     scrollEl);
-  on('state', renderList);
+  on('state', () => { syncInst(); renderList(); });
+  on('sched', () => renderList());   // 예약 지시 시계 표시
   on('sess', ({ sid, prev, sess }) => {
     if (!prev || prev.project !== sess.project || prev.archived !== sess.archived || prev.pinned !== sess.pinned || runState(prev) !== runState(sess)) renderList();
     else updateItem(sid);
@@ -63,54 +85,99 @@ function matches(s) {
   return (s.title || '').toLowerCase().includes(f) || (s.summary || '').toLowerCase().includes(f) || s.id.startsWith(f);
 }
 
-// ---------- 프로젝트 순서: 직접(끌어서) | 활동순(최근 많이 쓴 순) ----------
-const sortMode = () => (S.settings && S.settings.project_sort) === 'activity' ? 'activity' : 'manual';
-const HALF = 3;   // 활동 점수 반감기(일)
-export function activityScore(p) {
-  const now = Date.now() / 1000;
-  let sc = 0;
-  for (const [day, n] of Object.entries(p.activity || {})) {
-    const age = (now - new Date(day + 'T12:00:00').getTime() / 1000) / 86400;
-    sc += n * Math.pow(0.5, Math.max(0, age) / HALF);          // 보낸 메시지 수(날마다)
-  }
-  for (const s of S.sessions.values()) {
-    if (s.project !== p.id || s.archived) continue;
-    sc += 2 * Math.pow(0.5, Math.max(0, now - (s.updated || 0)) / 86400 / HALF);   // 최근에 움직인 세션
-    if (ACTIVE.has(runState(s))) sc += 5;
-  }
-  return sc;
-}
+// ---------- 프로젝트 순서는 직접(끌어서) 정한다. 보기: 전체(한 줄) | 그룹(사용자가 만든 범주별로 묶음) ----------
 /** 보관 영역으로 보낸 프로젝트(12-15) — 활성 목록에서는 빠지고 보관 영역에 프로젝트째 보인다 */
 const projArchived = (p) => !!(p && p.archived);
 const sessArchived = (s) => !!s.archived || projArchived(S.projects.find((p) => p.id === s.project));
 export function orderedProjects(withArchived = false) {
-  const list = withArchived ? S.projects : S.projects.filter((p) => !projArchived(p));
-  if (sortMode() !== 'activity') return list;
-  const sc = new Map(list.map((p) => [p.id, activityScore(p)]));
-  return [...list].sort((a, b) => sc.get(b.id) - sc.get(a.id));
+  return withArchived ? S.projects : S.projects.filter((p) => !projArchived(p));
 }
-async function setSort(mode) {
-  try { const r = await api('/api/settings', { project_sort: mode }); S.settings = r.settings; } catch (e) { toastErr(e); }
+const viewMode = () => (S.settings && S.settings.project_view) === 'group' ? 'group' : 'all';
+export const projGroups = () => (S.settings && S.settings.project_groups) || [];
+/** 프로젝트가 든 그룹 id — 없거나 지워진 그룹이면 ''(미분류) */
+const groupOf = (p) => (p.group && projGroups().some((g) => g.id === p.group) ? p.group : '');
+async function setView(mode) {
+  S.settings = { ...S.settings, project_view: mode };
   renderList();
+  try { const r = await api('/api/settings', { project_view: mode }); S.settings = r.settings; } catch (e) { toastErr(e); }
 }
-/** 순서 바꾸기 — 활동순으로 보던 중이면 지금 보이는 순서에서 출발해 「직접」으로 바뀐다 */
+async function saveGroups(gs) {
+  S.settings = { ...S.settings, project_groups: gs };
+  renderList();
+  try { const r = await api('/api/settings', { project_groups: gs }); S.settings = r.settings; } catch (e) { toastErr(e); }
+}
+const newGid = () => 'g' + Math.random().toString(36).slice(2, 10);
+export async function newGroup(thenPid) {
+  const name = ((await promptDlg(t('새 그룹'), '', { placeholder: t('예: 앱, 게임, devops'), ok: t('만들기') })) || '').trim();
+  if (!name) return null;
+  const g = { id: newGid(), name, collapsed: false };
+  await saveGroups([...projGroups(), g]);
+  if (S.settings.project_view !== 'group') await setView('group');
+  if (thenPid) await setGroup(S.projects.find((p) => p.id === thenPid), g.id);
+  return g;
+}
+async function setGroup(p, gid) {
+  if (!p || (p.group || '') === gid) return;
+  p.group = gid;
+  renderList();
+  await api(`/api/projects/${p.id}`, { group: gid }).catch(toastErr);
+}
+function groupMenuFor(e, g) {
+  const gs = projGroups(), i = gs.findIndex((x) => x.id === g.id);
+  menu(e, [
+    { head: g.name },
+    { icon: 'rename', label: t('이름 바꾸기'), fn: async () => { const v = ((await promptDlg(t('그룹 이름'), g.name)) || '').trim(); if (v) saveGroups(gs.map((x) => (x.id === g.id ? { ...x, name: v } : x))); } },
+    i > 0 ? { icon: 'move', label: t('위로 옮기기'), fn: () => { const a = [...gs]; a.splice(i - 1, 0, a.splice(i, 1)[0]); saveGroups(a); } } : null,
+    i < gs.length - 1 ? { icon: 'move', label: t('아래로 옮기기'), fn: () => { const a = [...gs]; a.splice(i + 1, 0, a.splice(i, 1)[0]); saveGroups(a); } } : null,
+    '-',
+    { icon: 'trash', label: t('그룹 지우기'), danger: true, fn: async () => {
+      const n = S.projects.filter((p) => p.group === g.id).length;
+      if (n && !await confirmDlg(t('그룹 지우기'), t('「{0}」 그룹을 지웁니다. 안에 있던 프로젝트 {1}개는 「그룹 없음」으로 옮겨집니다(프로젝트·대화는 그대로).', g.name, n), { ok: L('지우기', 'Remove'), danger: true })) return;
+      saveGroups(gs.filter((x) => x.id !== g.id));
+      for (const p of S.projects.filter((x) => x.group === g.id)) { p.group = ''; api(`/api/projects/${p.id}`, { group: '' }).catch(() => { }); }
+    } },
+  ]);
+}
+/** 상위 폴더 이름으로 한 번에 묶기 — 예: …/apps/x → 「apps」, …/games/y → 「games」. 이미 그룹이 있는 프로젝트는 건드리지 않는다 */
+async function groupByFolder() {
+  const gs = [...projGroups()];
+  const byName = new Map(gs.map((g) => [g.name, g]));
+  const todo = [];
+  for (const p of S.projects) {
+    if (groupOf(p)) continue;
+    const parts = (p.path || '').split('/').filter(Boolean);
+    const name = parts.length >= 2 ? parts[parts.length - 2] : '';
+    if (!name) continue;
+    if (!byName.has(name)) { const g = { id: newGid(), name, collapsed: false }; byName.set(name, g); gs.push(g); }
+    todo.push([p, byName.get(name).id]);
+  }
+  if (!todo.length) { toast(t('묶을 프로젝트가 없습니다')); return; }
+  if (!await confirmDlg(t('상위 폴더 이름으로 묶기'), t('그룹이 없는 프로젝트 {0}개를 상위 폴더 이름으로 묶습니다:\n{1}\n\n나중에 이름을 바꾸거나 프로젝트를 끌어 옮길 수 있습니다.', todo.length,
+    [...new Set(todo.map(([, gid]) => gs.find((g) => g.id === gid).name))].join(', ')), { ok: t('묶기') })) return;
+  await saveGroups(gs);
+  for (const [p, gid] of todo) p.group = gid;
+  renderList();
+  await Promise.all(todo.map(([p, gid]) => api(`/api/projects/${p.id}`, { group: gid }).catch(() => { })));
+  if (viewMode() !== 'group') setView('group');
+}
+/** 순서 바꾸기 */
 async function saveOrder(ids) {
   ids = [...ids, ...S.projects.filter((p) => projArchived(p) && !ids.includes(p.id)).map((p) => p.id)];   // 보관된 것은 뒤에 그대로
   const byId = new Map(S.projects.map((p) => [p.id, p]));
   S.projects = ids.map((id) => byId.get(id)).filter(Boolean);
-  const wasAct = sortMode() === 'activity';
-  if (wasAct) S.settings = { ...S.settings, project_sort: 'manual' };
   renderList();
-  try {
-    await api('/api/projects/order', { order: ids });
-    if (wasAct) { await api('/api/settings', { project_sort: 'manual' }); toast(t('순서를 직접 정하도록 바꿨습니다')); }
-  } catch (e) { toastErr(e); }
+  try { await api('/api/projects/order', { order: ids }); } catch (e) { toastErr(e); }
 }
 function moveProject(pid, delta) {
-  const ids = orderedProjects().map((p) => p.id);
-  const i = ids.indexOf(pid), j = i + delta;
-  if (i < 0 || j < 0 || j >= ids.length) return;
-  ids.splice(j, 0, ids.splice(i, 1)[0]);
+  const all = orderedProjects();
+  const me = all.find((p) => p.id === pid);
+  if (!me) return;
+  // 그룹 보기에서는 같은 그룹 안의 이웃과 자리를 바꾼다
+  const peers = viewMode() === 'group' ? all.filter((p) => groupOf(p) === groupOf(me)) : all;
+  const k = peers.indexOf(me), other = peers[k + delta];
+  if (!other) return;
+  const ids = all.map((p) => p.id).filter((x) => x !== pid);
+  ids.splice(ids.indexOf(other.id) + (delta > 0 ? 1 : 0), 0, pid);
   saveOrder(ids);
 }
 let dragPid = null;
@@ -123,6 +190,11 @@ function dropOn(e, pid) {
   const after = e.clientY > r.top + r.height / 2;
   const ids = orderedProjects().map((p) => p.id).filter((x) => x !== dragPid);
   ids.splice(ids.indexOf(pid) + (after ? 1 : 0), 0, dragPid);
+  // 그룹 보기에서 다른 그룹의 프로젝트 옆에 놓으면 그 그룹으로 옮긴다
+  if (viewMode() === 'group') {
+    const target = S.projects.find((p) => p.id === pid), moving = S.projects.find((p) => p.id === dragPid);
+    if (target && moving && groupOf(target) !== groupOf(moving)) setGroup(moving, groupOf(target));
+  }
   dragPid = null;
   saveOrder(ids);
 }
@@ -139,7 +211,7 @@ function renderBar() {
   const f = S.filter.trim();
   let nAct = 0, nArc = 0;
   for (const s of S.sessions.values()) { if (sessArchived(s)) nArc++; else nAct++; }
-  const md = sortMode(), lm = S.listMode;
+  const vm = viewMode(), lm = S.listMode;
   const days = (S.settings && S.settings.auto_archive_days) || 0;
   barEl.replaceChildren(
     h('div.seg',
@@ -151,8 +223,9 @@ function renderBar() {
     f ? h('span.faint', t('찾는 중 — 보관 포함')) : null,
     h('span.grow'),
     !f && lm === 'active' && orderedProjects().length > 1 ? h('div.seg',
-      h('button' + (md === 'manual' ? '.on' : ''), { title: t('직접 정한 순서 — 프로젝트 줄을 끌어 옮기거나 메뉴의 위로/아래로'), onclick: () => md !== 'manual' && setSort('manual') }, L('직접', 'Manual')),
-      h('button' + (md === 'activity' ? '.on' : ''), { title: t('최근 많이 쓴 순 — 날마다 보낸 메시지 수와 최근에 움직인 세션({0}일마다 절반으로 줄임), 작업 중이면 위로', HALF), onclick: () => md !== 'activity' && setSort('activity') }, t('활동순'))) : null,
+      h('button' + (vm === 'all' ? '.on' : ''), { title: t('모든 프로젝트를 한 줄로 — 순서는 끌어 옮기거나 메뉴의 위로/아래로'), onclick: () => vm !== 'all' && setView('all') }, L('전체', 'All')),
+      h('button' + (vm === 'group' ? '.on' : ''), { title: t('그룹(범주)별로 묶어 보기 — 프로젝트를 그룹 머리줄로 끌어 옮기거나 프로젝트 메뉴의 「그룹」'), onclick: () => vm !== 'group' && setView('group') }, L('그룹', 'Groups'))) : null,
+    !f && lm === 'active' && vm === 'group' ? h('button.icon-btn.sm', { title: t('새 그룹'), onclick: () => newGroup() }, icon('plus')) : null,
     !f && lm === 'archive' ? h('button.btn.ghost.small', { title: t('대화 기록 파일을 SSD로 옮겨 둔 세션 — 용량·경로'), onclick: () => openArchive(A.open) }, icon('archive'), 'SSD') : null);
 }
 
@@ -166,23 +239,36 @@ export function renderList() {
     frag.push(h('div.side-empty', h('p', t('아직 프로젝트가 없습니다.')), h('button.btn.primary', { onclick: () => A.newProject() }, icon('folder'), t('폴더 추가')),
       h('p', { style: { marginTop: '14px' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); A.importSessions(); } }, t('기존 Claude 세션 가져오기')))));
   }
-  for (const p of orderedProjects(!!f)) {
+  if (!f && viewMode() === 'group') renderGroups(frag);
+  else for (const p of orderedProjects(!!f)) { const el = projBlock(p, f); if (el) frag.push(el); }
+  const orphans = [...S.sessions.values()].filter((s) => (!s.project || !S.projects.find((p) => p.id === s.project)) && (f || !s.archived) && matches(s));
+  if (orphans.length) frag.push(h('div.proj', h('div.proj-head', h('span.name', t('프로젝트 없음'))), h('div.sess-list', orphans.map(item))));
+  if (f && !frag.length) frag.push(h('div.side-empty', t('맞는 대화가 없습니다')));
+  scrollEl.replaceChildren(...frag);
+}
+
+const openTodos = (p) => (p.todos || []).filter((x) => !x.done).length;
+
+/** 프로젝트 한 덩어리(머리줄 + 보이는 세션). 찾기에 안 맞으면 null */
+function projBlock(p, f) {
     const list = sessionsOf(p.id, f ? 'all' : false).filter(matches);
-    if (f && !list.length && !p.name.toLowerCase().includes(f.toLowerCase())) continue;
+    if (f && !list.length && !p.name.toLowerCase().includes(f.toLowerCase())) return null;
     const cnt = { busy: 0, ask: 0, unread: 0, error: 0 };
     for (const s of list) { const st = runState(s); if (st in cnt) cnt[st]++; }
     const gs = groupState(list.filter((s) => !s.archived));
+    const nTodo = openTodos(p);
     // 이름을 누르면 토큰 사용량, 나머지(화살표·빈 곳)를 누르면 접기/펴기
     const head = h('div.proj-head', {
-      title: p.path + '\n' + t('이름: 메모·토큰 사용량 · 화살표: 접기/펴기 · 끌어서 순서 바꾸기') + (p.note ? '\n\n' + t('메모: {0}', p.note) : ''),
+      title: p.path + '\n' + t('이름: 프로젝트 창(할 일·기획 문서·메모·문서·주소) · 화살표: 접기/펴기 · 끌어서 순서 바꾸기') + (p.note ? '\n\n' + t('메모: {0}', p.note) : ''),
       draggable: f ? 'false' : 'true', onclick: () => toggle(p), oncontextmenu: (e) => { e.preventDefault(); projMenu(e, p); },
       ondragstart: (e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.name); },
       ondragend: () => { dragPid = null; },
     },
       icon('down', 'caret'), h('span.st-dot.grp.' + gs, { title: t('이 프로젝트의 상태: {0}', stLabel(gs)) }),
       projArchived(p) ? icon('archive', 'arc-ic') : null,
-      h('span.name', { onclick: (e) => { e.stopPropagation(); projectUsage(p.id, A.open); } }, h('span.nm', p.name)),
-      p.note ? h('span.pnote', { title: t('메모') + '\n' + p.note, onclick: (e) => { e.stopPropagation(); projectUsage(p.id, A.open); } }, icon('edit')) : null,
+      h('span.name', { onclick: (e) => { e.stopPropagation(); projectHub(p.id, A); } }, h('span.nm', p.name)),
+      p.note || p.roadmap ? h('span.pnote', { title: [p.roadmap ? t('추가 개발 예정') + '\n' + p.roadmap : '', p.note ? t('메모') + '\n' + p.note : ''].filter(Boolean).join('\n\n'), onclick: (e) => { e.stopPropagation(); projectHub(p.id, A, 'memo'); } }, icon('edit')) : null,
+      nTodo ? h('span.ptodo', { title: tn(nTodo, '남은 할 일 {0}개', '{0} open to-do', '{0} open to-dos'), onclick: (e) => { e.stopPropagation(); projectHub(p.id, A, 'todo'); } }, icon('check'), nTodo) : null,
       h('span.cnt', cnt.busy ? h('span.pc.busy', { title: t('처리 중') }, h('i'), cnt.busy) : null,
         cnt.ask ? h('span.pc.ask', { title: t('응답 필요') }, '!', cnt.ask) : null,
         cnt.error ? h('span.pc.error', { title: t('오류') }, '×', cnt.error) : null,
@@ -196,14 +282,15 @@ export function renderList() {
     const collapsed = p.collapsed && !f;
     const open = !!(LS.get('sideExpanded', {})[p.id]);
     const latest = list.reduce((a, s) => (!a || (s.updated || 0) > (a.updated || 0) ? s : a), null);
-    const keep = (s) => ACTIVE.has(runState(s)) || (!collapsed && (s === latest || s.pinned || s.id === S.cur));
+    // 예약 지시가 걸린 대화도 활성처럼 늘 보인다(시계 표시로 예약이 있음을 알리려고)
+    const keep = (s) => ACTIVE.has(runState(s)) || pendingOf(s.id).length > 0 || (!collapsed && (s === latest || s.pinned || s.id === S.cur));
     const shown = f || (open && !collapsed) ? list : list.filter(keep);
     const items = h('div.sess-list', shown.map(item));
     const more = list.length - shown.length;
     if (!collapsed && !f && more > 0) items.appendChild(h('div.sess-more', { onclick: () => expand(p.id, true) }, icon('down'), tn(more, '{0}개 더 보기', 'Show {0} more', 'Show {0} more')));
     else if (!collapsed && !f && open && list.filter(keep).length < list.length) items.appendChild(h('div.sess-more.less', { onclick: () => expand(p.id, false) }, icon('down'), L('접기', 'Show less')));
     if (!list.length && !f) items.appendChild(h('div.sess', { onclick: () => A.newDraft(p.id) }, h('div.body', h('div.t.faint', '+ ' + t('첫 세션 시작')))));
-    frag.push(h('div.proj' + (collapsed ? '.collapsed' : ''), {
+    return h('div.proj' + (collapsed ? '.collapsed' : ''), {
       dataset: { pid: p.id },
       ondragover: (e) => {
         if (!dragPid) return;
@@ -213,12 +300,48 @@ export function renderList() {
       },
       ondragleave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.classList.remove('drop-before', 'drop-after'); },
       ondrop: (e) => dropOn(e, p.id),
-    }, head, items));
+    }, head, items);
+}
+
+/** 그룹 보기: 그룹마다 머리줄(접기·상태 합계·메뉴) + 그 안 프로젝트, 끝에 「그룹 없음」. 프로젝트를 그룹 머리줄로 끌어 놓으면 그 그룹으로 */
+function renderGroups(frag) {
+  const gs = projGroups(), projs = orderedProjects();
+  if (!gs.length) {
+    frag.push(h('div.grp-empty',
+      h('p', t('아직 그룹이 없습니다 — 앱 · 게임 · devops처럼 범주를 만들어 프로젝트를 묶어 보세요.')),
+      h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+        h('button.btn.small.primary', { onclick: () => newGroup() }, icon('plus'), t('새 그룹')),
+        h('button.btn.small', { title: t('예: …/apps/x → 「apps」, …/games/y → 「games」'), onclick: groupByFolder }, icon('folder'), t('상위 폴더 이름으로 묶기')))));
   }
-  const orphans = [...S.sessions.values()].filter((s) => (!s.project || !S.projects.find((p) => p.id === s.project)) && (f || !s.archived) && matches(s));
-  if (orphans.length) frag.push(h('div.proj', h('div.proj-head', h('span.name', t('프로젝트 없음'))), h('div.sess-list', orphans.map(item))));
-  if (f && !frag.length) frag.push(h('div.side-empty', t('맞는 대화가 없습니다')));
-  scrollEl.replaceChildren(...frag);
+  const sections = [...gs.map((g) => [g, projs.filter((p) => groupOf(p) === g.id)]), [null, projs.filter((p) => !groupOf(p))]];
+  for (const [g, list] of sections) {
+    if (!g && (!list.length || !gs.length)) { if (!gs.length) list.forEach((p) => { const el = projBlock(p, ''); if (el) frag.push(el); }); continue; }
+    const closed = g ? !!g.collapsed : !!LS.get('sideNoGroupClosed', false);
+    const cnt = { busy: 0, ask: 0, unread: 0, error: 0 };
+    for (const p of list) for (const s of sessionsOf(p.id, false)) { const st = runState(s); if (st in cnt) cnt[st]++; }
+    const toggleG = () => {
+      if (g) saveGroups(projGroups().map((x) => (x.id === g.id ? { ...x, collapsed: !x.collapsed } : x)));
+      else { LS.set('sideNoGroupClosed', !closed); renderList(); }
+    };
+    const head = h('div.grp-head' + (g ? '' : '.none'), {
+      title: (g ? g.name : t('그룹 없음')) + '\n' + t('눌러서 접기/펴기 · 프로젝트를 여기로 끌어 놓으면 이 그룹으로'),
+      onclick: toggleG,
+      oncontextmenu: g ? (e) => { e.preventDefault(); groupMenuFor(e, g); } : null,
+      ondragover: (e) => { if (dragPid) { e.preventDefault(); e.currentTarget.classList.add('drop-in'); } },
+      ondragleave: (e) => e.currentTarget.classList.remove('drop-in'),
+      ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('drop-in'); const mv = S.projects.find((x) => x.id === dragPid); dragPid = null; if (mv) setGroup(mv, g ? g.id : ''); },
+    },
+      icon('down', 'caret'), h('span.gname', g ? g.name : t('그룹 없음')),
+      h('span.gcnt', list.length),
+      h('span.cnt', cnt.busy ? h('span.pc.busy', { title: t('처리 중') }, h('i'), cnt.busy) : null,
+        cnt.ask ? h('span.pc.ask', { title: t('응답 필요') }, '!', cnt.ask) : null,
+        cnt.error ? h('span.pc.error', { title: t('오류') }, '×', cnt.error) : null,
+        cnt.unread ? h('span.pc.unread', { title: t('완료 — 아직 확인 안 함') }, '✓', cnt.unread) : null),
+      g ? h('button.icon-btn.sm.gmore', { title: t('그룹 메뉴'), onclick: (e) => { e.stopPropagation(); groupMenuFor(e, g); } }, icon('more')) : null);
+    const inner = closed ? [] : list.map((p) => projBlock(p, '')).filter(Boolean);
+    if (!closed && !list.length) inner.push(h('div.grp-drop.faint', t('프로젝트를 여기로 끌어 놓거나 프로젝트 메뉴의 「그룹」에서 고르세요')));
+    frag.push(h('div.grp' + (closed ? '.collapsed' : ''), head, h('div.grp-body', inner)));
+  }
 }
 
 /** 보관 영역: 프로젝트마다 보관된 대화 전부(최근 것부터). 누르면 그 자리에서 읽고, 「꺼내기」나 메시지 보내기로 활성 목록에 돌아온다 */
@@ -292,6 +415,7 @@ function fill(el, s) {
         s.archived ? icon('archive', 'pin') : null, h('span.tt', s.title || t('새 세션'))),
       sub ? h('div.sub', h('span.ell', sub)) : null),
     engineMark(s) ? h('span.q4m' + (engineKind(s.backend) === 'codex' ? '.cx' : ''), { title: t('{0} 세션', engineName(s)) }, engineMark(s)) : null,
+    schedMark(s.id),   // 예약 지시가 걸린 대화: 시계 + 보낼 시각
     h('span.when', agoShort(s.updated)),
     s.archived && !S.filter.trim() ? h('button.btn.small.out', { title: t('활성 목록으로 되돌리기'), onclick: (e) => { e.stopPropagation(); unarchive(s.id); } }, t('꺼내기')) : null,
     h('button.icon-btn.sm.more', { title: t('메뉴'), onclick: (e) => { e.stopPropagation(); sessMenu(e, s.id); } }, icon('more')));
@@ -329,8 +453,10 @@ function projMenu(e, p) {
     { icon: 'inbox', label: t('이 폴더의 기존 세션 가져오기'), fn: () => A.importSessions(p.id) },
     { icon: 'term', label: t('터미널 열기 (아래 도크)'), fn: () => A.openTerminal(p.id) },
     { icon: 'folder', label: t('파일 보기'), fn: () => A.openPanel('files', p.id) },
-    { icon: 'edit', label: p.note ? t('메모 보기·고치기') : t('메모 남기기'), fn: () => projectUsage(p.id, A.open) },
-    { icon: 'zap', label: t('토큰 사용량'), fn: () => projectUsage(p.id, A.open) },
+    { icon: 'check', label: t('할 일·기획 문서·주소 (프로젝트 창)'), fn: () => projectHub(p.id, A, 'todo') },
+    { icon: 'edit', label: p.note || p.roadmap ? t('추가 개발 예정·메모 보기') : t('추가 개발 예정·메모 남기기'), fn: () => projectHub(p.id, A, 'memo') },
+    { icon: 'zap', label: t('토큰 사용량'), fn: () => projectHub(p.id, A, 'usage') },
+    { icon: 'list', label: t('그룹: {0}', (projGroups().find((g) => g.id === groupOf(p)) || {}).name || t('없음')), fn: () => groupPick(e, p) },
     '-',
     { icon: 'move', label: t('위로 옮기기'), fn: () => moveProject(p.id, -1) },
     { icon: 'move', label: t('아래로 옮기기'), fn: () => moveProject(p.id, 1) },
@@ -373,6 +499,7 @@ export function sessMenu(e, sid) {
     { icon: 'monitor', label: t('Mac 데스크톱 앱에서 열기'), fn: () => A.handoff(sid) },
     { icon: 'copy', label: t('터미널에서 이어 하는 명령 복사'), fn: () => A.copyResume(sid) },
     { icon: 'clock', label: t('이 폴더의 이전 대화 이어 하기 (/resume)'), fn: () => A.resume(s.project, sid) },
+    { icon: 'clock', label: t('예약 지시 (한도 초기화 뒤·정한 시각에 보내기)'), fn: () => schedDialog(sid) },
     '-',
     { icon: 'list', label: t('대화 흐름 요약'), fn: () => openSummary(sid) },
     { icon: 'ext', label: t('맥락 이어 새 세션'), fn: () => openHandoff(sid) },
@@ -387,6 +514,15 @@ export function sessMenu(e, sid) {
       if (S.cur === sid) A.home();
     } },
   ]);
+}
+
+function groupPick(e, p) {
+  const cur = groupOf(p);
+  setTimeout(() => menu(e, [{ head: t('그룹') },
+    ...projGroups().map((g) => ({ icon: g.id === cur ? 'check' : 'folder', label: g.name, fn: () => setGroup(p, g.id) })),
+    '-',
+    { icon: 'plus', label: t('새 그룹…'), fn: () => newGroup(p.id) },
+    cur ? { icon: 'x', label: t('그룹에서 빼기'), fn: () => setGroup(p, '') } : null]), 10);
 }
 
 function moveMenu(e, s) {

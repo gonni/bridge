@@ -172,11 +172,12 @@ export class Composer {
     // 결정 도우미 — 마지막 답에서 정할 것을 객관식으로(decide.js). 답이 있는 세션에서만 보인다
     this.decideBtn = h('button.btn.small.ghost.decide-btn', { hidden: true, title: t('결정 도우미 — 마지막 답에서 내가 정할 것을 객관식으로 (/decide)'), onclick: () => this.onDecide && this.onDecide() },
       icon('checks'), h('span.lbl', t('결정 도우미')));
+    this.extraEl = h('span', { style: { display: 'contents' } });   // 세션에 따라 붙는 단추(「한도 풀리면 이어 하기」 — sched.js)
     this.acEl = h('div.ac', { hidden: true });
     this.box = h('div.composer', this.acEl, this.attsEl, this.ta,
       h('div.bar',
         h('button.icon-btn', { title: t('파일 첨부'), onclick: () => this.fileInp.click() }, icon('clip')),
-        this.pillsEl, h('span.sp'), this.ctxEl, this.decideBtn, this.stopBtn, this.sendBtn),
+        this.pillsEl, h('span.sp'), this.ctxEl, this.extraEl, this.decideBtn, this.stopBtn, this.sendBtn),
       this.fileInp);
     this.noteEl = h('div.composer-note', { hidden: true });
     this.el = h('div.composer-wrap', this.noteEl, this.box);
@@ -220,6 +221,7 @@ export class Composer {
     this.noteEl.replaceChildren(icon(kind === 'warn' ? 'alert' : 'info'), h('span.grow', content),
       action ? h('button.btn.small', { onclick: action.fn }, action.label) : null);
   }
+  setExtra(el) { this.extraEl.replaceChildren(...(el ? [el] : [])); }
   setCtxInfo(text) { this.ctxEl.textContent = text || ''; }
   focus() { if (!isTouch()) this.ta.focus(); }
   /** 입력창에 글을 넣는다(쓰던 글이 있으면 그 아래에) — 결정 도우미의 「입력창에 넣기」 */

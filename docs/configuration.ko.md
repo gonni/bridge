@@ -128,7 +128,7 @@ deploy.env · 환경 변수            →   설치할 때 정한 값
 
 `~/bridge-data/state.json`에 저장되어 기기 사이에 공유됩니다. 새 세션의 기본 엔진·모델·권한 방식·effort, 프로젝트 순서(직접 또는
 활동순), 조용한 CLI 프로세스를 내리기까지의 시간(기본 30분), 「모두 허용」 세션의 안전 확인 자동 허용(`auto_allow_bypass`, 기본 켬, 끄면 안전한 rm만 — 구조 문서 「권한 방식」),
-대화 제목 자동 짓기(`auto_title`, 기본 켬), 오래 안 본 대화 자동 보관 일수(`auto_archive_days`, 기본 3, 0 = 끔),
+한도에 걸려 멈춘 Claude 턴을 초기화 뒤 자동으로 이어 하기(`auto_resume`, 기본 켬 — 구조 문서 「예약 지시」), 대화 제목 자동 짓기(`auto_title`, 기본 켬), 오래 안 본 대화 자동 보관 일수(`auto_archive_days`, 기본 3, 0 = 끔),
 앱 푸시(기기마다 켜고 끄며, 구독은 `push/`에 — https 주소에서만, iPhone·iPad는 홈 화면에 추가한 앱에서), 화면 언어(`lang`: `ko` 또는 `en`, `BRIDGE_LANG`보다 우선),
 프로젝트별 기본값. 업무 지도 자동화 스위치(새 대화 자리 정하기, 턴 끝
 동기화, 바로 적용, 최소 간격)는 업무 지도의 ✦ 메뉴에 있습니다.
@@ -145,6 +145,7 @@ deploy.env · 환경 변수            →   설치할 때 정한 값
   tasks/                       업무 지도 보드, 변경 기록, 자동화 작업
   btw/  summaries/  kofix/     곁 대화, 흐름 요약, 정제 결과
   qwen_usage.json  rate.json   로컬 모델 하루 사용량, 마지막으로 본 Claude 요금제 한도
+  schedule.json                예약 지시(한도 초기화 뒤·정한 시각에 세션에 보낼 메시지)
   models.json  ctx_windows.json  CLI에서 받은 모델 목록, 모델별 맥락 크기
   efforts.json                 `bridge models --probe`가 확인한 로컬 모델별 effort 단계
   codex/<세션>.json            Codex 세션이 이어 갈 스레드 번호

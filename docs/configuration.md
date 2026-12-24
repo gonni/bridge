@@ -132,7 +132,7 @@ Claude Code's (`~/.claude.json`, `.mcp.json`).
 Stored in `~/bridge-data/state.json` and shared across devices: default backend / model / permission mode / effort
 for new sessions, project order (manual or by activity), idle timeout before a quiet CLI process is stopped
 (default 30 minutes), safety-check auto-allow for allow-all sessions (`auto_allow_bypass`, on by default; when off, safe rm only — see architecture, Permission modes),
-automatic titles (`auto_title`, on by default), days before an unopened conversation is archived
+auto-resume of Claude turns that stopped at the usage limit (`auto_resume`, on by default — see architecture, Scheduled messages), automatic titles (`auto_title`, on by default), days before an unopened conversation is archived
 (`auto_archive_days`, default 3, 0 = off), app push (switched per device; subscriptions in `push/` — https only, and
 on iPhone/iPad only from the app added to the home screen), interface language (`lang`: `ko` or `en`; overrides `BRIDGE_LANG`),
 and per-project defaults. Task-map automation switches (auto-place, auto-sync, apply
@@ -150,6 +150,7 @@ immediately, minimum interval) are in the task map's ✦ menu.
   tasks/                       task map board, history, automation jobs
   btw/  summaries/  kofix/     side chats, flow summaries, clean-up results
   qwen_usage.json  rate.json   local-model daily usage, last seen Claude plan limits
+  schedule.json                scheduled messages (sent to a session after the limit resets or at a set time)
   models.json  ctx_windows.json  model list and context sizes learned from the CLI
   efforts.json                 effort levels per local model, as checked by `bridge models --probe`
   codex/<session>.json         the thread id a Codex session resumes

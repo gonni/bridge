@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import i18n
 from . import decide
 from . import setup as envsetup
-from . import archive, auth, btw, codexuse, config, deep, digest, engines, llmroute, llmstate, mcpman, persona, preview, files, kofix, gpu2, links, push, qsum, relay, runner, sessref, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, tidy, transcript, usage, window
+from . import archive, auth, btw, codexuse, config, deep, digest, engines, llmroute, llmstate, mcpman, persona, preview, files, kofix, gpu2, links, projinfo, push, qsum, relay, runner, sched, sessref, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, tidy, transcript, usage, window
 from .runner import HUB, RATE
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -442,6 +442,9 @@ class H(BaseHTTPRequestHandler):
             return self.zip_dir(q)
         if path == "/api/state":
             return self.send_json(self.state_payload())
+        if path == "/api/sched":   # 예약 지시(한도 초기화 뒤·정한 시각에 세션에 보낼 메시지 — server/sched.py)
+            return self.send_json({"items": sched.view(q.get("all") == "1"), "reset": sched.reset_target(),
+                                   "resume_text": sched.resume_text(), "keep": sched.KEEP_DONE})
         if path == "/api/archive":
             return self.send_json(archive.listing())
         if path == "/api/digest":   # 오늘의 진행 현황(server/digest.py) — 만들어 둔 것 + 새 내용 표시, 모델은 부르지 않음
@@ -458,6 +461,12 @@ class H(BaseHTTPRequestHandler):
         m = re.match(r"^/api/projects/(p[0-9a-f]+)/importable$", path)
         if m:
             return self.importable(m.group(1), q.get("all") == "1")
+        m = re.match(r"^/api/projects/(p[0-9a-f]+)/info$", path)
+        if m:   # 프로젝트 창: 할 일·기획 문서·메모·만든 문서·주소(server/projinfo.py)
+            r = projinfo.info(m.group(1), self.base())
+            if not r:
+                raise ApiError(404, "프로젝트가 없습니다")
+            return self.send_json(r)
         m = re.match(r"^/api/projects/(p[0-9a-f]+)/usage$", path)
         if m:   # 프로젝트 토큰 사용량(대화 기록에서 셈, 두 번째부터는 늘어난 부분만 읽음)
             u = usage.project_usage(m.group(1))
@@ -640,7 +649,23 @@ class H(BaseHTTPRequestHandler):
                     b.pop("auto_archive_days")
             if "llm_routes" in b:
                 b["llm_routes"] = llmroute.clean(b["llm_routes"])
+            if "project_view" in b and b["project_view"] not in ("all", "group"):
+                b.pop("project_view")
+            if "instance_name" in b:
+                b["instance_name"] = re.sub(r"\s+", " ", str(b["instance_name"] or "")).strip()[:40]
+            if "project_groups" in b:   # [{id, name, collapsed}] — 순서가 화면 순서
+                gs, seen = [], set()
+                for g in b["project_groups"] if isinstance(b["project_groups"], list) else []:
+                    if not isinstance(g, dict):
+                        continue
+                    gid, name = str(g.get("id") or "")[:40], str(g.get("name") or "").strip()[:60]
+                    if gid and name and gid not in seen:
+                        seen.add(gid)
+                        gs.append({"id": gid, "name": name, "collapsed": bool(g.get("collapsed"))})
+                b["project_groups"] = gs[:100]
             res = {"settings": store.update_settings(**b)}
+            if {"project_groups", "project_view", "instance_name"} & set(b):
+                HUB.publish({"t": "state"})   # 다른 창(휴대폰 등)도 그룹·별칭을 바로 따라오게
             if "llm_routes" in b:
                 res["llm_routes"] = llmroute.view()
                 HUB.publish({"t": "llm", "llm": llmstate.status(), "routes": res["llm_routes"]})
@@ -665,7 +690,9 @@ class H(BaseHTTPRequestHandler):
                     if not os.path.isdir(p):
                         raise ApiError(400, "폴더가 없습니다")
                     b["path"] = p
-                store.update_project(pid, **{k: b.get(k) for k in ("name", "color", "collapsed", "defaults", "note", "path", "archived")})
+                kw = {k: b.get(k) for k in ("name", "color", "collapsed", "defaults", "note", "path", "archived")}
+                kw.update(projinfo.clean_fields(b))   # 그룹·할 일·추가 개발 예정·기획 문서·고정 주소(12-23)
+                store.update_project(pid, **kw)
                 if "archived" in b:
                     audit("project %s %s" % ("archive" if b["archived"] else "unarchive", pid))
             HUB.publish({"t": "state"})
@@ -737,6 +764,33 @@ class H(BaseHTTPRequestHandler):
                                    "url": "%s/p/%s/%s" % (self.base(), tok, urllib.parse.quote(os.path.basename(p)))})
         if path == "/api/filelinks/revoke":
             return self.send_json({"ok": preview.revoke_file(self.body().get("token") or "")})
+        if path == "/api/sched":   # 예약 만들기: {sid, text, when: reset|at, at}
+            b = self.body()
+            try:
+                x = sched.add(str(b.get("sid") or ""), str(b.get("text") or ""), str(b.get("when") or "reset"), b.get("at"))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            audit("sched add %s %s %s ip=%s" % (x["id"], x["sid"], x["when"], self.client_ip()))
+            return self.send_json({"ok": True, "item": x})
+        if path == "/api/sched/clear":
+            sched.clear_done()
+            return self.send_json({"ok": True})
+        m = re.match(r"^/api/sched/([0-9a-f]{12})/(update|cancel|fire)$", path)
+        if m:
+            iid, act = m.groups()
+            b = self.body()
+            try:
+                if act == "cancel":
+                    if not sched.cancel(iid):
+                        raise ApiError(409, "이미 끝났거나 없는 예약입니다")
+                elif act == "fire":
+                    sched.fire_now(iid)
+                else:
+                    sched.update(iid, text=b.get("text") if "text" in b else None, when=b.get("when"), at=b.get("at"))
+            except ValueError as e:
+                raise ApiError(409, str(e))
+            audit("sched %s %s ip=%s" % (act, iid, self.client_ip()))
+            return self.send_json({"ok": True, "items": sched.view()})
         if path == "/api/sessions":
             return self.create_session(self.body())
         if path == "/api/sessions/import":
@@ -868,6 +922,7 @@ class H(BaseHTTPRequestHandler):
             "llm": llmstate.status(),       # 로컬 모델들이 지금 살아 있나(server/llmstate.py)
             "llm_routes": llmroute.view(),  # 기능마다 어느 모델로 뒷일을 하나(server/llmroute.py)
             "codex": codexuse.summary(),
+            "sched": sched.view(),          # 예약 지시(server/sched.py)
             "version": config.VERSION,
             "build": build_id(),
             "has_password": auth.has_password(),
@@ -1221,51 +1276,7 @@ class H(BaseHTTPRequestHandler):
             if s.get("handoff") and b.get("force") is not True and transcript.recently_written(sid, s.get("cwd"), 120) \
                     and not r.alive():
                 raise ApiError(409, "데스크톱/터미널에서 방금까지 쓰던 대화입니다. 그쪽을 멈춘 뒤 보내거나 '그래도 보내기'를 누르세요")
-            if s.get("archive"):            # 보관된 세션에 이어 쓰기 — 먼저 원래 자리로 꺼낸다
-                try:
-                    archive.restore(sid)
-                    audit("session restore %s (보내기)" % sid)
-                except archive.ArchiveError as e:
-                    raise ApiError(409, "보관 폴더에서 꺼내지 못했습니다 — " + str(e))
-                s = store.session(sid)
-                r.publish_sess()
-            elif s.get("archived"):         # 목록만 보관된 대화에 이어 쓰기 — 다시 활성 목록으로
-                store.update_session(sid, archived=False, auto_archived=None)
-            if s.get("project") and (store.project(s["project"]) or {}).get("archived"):   # 보관된 프로젝트의 대화에 이어 쓰면 프로젝트도 꺼낸다
-                store.update_project(s["project"], archived=False)
-                HUB.publish({"t": "state"})
-            refs_block, refs = ("", []) if text.lstrip().startswith("/") else sessref.expand(text, sid)   # @세션(…) → 참고 자료
-            content = self.build_content(sid, text + refs_block, atts)
-            if not s.get("title"):
-                store.update_session(sid, title=(text.splitlines()[0] if text else "첨부 파일")[:80], title_by="auto")
-            store.update_session(sid, updated=time.time(), handoff=None)
-            if s.get("project"):
-                store.bump_activity(s["project"])
-            lv = deep.level(s)
-            tag = ""
-            if not text.lstrip().startswith("/"):
-                if s.get("mode") == runner.READONLY:
-                    # 「검토만」: 메시지마다 짧게 다시 알린다(Qwen이 덧붙인 시스템 지시를 놓칠 때가 있음). 화면은 꼬리표를 떼고 딱지로 보인다
-                    tag = runner.READONLY_TAG
-                elif s.get("ro_lifted"):
-                    tag = runner.READONLY_OFF_TAG
-                    store.update_session(sid, ro_lifted=False)
-            if tag:
-                for blk in content:
-                    if blk.get("type") == "text":
-                        blk["text"] = tag + blk["text"]
-                        break
-            try:
-                if lv == "ultra" and not text.lstrip().startswith("/"):
-                    deep.ultra_send(r, content)        # 갈래 분석 뒤 보냄(스레드) — review_due는 보낼 때 켬
-                else:
-                    if lv and not text.lstrip().startswith("/"):
-                        store.update_session(sid, review_due=True)
-                    r.send_user(content)
-            except RuntimeError as e:
-                raise ApiError(409, str(e))
-            except Exception as e:
-                raise ApiError(500, "세션 시작 실패: %s" % e)
+            refs = deliver(sid, text, lambda t: self.build_content(sid, t, atts))
             audit("send %s chars=%d atts=%d refs=%d ip=%s" % (sid, len(text), len(atts), len(refs), self.client_ip()))
             return self.send_json({"ok": True, "refs": refs})
         if act == "interrupt":
@@ -1318,6 +1329,7 @@ class H(BaseHTTPRequestHandler):
             if r.alive():
                 r.stop("목록에서 지움")
             store.delete_session(sid)
+            sched.drop_session(sid)
             HUB.publish({"t": "state"})
             audit("session delete %s (대화 기록은 남김)" % sid)
             return self.send_json({"ok": True})
@@ -1557,6 +1569,59 @@ class H(BaseHTTPRequestHandler):
         t.attach(ws)
 
 
+def deliver(sid, text, build=None):
+    """세션에 메시지 하나를 보낸다 — 화면의 「보내기」와 예약 지시(server/sched.py)가 함께 쓴다.
+    보관된 대화는 꺼내고, @세션 참조를 펼치고, 검토만 꼬리표·심층/울트라를 붙여 보낸다. build(글) → 내용 블록(첨부 포함). → 참조 목록"""
+    s = store.session(sid)
+    if not s:
+        raise ApiError(404, "세션이 없습니다")
+    r = runner.get_run(sid)
+    if s.get("archive"):            # 보관된 세션에 이어 쓰기 — 먼저 원래 자리로 꺼낸다
+        try:
+            archive.restore(sid)
+            audit("session restore %s (보내기)" % sid)
+        except archive.ArchiveError as e:
+            raise ApiError(409, "보관 폴더에서 꺼내지 못했습니다 — " + str(e))
+        s = store.session(sid)
+        r.publish_sess()
+    elif s.get("archived"):         # 목록만 보관된 대화에 이어 쓰기 — 다시 활성 목록으로
+        store.update_session(sid, archived=False, auto_archived=None)
+    if s.get("project") and (store.project(s["project"]) or {}).get("archived"):   # 보관된 프로젝트의 대화에 이어 쓰면 프로젝트도 꺼낸다
+        store.update_project(s["project"], archived=False)
+        HUB.publish({"t": "state"})
+    refs_block, refs = ("", []) if text.lstrip().startswith("/") else sessref.expand(text, sid)   # @세션(…) → 참고 자료
+    content = build(text + refs_block) if build else [{"type": "text", "text": text + refs_block}]
+    if not s.get("title"):
+        store.update_session(sid, title=(text.splitlines()[0] if text else "첨부 파일")[:80], title_by="auto")
+    store.update_session(sid, updated=time.time(), handoff=None)
+    lv = deep.level(s)
+    tag = ""
+    if not text.lstrip().startswith("/"):
+        if s.get("mode") == runner.READONLY:
+            # 「검토만」: 메시지마다 짧게 다시 알린다(Qwen이 덧붙인 시스템 지시를 놓칠 때가 있음). 화면은 꼬리표를 떼고 딱지로 보인다
+            tag = runner.READONLY_TAG
+        elif s.get("ro_lifted"):
+            tag = runner.READONLY_OFF_TAG
+            store.update_session(sid, ro_lifted=False)
+    if tag:
+        for blk in content:
+            if blk.get("type") == "text":
+                blk["text"] = tag + blk["text"]
+                break
+    try:
+        if lv == "ultra" and not text.lstrip().startswith("/"):
+            deep.ultra_send(r, content)        # 갈래 분석 뒤 보냄(스레드) — review_due는 보낼 때 켬
+        else:
+            if lv and not text.lstrip().startswith("/"):
+                store.update_session(sid, review_due=True)
+            r.send_user(content)
+    except RuntimeError as e:
+        raise ApiError(409, str(e))
+    except Exception as e:
+        raise ApiError(500, "세션 시작 실패: %s" % e)
+    return refs
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     # 기본 5 — 화면을 열 때 자산 요청 10여 개가 Cloudflare→nginx→Docker를 거쳐 한꺼번에 오면 넘쳐 연결 거부(502)가 났다(12-07)
@@ -1587,6 +1652,11 @@ def main():
     threading.Thread(target=gpu2.sampler, daemon=True).start()
     runner.load_rate()
     threading.Thread(target=rate_warm, daemon=True).start()        # Claude 한도 값이 없거나 지났으면 한 번 확인
+    sched.PUBLISH = HUB.publish      # 예약 지시: 한도 초기화 감지 → 정한 세션에 메시지(server/sched.py)
+    sched.DELIVER = lambda sid, text: deliver(sid, text)
+    sched.NOTIFY = lambda title, body, sid: push.notify(title, body, url="#/s/%s" % sid, tag=sid + "sched")
+    runner.LIMIT_HOOK = sched.on_limit
+    threading.Thread(target=sched.loop, daemon=True).start()
     threading.Thread(target=qwenuse.sampler, args=(lambda q: HUB.publish({"t": "qwen", "qwen": q}),), daemon=True).start()
     threading.Thread(target=codexuse.sampler, args=(lambda c: HUB.publish({"t": "codex", "codex": c}),), daemon=True).start()
     tasksync.PUBLISH = HUB.publish   # 업무 지도: 대화 → Qwen 자동 배치·동기화

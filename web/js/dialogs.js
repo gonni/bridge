@@ -1,6 +1,6 @@
 // 대화상자: 프로젝트 추가·설정, 세션 가져오기, 설정, 빠른 전환(⌘K), 프로젝트 고르기
 import { h, icon, api, ago, size, toast, toastErr, modal, menu, confirmDlg, debounce, LS } from './util.js';
-import { S, project, runState, engineChip, engineMark, engineName, LLM_FEATS, llmChoiceLabel } from './state.js';
+import { S, emit, project, runState, engineChip, engineMark, engineName, LLM_FEATS, llmChoiceLabel } from './state.js';
 import { reviveOpen } from './archive.js';
 import { pushSection } from './push.js';
 import { MODE_OPTS, optionEls, BACKENDS, engineModelOptions, effortOptions } from './composer.js';
@@ -222,6 +222,7 @@ export function settings() {
   const enter = h('input', { type: 'checkbox', checked: st.enter_sends !== false });
   const allowAll = h('input', { type: 'checkbox', checked: st.auto_allow_bypass !== false });
   const saferm = h('input', { type: 'checkbox', checked: st.auto_safe_rm !== false });
+  const autoResume = h('input', { type: 'checkbox', checked: st.auto_resume !== false });
   const saferRow = h('label.check', saferm, t('「모두 허용」 세션에서 안전한 rm은 묻지 않고 허용'), h('span.faint', ' ' + t('(위를 껐을 때만 씁니다. 대상이 /tmp·프로젝트 폴더 안의 고정 경로일 때만, 변수·~·.. 가 섞이면 묻습니다)')));
   const syncSafer = () => saferRow.classList.toggle('dim', allowAll.checked);
   allowAll.addEventListener('change', syncSafer);
@@ -235,12 +236,14 @@ export function settings() {
   const arcDays = h('input.input', { type: 'number', min: 0, max: 365, step: 1, value: st.auto_archive_days ?? 3, style: { width: '100px' } });
   const notif = h('input', { type: 'checkbox', checked: LS.get('notify', true) });
   const langSel = sel([['ko', '한국어'], ['en', 'English']], st.lang || 'ko');   // i18n-ok (언어 이름은 그 언어로)
+  const inst = h('input.input', { value: st.instance_name || '', maxlength: 40, placeholder: t('예: 집 Mac, 회사, gpu2 — 비우면 숨김') });
   const cur = h('input.input', { type: 'password', placeholder: t('지금 비밀번호'), autocomplete: 'current-password' });
   const nw = h('input.input', { type: 'password', placeholder: t('새 비밀번호(10자 이상)'), autocomplete: 'new-password' });
   const save = async () => {
     try {
-      const r = await api('/api/settings', { default_backend: backend.value, default_model: model.value, default_mode: mode.value, default_effort: effort.value, idle_minutes: Math.max(0, parseInt(idle.value || '0', 10)), enter_sends: enter.checked, auto_allow_bypass: allowAll.checked, auto_safe_rm: saferm.checked, auto_title: autoTitle.checked, auto_refresh: autoAll.checked, auto_archive_days: Math.max(0, parseFloat(arcDays.value || '0') || 0), lang: langSel.value, ...(routes ? { llm_routes: routes.value() } : {}) });
+      const r = await api('/api/settings', { default_backend: backend.value, default_model: model.value, default_mode: mode.value, default_effort: effort.value, idle_minutes: Math.max(0, parseInt(idle.value || '0', 10)), enter_sends: enter.checked, auto_allow_bypass: allowAll.checked, auto_safe_rm: saferm.checked, auto_resume: autoResume.checked, auto_title: autoTitle.checked, auto_refresh: autoAll.checked, auto_archive_days: Math.max(0, parseFloat(arcDays.value || '0') || 0), lang: langSel.value, instance_name: inst.value, ...(routes ? { llm_routes: routes.value() } : {}) });
       S.settings = r.settings;
+      emit('state');   // 로고 옆 별칭·탭 제목을 바로
       if (r.llm_routes) S.llmRoutes = r.llm_routes;
       LS.set('notify', notif.checked);
       if (notif.checked && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
@@ -267,10 +270,12 @@ export function settings() {
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' } },
         field(t('엔진'), backend), field(t('모델'), model), field(t('권한 방식'), mode, t('모두 허용 = 묻지 않고 실행(지금 CLI 사용 방식과 같음)')), field(t('effort(생각 세기)'), effort, t('그 모델이 받는 단계만 보입니다'))),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, t('동작')),
+      field(t('이 Bridge의 별칭'), inst, t('왼쪽 위 Bridge 로고 옆과 브라우저 탭 제목에 보입니다 — 여러 원격 기기에 Bridge를 띄울 때 어느 곳인지 구분하려고')),
       field(t('화면 언어 · Language'), langSel, t('화면과 로컬 모델이 짓는 제목·요약의 언어. 모든 기기에 함께 적용됩니다')),
       h('label.check', enter, t('Enter로 보내기 (Shift+Enter 줄바꿈 · 휴대폰에서는 늘 줄바꿈)')),
       h('label.check', allowAll, t('「모두 허용」 세션에서는 CLI의 안전 확인도 묻지 않고 허용'), h('span.faint', ' ' + t('(bash -c 속 rm, $( ) 대상 rm, .git 쓰기 등. 질문·계획 승인은 그대로 묻고, / · ~ · /Users 같은 뿌리 경로를 지우는 rm만 묻습니다)'))),
       saferRow,
+      h('label.check', autoResume, t('Claude 한도에 걸려 멈추면 초기화 뒤 자동으로 이어 하기'), h('span.faint', ' ' + t('(Bridge 서버가 한도 초기화를 확인하면 그 세션에 「이어서 진행」을 보냅니다. 보낼 글·시각은 세션 메뉴 「예약 지시」에서 고칠 수 있음)'))),
       h('label.check', notif, t('다른 세션이 끝나거나 응답을 기다리면 브라우저 알림'), h('span.faint', ' ' + t('(지금 권한: {0})', { granted: t('허용'), denied: t('막힘'), default: t('아직 묻지 않음'), unsupported: t('지원 안 함') }[perm]))),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, t('앱 푸시(브라우저를 닫아도 알림)')),
       pushSection(),
