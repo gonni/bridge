@@ -2,264 +2,172 @@
 
 [English](architecture.md) · **한국어**
 
+Bridge를 고치거나 붙여 쓰려는 사람을 위한 문서입니다.
+
 ```
-브라우저 ── https ── 역방향 프록시 ── 127.0.0.1:8198  Bridge 서버(server/app.py, ThreadingHTTPServer)
+브라우저 ── https ── 역방향 프록시 ── 127.0.0.1:8198  Bridge 서버(server/app.py)
+                                        ├─ REST + SSE(상태 · 실시간 출력 · 권한 요청)
+                                        ├─ WebSocket(웹 터미널)
                                         │
-                                        ├─ REST + SSE(상태, 실시간 출력, 권한 요청)
-                                        ├─ WebSocket(웹 터미널, pty)
-                                        │
-                 세션마다               │
-     ┌──────────────────────────────────┴──────────┐
-     │ tmux -L bridge  ·  세션 b-<id>              │
-     │   holder.py ── claude -p (stream-json) ─────┼──→ Anthropic  또는  모델 서버 → vLLM
-     │      ⇅ ~/bridge-data/runs/<id>.<시각>/ 파일 │
-     └─────────────────────────────────────────────┘
-                                        │
-                                        ├─ ~/.claude/projects/*.jsonl   대화 기록(Bridge는 읽기만)
+     ┌─ 세션마다 ─────────────────────────┴──────────┐
+     │ tmux -L bridge · 세션 b-<id>                  │
+     │   holder.py ── claude -p (stream-json) ───────┼──→ Anthropic 또는 모델 서버 → vLLM
+     │      ⇅ ~/bridge-data/runs/<id>.<시각>/ 파일   │
+     └───────────────────────────────────────────────┘
+                                        ├─ ~/.claude/projects/*.jsonl  대화 기록(읽기만)
                                         ├─ GPU 서버: 작업 줄 API + 상태 API
-                                        └─ 로컬 모델: /v1/chat/completions(업무 지도·요약), /metrics(사용량)
+                                        └─ 로컬 모델: /v1/chat/completions · /models · /metrics
 ```
 
-## 설계에서 고른 것
+## 설계 원칙
 
-**엔진은 Claude Code, Bridge는 조종석.** 세션은 `claude -p --input-format stream-json --output-format stream-json
---permission-prompt-tool stdio` 프로세스입니다. Bridge는 사용자 메시지를 JSON 줄로 보내고 돌아오는 것(글자, 도구 호출, 결과,
-권한 요청)을 그립니다. 에이전트를 다시 만들지 않으므로 CLI의 새 기능 — 모델, effort 단계, 슬래시 명령, MCP 서버, 스킬 — 이
-저절로 따라옵니다. 모델 목록과 모델마다 되는 effort 단계는 CLI의 `initialize` 응답에서 받습니다.
+| 원칙 | 뜻 |
+| --- | --- |
+| **엔진은 Claude Code** | 세션 = `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool stdio`. 에이전트를 다시 만들지 않으므로 CLI의 새 모델 · 명령 · MCP · 스킬이 저절로 따라옵니다 |
+| **대화 기록을 복사하지 않음** | `~/.claude/projects/<폴더>/<세션>.jsonl`을 그대로 읽습니다. 터미널 · 데스크톱 앱과 같은 대화를 오갑니다. 늘어난 부분만 읽습니다 |
+| **로컬 모델 = 엔진 하나 더** | 같은 CLI에 `ANTHROPIC_BASE_URL` · 토큰 · 모델 별칭만 바꿉니다. 도구 · 권한 · 이어 하기가 똑같이 동작합니다 |
+| **Codex = 연결기 하나** | `server/codexshim.py`가 `codex exec --json` 사건을 stream-json으로 바꿉니다. 엔진 목록은 `server/engines.py` 한 곳 |
+| **표준 라이브러리만** | 서버는 `http.server` · `threading` · `pty` · `subprocess`. 화면은 손으로 쓴 ES 모듈. 빌드 없음, 배포는 `rsync` |
 
-**대화 기록을 복사하지 않습니다.** 기록은 Claude Code의 `~/.claude/projects/<폴더>/<세션>.jsonl`을 그대로 읽습니다.
-Bridge에서 시작한 대화를 터미널(`claude --resume`)이나 데스크톱 앱에서 이어 갈 수 있고 그 반대도 됩니다. 「이어 하기」는 어디서
-시작했든 그 폴더의 모든 대화를 보여 줍니다. 토큰 사용량·링크 탭·요약·업무 지도도 같은 파일을 늘어난 부분만 읽습니다(읽은 위치를 기억).
+## 서버가 죽어도 사는 세션
 
-**로컬 모델은 또 하나의 엔진일 뿐, 다른 코드 경로가 아닙니다.** 로컬 세션은 같은 CLI에 `ANTHROPIC_BASE_URL`·인증 토큰·모든
-모델 별칭을 내 모델 서버로 돌린 것입니다. 도구·권한·이어 하기는 똑같이 동작합니다. 로컬 모델이 여러 개면 세션마다 하나를 고릅니다.
-
-**Codex는 연결기 하나로 붙입니다.** `server/codexshim.py`가 턴마다 `codex exec --json`을 돌리고, 그 사건을 Claude Code의
-stream-json 형식으로 바꿔 내보냅니다. 서버와 화면은 무엇이 도는지 모른 채 같은 길로 다룹니다. 엔진·모델·effort 목록은
-`server/engines.py` 한 곳에서 만듭니다.
-
-**표준 라이브러리만.** `http.server`, `threading`, `pty`, `subprocess`, `json`. 화면은 손으로 쓴 ES 모듈입니다.
-빌드도 `pip install`도 없고, 배포는 `rsync`입니다.
-
-## 서버가 죽어도 살아남는 세션
-
-CLI 프로세스는 서버의 자식이 아닙니다. `server/holder.py`가 전용 소켓의 tmux 세션(`tmux -L bridge`) 안에서 띄우고,
-양쪽은 실행 폴더의 파일로만 주고받습니다.
+CLI는 서버의 자식이 아닙니다. `server/holder.py`가 tmux(`tmux -L bridge`) 안에서 띄우고, 서버와는 파일로만 주고받습니다.
 
 | 파일 | 쓰는 쪽 | 내용 |
 | --- | --- | --- |
-| `spec.json` | 서버 | 인자, 작업 폴더, 환경 |
-| `in.jsonl` | 서버 | CLI의 stdin으로 갈 줄. `{"type": "bridge_close"}`면 입력을 닫음 |
-| `out.jsonl` | 붙잡이 | CLI의 stdout 그대로 |
-| `pid.json`, `rc` | 붙잡이 | 프로세스 번호, 다 쓴 뒤의 종료 코드 |
+| `spec.json` | 서버 | 인자 · 작업 폴더 · 환경 |
+| `in.jsonl` | 서버 | CLI stdin으로 갈 줄(`{"type": "bridge_close"}` = 입력 닫기) |
+| `out.jsonl` | 붙잡이 | CLI stdout 그대로 |
+| `pid.json` · `rc` | 붙잡이 | 프로세스 번호 · 종료 코드 |
 | `bridge.json` | 서버 | `out.jsonl`을 어디까지 처리했는지 |
 
-서버가 멈춰도 — 충돌, `SIGKILL`, 새 배포, launchd 재시작 — 턴은 그대로 계속됩니다. 다시 뜬 서버는 살아 있는 실행 폴더를 찾아
-`out.jsonl`을 처음부터 조용히 다시 읽어 메모리 상태(돌던 턴, 쓰다 만 글자, 답하지 않은 권한 카드)를 되살리고, 기록해 둔 위치
-뒤부터 평소처럼 처리합니다. 그래서 아무것도 두 번 세지 않습니다. 서버가 없는 동안 뜬 권한 요청도 돌아왔을 때 그대로 기다리고 있습니다.
-
-그 결과:
-
-- `./deploy_mac.sh restart`는 언제 해도 안전합니다. Bridge 자신을 고치고 있는 세션 안에서도 됩니다. 세션이나 웹 터미널 안에서는
-  `restart.request` 파일만 남기고, 서버가 launchd로 스스로 다시 뜹니다.
-- 붙잡이는 `SIGHUP`을 무시하고 턴이 도는 동안 `caffeinate -i`를 잡아 둡니다. 서버가 내려가 있어도 Mac이 턴 도중에 잠들지 않습니다.
-- 막지 못하는 것: 재부팅·로그아웃(다음 메시지에서 `--resume`으로 이어 감), 그리고 서버의 자식인 웹 터미널과 곁 대화.
-- 들여다보기: `tmux -L bridge ls`, `tmux -L bridge attach -t <이름>`.
-
-조용한 프로세스는 쉬는 시간 한도(기본 30분)가 지나면 내립니다. 대화는 남아 있고 다음 메시지가 `--resume`으로 새 프로세스를 띄웁니다.
+- 서버가 멈춰도(충돌 · 배포 · 재시작) 턴은 계속됩니다. 다시 뜬 서버는 `out.jsonl`을 조용히 다시 읽어 상태를 되살리고, 기록한 위치 뒤부터 처리합니다.
+- 그래서 `./deploy_mac.sh restart`는 언제든 안전합니다. 세션 안에서 부르면 `restart.request`만 남기고 서버가 launchd로 스스로 다시 뜹니다.
+- 붙잡이는 `SIGHUP`을 무시하고 턴 동안 `caffeinate -i`를 잡습니다.
+- 막지 못하는 것: 재부팅 · 로그아웃(다음 메시지에서 `--resume`), 웹 터미널 · 곁 대화(서버의 자식).
+- 조용한 프로세스는 `idle_minutes`(기본 30분) 뒤 내립니다. 다음 메시지가 `--resume`으로 다시 띄웁니다.
+- 들여다보기: `tmux -L bridge ls` · `tmux -L bridge attach -t <이름>`.
 
 ## 권한 방식
 
-도구 권한 요청은 stdio 제어 메시지로 와서 카드로 보이고, 답도 같은 길로 돌아갑니다. 방식은 CLI의 권한 방식에 Bridge가 만든 하나를
-더한 것입니다.
+권한 요청은 stdio 제어 메시지로 와서 카드로 보이고, 답도 같은 길로 갑니다.
 
-- **검토만**은 CLI를 `--permission-mode dontAsk`, `--disallowedTools Edit Write MultiEdit NotebookEdit`, 덧붙인
-  읽기 전용 지시로 띄우고 메시지마다 꼬리표를 붙입니다. 거부 목록은 띄울 때만 들어가므로, 이 방식으로 바꾸거나 풀면 쉬는 프로세스를
-  다시 띄웁니다.
-- **안전 확인 자동 허용**(「모두 허용」 세션만, 설정 `auto_allow_bypass` 기본 켬). 권한을 우회해도 CLI는 몇 가지 명령을 안전
-  확인으로 따로 묻습니다(`decision_reason_type: safetyCheck` — `bash -c '…'` 속 `rm`, `rm $(…)`·변수 대상, `.git` 쓰기 등,
-  허용 규칙으로는 끌 수 없음). Bridge(`runner._auto_allow`)가 이런 도구 권한 요청에 모두 대신 「허용」으로 답합니다. 질문
-  (AskUserQuestion)과 계획 승인은 그대로 묻고, `rm` 대상이 `/`·`~`·`$HOME`·`/Users[/이름]`·`/Volumes/디스크`·시스템 폴더(또는 그
-  바로 아래 전체 `/*`)를 글자 그대로 가리킬 때만(`saferm.catastrophic`) 카드로 묻습니다. 자동 허용은 `logs/audit.log`와 대화 화면
-  한 줄로 남습니다.
-- **안전한 rm 자동 허용**(위 설정을 껐을 때만, `auto_safe_rm`). `server/saferm.py`가 모든 `rm` 대상이
-  `/tmp`나 프로젝트 폴더 안의 고정 경로임을 확인하면 Bridge가 그 요청에만 대신 답합니다 — 변수·`$( )`·`~`·`..`·중괄호·맨 위
-  전체 지우기·`.git`·폴더 밖을 가리키는 링크는 통과하지 못하고, 알 수 없는 `cd`·`source`·`eval`이 있는 명령은 절대 경로 대상만
-  통과합니다. 확인하지 못한 것은 지금처럼 카드로 묻고 까닭을 함께 보여 줍니다. 자동 허용은 `logs/audit.log`와 대화 화면 한 줄로
-  남습니다. 설정에서 끌 수 있습니다.
+- **검토만**: `--permission-mode dontAsk` + `--disallowedTools Edit Write MultiEdit NotebookEdit` + 읽기 전용 지시. 거부 목록은 띄울 때만 들어가므로 바꾸면 쉬는 프로세스를 다시 띄웁니다.
+- **안전 확인 자동 허용**(`auto_allow_bypass`, 「모두 허용」 세션만): CLI가 `safetyCheck`로 따로 묻는 도구 요청(`bash -c` 속 `rm`, `.git` 쓰기 등)에 `runner._auto_allow`가 대신 「허용」합니다. 질문 · 계획 승인은 그대로 묻고, `rm` 대상이 `/` · `~` · `/Users` · `/Volumes/디스크` · 시스템 폴더일 때만(`saferm.catastrophic`) 카드로 묻습니다.
+- **안전한 rm 자동 허용**(`auto_safe_rm`, 위를 껐을 때만): `server/saferm.py`가 모든 대상이 `/tmp`나 프로젝트 안 고정 경로임을 확인하면 대신 답합니다. 변수 · `$( )` · `~` · `..` · `.git` · 폴더 밖 링크는 통과하지 못합니다.
+- 자동 허용은 모두 `logs/audit.log`와 대화 화면 한 줄로 남습니다.
 
-## 예약 지시 — 한도 초기화 뒤 이어 하기
+## 예약 지시 (`server/sched.py`)
 
-대화 안의 모델은 스스로 깨어날 수 없어서, 한도에 걸린 세션에 「초기화되면 이어서 해 줘」라고 적어 두어도 다시 시작되지 않습니다.
-그래서 Bridge 서버(`server/sched.py`)가 시계를 대신 봅니다. 예약은 `schedule.json`에 남아 서버가 다시 떠도 이어집니다.
+- 예약은 `schedule.json`에 남아 서버가 다시 떠도 이어집니다. 때: 「한도 초기화 뒤」(Claude만) 또는 「정한 시각」.
+- **자동 이어 하기**(`auto_resume`): 턴이 한도로 끝나면(`rate_limit_event`의 `rejected` + 오류 종료, 또는 「You've hit your limit …」 응답) 예약을 만듭니다. 이미 기다리는 예약이 있으면 만들지 않고, 연속 4번 다시 막히면 멈춥니다.
+- **초기화 감지**: 예상 시각(`resetsAt`) + 45초 뒤 Haiku에 한 단어를 보내(`runner.probe_rate`) 확인합니다. 다른 세션이 먼저 「허용」을 받았으면 건너뜁니다. 아직 막혔으면 새 시각까지, 확인 실패면 2 · 5 · 10 · 15분 간격.
+- **보내기**: 화면의 보내기와 같은 길(`app.deliver`). 세션이 바쁘면 끝난 뒤, 여럿이면 3초 간격. 앱 푸시 + `audit.log`의 `sched` 줄.
 
-- **언제**: 「한도가 초기화되면」(Claude 세션만) 또는 「정한 시각에」. 세션 메뉴 「예약 지시」나 머리줄의 시계 칩에서 만들고·고치고·
-  취소하고·지금 보냅니다. 전체 목록은 아래 상태 줄의 Claude 한도 칸을 누르면 보입니다.
-- **자동 이어 하기**(설정 `auto_resume`, 기본 켬): Claude 세션의 턴이 한도 때문에 끝나면 — CLI가 `rate_limit_event`로 `rejected`를
-  알리고 턴이 오류로 끝났거나, 「You've hit your limit …」 같은 한도 오류 응답이 왔을 때 — 그 세션에 「초기화 뒤 이어서 진행」
-  예약을 저절로 만듭니다. 이미 기다리는 예약이 있으면 더 만들지 않고, 이어 하기를 보내자마자 또 한도에 걸리는 일이 4번 이어지면 멈춥니다.
-- **초기화 감지**: 예상 시각 = 한도에 걸릴 때 알려 준 `resetsAt` → 지금 막힌 창(5시간·7일)의 `resetsAt` → 5시간 창. 그 시각 + 45초가
-  지나면 Haiku에 한 단어를 보내(`runner.probe_rate`) 실제로 답이 오는지 봅니다. 다른 세션의 응답이 그 뒤에 「허용」을 알려 왔으면
-  확인을 건너뜁니다. 아직 막혀 있으면 새 초기화 시각까지, 확인이 실패하면 2·5·10·15분 간격으로 다시 봅니다.
-- **보내기**: 화면의 「보내기」와 같은 길(`app.deliver` — 보관 꺼내기, @세션 참조, 검토만 꼬리표, 심층·울트라). 세션이 작업 중이거나
-  권한·질문 응답을 기다리면 끝난 뒤 보내고, 여러 세션이 한꺼번에 깨어나면 3초씩 띄웁니다. 보내면 앱 푸시로 알리고 `logs/audit.log`에
-  `sched` 줄을 남깁니다.
+## 곁 대화 · 심층 · 울트라
 
-## 곁 대화, 심층, 울트라
+셋 다 `claude -p --resume <세션> --fork-session --no-session-persistence` + 읽기 전용 도구. 대화 전체를 보고 캐시를 함께 쓰며 기록을 남기지 않습니다.
 
-셋 다 같은 방법을 씁니다. `claude -p --resume <세션> --fork-session --no-session-persistence`에 읽기 전용 도구만.
-갈래는 대화 전체를 보고, 프롬프트 캐시를 함께 쓰며, 아무것도 남기지 않습니다.
+- **곁 대화**: 본 턴이 도는 동안 질문에 답합니다.
+- **울트라**: 관점이 다른 갈래 세 개의 초안을 사용자 메시지 뒤에 붙여 본 세션이 비교하게 합니다.
+- **심층**: 턴이 끝나면 자동 검토 메시지를 한 번 보냅니다.
 
-- **곁 대화**는 본 턴이 도는 동안 질문에 답합니다.
-- **울트라**(로컬 모델)는 관점이 다른 갈래 세 개를 먼저 돌리고, 그 초안을 사용자 메시지 뒤에 붙여 본 세션이 비교한 뒤 실행하게 합니다.
-- **심층**(로컬 모델)은 턴이 끝나면 자동 검토 메시지를 한 번 보냅니다.
+## 자동 정리 모델 (`llmstate.py` · `llmroute.py`)
 
-## 업무 지도
+- **`llmstate`**: `BRIDGE_LOCAL_LLMS`의 모델마다 `/models`(또는 `BRIDGE_LOCAL_LLM_HEALTH`)를 봅니다. 목록에 그 이름이 없으면 꺼진 것. 하나라도 꺼져 있으면 10초, 모두 살아 있으면 20초마다, 호출이 실패하면 곧바로 다시 봅니다. 바뀌면 화면에 `{"t": "llm"}`을 알립니다.
+- **`llmroute`**: 기능(`titles` · `tasks` · `digest` · `sumup` · `qsum` · `persona` · `decide` · `kofix`)마다 `active` · `model:<id>` · `claude` · `off`. 설정 `llm_routes`에 두고, 비면 `*`, 그것도 비면 `BRIDGE_HELPER`를 따릅니다. `kofix`는 Claude를 고를 수 없습니다.
+- 정한 모델이 꺼져 있으면 그 기능은 부르지 않고 쉬었다가 돌아오면 이어 갑니다.
 
-`server/tasks.py`가 보드를 가집니다. 나무 구조의 노드, 형제 사이의 연결선, 잎에서 올려 계산하는 상태, 모든 변경을 되돌릴 수 있게
-하는 조작 기록. 화면·텍스트 칸·프롬프트 칸·`tb`·자동화 어느 쪽에서 고치든 같은 조작(`add`·`update`·`log`·`link`·`edge`·
-`move`·`remove`)의 묶음입니다.
+## 업무 지도 (`tasks.py` · `tasksync.py`)
 
-`server/tasksync.py`는 자동화를 작업 스레드 하나로 차례로 돌립니다. 코딩 세션과 함께 쓰는 로컬 모델에 겹쳐 보내지 않기 위해서입니다.
-새 대화 자리 정하기, 턴 끝 동기화(45초 모아서, 노드마다 간격 제한), 그래프 짜기, 프롬프트 칸 지시 옮기기. 모델의 답은 사본에 조작
-하나씩 먼저 적용해 보고, 틀린 조작은 묶음 전체를 실패시키지 않고 뺍니다.
+- 보드: 나무 구조의 노드 · 형제 사이 연결선 · 잎에서 올리는 상태 · 되돌릴 수 있는 조작 기록.
+- 화면 · 텍스트 칸 · 프롬프트 칸 · `tb` · 자동화 모두 같은 조작(`add` · `update` · `log` · `link` · `edge` · `move` · `remove`)의 묶음입니다.
+- 자동화는 작업 스레드 하나로 차례로 돕니다(로컬 모델에 겹쳐 보내지 않도록). 턴 끝 동기화는 45초 모아서, 노드마다 간격 제한.
+- 모델의 답은 사본에 하나씩 적용해 보고, 틀린 조작만 뺍니다.
 
-## 오늘의 진행 현황
+## 한눈에 (`digest.py`)
 
-`server/digest.py`. 읽는 양을 줄이는 것이 핵심입니다.
+- **`digest/index.json`**: 파일마다 위치 · 시각만 기억하고 늘어난 부분만 읽습니다. 「새 글이 있나」를 모델 없이 압니다.
+- **`digest/sessions/<id>.json`**: 정리한 상태 + 「여기까지 읽음」. 다시 돌릴 때는 지난 상태 + 새 대화만 넘깁니다. 끝낸 일은 새 것만 받아 쌓습니다.
+- **`digest/overall.json`**: 세션 상태만 모아 우선순위. 입력 지문이 같으면 다시 안 부릅니다.
+- **Claude로 분석**: Messages API(표준 라이브러리 HTTP · 구조화 출력 · 캐시)를 먼저, 실패하면 `claude -p --tools "" --setting-sources ""`로. 크레딧 · 인증 실패는 30분 기억합니다(크레딧 부족은 400 `invalid_request_error`로 옴). 화면을 열 때의 자동 갱신은 로컬 모델만.
 
-- **대화 파일 목록**(`digest/index.json`): 파일마다 사람 글이 시작하는 위치·시각, 마지막 글 시각과 끝 위치만 기억하고, 파일이
-  늘어나면 늘어난 부분만 읽습니다. 그래서 「이 범위에 움직였나」「분석 뒤에 새 글이 있나」를 모델 없이 바로 압니다.
-- **세션 상태**(`digest/sessions/<id>.json`): 모델이 정리한 상태(주제·목표·상태·지금·결정할 것·남은 일·문제)와 「여기까지 읽음」
-  위치. 다시 돌릴 때는 「지금까지의 상태 + 그 뒤 새로 오간 대화」만 넘겨 상태를 고칩니다. 끝낸 일은 새로 끝난 것만 받아 시각을
-  붙여 쌓습니다(모델이 같은 일을 다르게 적어 겹치는 것을 막음). 처음 보는 세션은 범위 안의 대화 + 그 앞의 짧은 맥락(앞선 질의 목록,
-  범위 직전 답의 끝, 흐름 요약이 있으면 그 요약)만 넘깁니다. 범위를 넓혀 아직 안 읽은 앞부분이 생기면 그 세션은 처음부터.
-- **전체 정리**(`digest/overall.json`): 세션 상태만 모아 우선순위를 매깁니다. 입력 지문이 같으면 다시 부르지 않습니다.
-- 모델: `auto`는 로컬 모델(`/v1/models`가 4초 안에 답하는지 먼저 봄), 안 되면 Claude. Claude는 Messages API를 표준 라이브러리
-  HTTP로 먼저 부른다(인증 = `BRIDGE_ANTHROPIC_KEY` 키 파일, 없으면 `ant auth print-credentials --access-token`; 구조화 출력
-  JSON 스키마·시스템 글 캐시·`fallbacks: "default"`). 실패하면 그 실행의 나머지는 `claude -p --tools "" --setting-sources ""
-  --no-session-persistence`(구독, 입력이 약 600토큰으로 시작)로 넘기고 까닭을 남긴다. 크레딧 부족·인증·권한 같은 실패는
-  30분 동안 기억해 API를 다시 부르지 않고, 과부하·연결 실패는 그 실행만 넘긴다. 크레딧 부족은 402가 아니라
-  400 `invalid_request_error`로 온다. 화면을 열 때의 자동 갱신은 `qwen`(로컬 모델만)이라 Claude 비용이 몰래
-  나가지 않습니다. 세션 분석은 4개씩 동시에.
-- 실시간 표시(권한·질문 카드, 작업 중, 멈춤)는 화면에 보낼 때 실행 중인 세션에서 바로 붙입니다.
+## 업무 페르소나 (`persona.py`)
 
+로컬 모델만, 세 단계입니다.
 
-## 업무 페르소나
+1. **수치 추출(모델 없음)**: 내 글의 시각 · 길이 · 생김새, 답까지 걸린 시간, 질문 카드의 선택, 중단 · 거절. 자동 알림과 `sdk-*` 대화는 뺍니다. 대화 파일은 약 30일 뒤 지워지므로 뽑은 것을 따로 남깁니다.
+2. **세션별 관찰**: 글마다 행위 · 결정 · 교정 · 상시 규칙 · 성향 점수(−2~+2). 새 글만 넘깁니다.
+3. **묶기**: 새 관찰을 70개씩 원칙에 묶고, 30개를 넘으면 합칩니다. 근거 수 · 기간은 코드가 셉니다. 마지막에 초상 · 사고 흐름 · 자동화 후보를 만듭니다.
 
-`server/persona.py`, 자료 `persona/{sessions/<id>.json, model.json}`. 추론은 로컬 모델만(Claude로 넘어가지 않음), 세 단계입니다.
+## 프로젝트 창 (`projinfo.py`)
 
-- **수치 추출(모델 없음):** 대화 파일의 늘어난 부분에서 내 글의 위치·시각·길이·생김새(물음·인용·첨부·목록…), 도우미가 멈춘 뒤
-  다음 글까지의 시간, 질문 카드(`AskUserQuestion`)의 선택지·추천 표시·고른 것·답하기까지의 시간, 중단·도구 거절을 뽑습니다.
-  도우미 줄은 통째로 읽지 않고 시각·모델만 봅니다. 자동 알림(`<task-notification>` 등)과 프로그램이 띄운 대화(`sdk-*`,
-  Bridge 세션 제외)는 빼고, 이어 받은 세션에 복사된 앞 글은 (시각, 길이)가 같으면 먼저 생긴 세션 것으로 칩니다.
-  대화 파일은 약 30일 뒤 지워지므로 뽑은 것은 세션 기록에 남깁니다.
-- **세션별 관찰:** 내 글마다 번호를 붙이고 직전 도우미 답의 끝·그 사이 질문 카드를 곁들여 넘깁니다. 받는 것은 글마다의 행위,
-  결정(상황·고른 것·버린 것·까닭·판단 기준), 교정(도우미가 한 것·바란 것·종류·규칙), 직접 말한 상시 규칙, 성향 8축 점수(−2~+2,
-  근거 없으면 비움), 질의 방식 관찰, 세션 요약. 세션마다 「여기까지 읽음」을 두어 새 글만 넘기고 앞부분은 요약으로 줍니다.
-- **묶기:** 아직 묶지 않은 관찰만 70개씩 「지금까지의 원칙 + 새 관찰」로 넘겨 어느 원칙의 근거인지 받습니다(새 원칙·문장 고침
-  포함). 원칙이 30개를 넘으면 겹치는 것을 합칩니다. 근거 수·세션 수·기간은 모델이 아니라 코드가 셉니다. 마지막으로
-  수치·성향·원칙·사례·주마다의 요약을 모아 초상·사고 흐름·자동화 후보를 만듭니다(입력 지문이 같으면 건너뜀).
-- 화면의 통계(`stats`)는 볼 때마다 세션 기록에서 다시 셉니다. 분석은 「분석」 단추로만 돌고 세션은 6개씩 동시에 읽습니다.
+- 사람이 적는 칸(`group` · `todos` · `roadmap` · `plan_docs` · `links`)은 프로젝트에 저장됩니다(`POST /api/projects/<id>`).
+- 저절로 찾는 것은 `GET /api/projects/<id>/info`가 모읍니다: 업무 지도의 열린 일 · 기획 문서 후보(뿌리와 `docs/` · `plan/` 등) · 대화에서 `Write`로 쓴 파일 · 대화에 나온 공개 주소 · 이 폴더의 파일 링크.
+- 대화 기록은 파일마다 읽은 위치를 기억해 늘어난 부분만 읽습니다.
 
-## MCP 서버
+## MCP 서버 (`mcpman.py`)
 
-설정의 원본은 Claude Code의 것이고(`~/.claude.json` 사용자·로컬 범위, `<프로젝트>/.mcp.json`), 세션은 `--strict-mcp-config` 없이 떠서
-그것을 그대로 물려받습니다. `mcpman.py`는 파일을 직접 읽되 고치기는 `claude mcp add-json <이름> -`(설정은 stdin) · `claude mcp remove`에
-맡깁니다 — 실행 중인 세션들도 같은 파일을 쓰기 때문입니다. CLI는 세션 안 표시(`CLAUDE*`)가 있으면 stdin 읽기를 거절하므로 그것을 뺀
-로그인 환경으로 부릅니다. 고칠 때 화면이 가린 값 표시(`__bridge_keep__`)를 보내면 원래 값을 되살리고, 실패하면 원래 설정을 다시 넣습니다.
-연결 시험은 서버가 직접 붙습니다 — Streamable HTTP(JSON·SSE 답, `Mcp-Session-Id`·`MCP-Protocol-Version` 이어 보냄)와 stdio(잡글 건너뜀,
-시간 한도, stderr 끝을 오류에 붙임), `${VAR}`·`${VAR:-기본}`은 세션과 같은 환경에서 풉니다. 바꾼 시각을 기억해 그보다 먼저 뜬
-Claude Code를 「다시 시작 필요」로 표시하고, 적용하면 쉬는 것은 내리고 일하는 것은 턴 뒤에 내립니다(`relaunch`).
+- 원본은 Claude Code 설정(`~/.claude.json` · `.mcp.json`). 세션은 `--strict-mcp-config` 없이 떠서 그대로 물려받습니다.
+- 읽기는 파일을 직접, 고치기는 `claude mcp add-json <이름> -`(stdin) · `claude mcp remove`로. CLI는 `CLAUDE*` 환경이 있으면 stdin을 거절하므로 뺀 환경으로 부릅니다.
+- 가린 값 표시(`__bridge_keep__`)가 오면 원래 값을 되살리고, 실패하면 원래 설정을 다시 넣습니다.
+- 연결 시험은 서버가 직접: Streamable HTTP(JSON · SSE, `Mcp-Session-Id`)와 stdio. `${VAR}` · `${VAR:-기본}`은 세션과 같은 환경에서 풉니다.
+- 바꾼 시각보다 먼저 뜬 세션은 「다시 시작 필요」로 표시하고, 적용하면 쉬는 것은 바로, 일하는 것은 턴 뒤에 내립니다.
 
-## 목록 정리, 대화 참조, HTML 미리 보기
+## 목록 정리 · 대화 참조 · 미리 보기
 
-- **제목 자동 짓기**(`server/tidy.py`): 세션 칸 `title_by`가 `auto`인 대화만 로컬 모델이 다시 짓는다 — 첫 턴 뒤 한 번, 그 뒤로는
-  4턴이 더 쌓이고 15분이 지났을 때. 화면에서 이름을 바꾸면 `user`가 되어 건드리지 않는다. 모델이 꺼져 있으면 10분 쉰다.
-- **자동 보관**: `auto_archive_days` 넘게 열지도(`seen`) 쓰지도(`updated`) 않은 대화에 `archived`만 세운다. 대화 기록 파일은
-  옮기지 않는다(다른 디스크로 옮기는 보관은 세션 메뉴의 별개 동작). 고정·작업 중·켜진·확인 안 한 대화는 뺀다. 찾기나 ⌘K로 열거나
-  메시지를 보내면 활성 목록으로 돌아오고, 「보관」 칸에서 그냥 열면 읽기만 한다.
-- **다른 대화 참조**(`server/sessref.py`): 입력창의 `@세션(제목 · id 앞 8자)` · `@세션전체(…)` 표시를 보낼 때 풀어, 요약(없으면 첫
-  요청과 끝부분 발췌) 또는 글 전체(8만 자까지)와 대화 기록 파일 경로를 `<bridge-session-refs>` 묶음으로 글 뒤에 붙인다. 화면은
-  묶음을 떼고 딱지로 보여 주며, 요약·제목·진행 현황이 기록을 읽을 때도 뺀다.
-- **HTML 미리 보기**(`server/preview.py`): 화면이 폴더의 열쇠를 받아 `/p/<열쇠>/<경로>`를 iframe이나 새 탭으로 연다. 이 주소는
-  로그인 쿠키 대신 열쇠가 권한이고(추측 불가, 그 폴더 읽기만, 6시간, 서버가 다시 뜨면 사라짐), 응답에 `sandbox`(allow-same-origin
-  없음)를 붙여 페이지의 스크립트가 Bridge 쿠키·API에 닿지 못하게 한다. 점으로 시작하는 파일은 내주지 않는다.
+- **제목 자동**(`tidy.py`): `title_by`가 `auto`인 대화만. 첫 턴 뒤 한 번, 그 뒤 4턴 + 15분마다. 이름을 바꾸면 `user`가 되어 건드리지 않습니다.
+- **자동 보관**: `auto_archive_days` 넘게 안 본 대화에 `archived`만 세웁니다(파일은 그대로). 고정 · 작업 중 · 확인 안 한 대화는 뺍니다.
+- **대화 참조**(`sessref.py`): `@세션(…)` · `@세션전체(…)`를 보낼 때 요약 또는 전체(8만 자까지)를 `<bridge-session-refs>` 묶음으로 붙입니다.
+- **HTML 미리 보기**(`preview.py`): `/p/<열쇠>/<경로>`. 열쇠가 권한(추측 불가 · 그 폴더 읽기만 · 6시간 · 메모리에만)이고 `sandbox`(allow-same-origin 없음)를 붙여 Bridge 쿠키 · API에 닿지 못하게 합니다.
 
-## 원격 작업: 개발 서버 중계, 파일 링크, 앱 푸시, 질의 요약, 5시간 사용처
+## 원격 작업
 
-- **개발 서버 중계**(`server/relay.py`): `/api/relay-token?port=N`이 열쇠를 주고 `/l/<열쇠>/<경로>`를 `127.0.0.1:N`으로 넘긴다(모든
-  방식, 길이 없는 응답은 chunked로 다시 싸고, 웹소켓은 연결째 잇는다). 열쇠가 권한이다(추측 불가, 6시간, 쓸 때마다 늘어남, 메모리에만).
-  페이지가 절대 경로(`/src/main.ts`)를 부르면 Bridge 주소로 오므로, 중계 응답에 `Referrer-Policy: same-origin`을 붙여 그 요청의
-  Referer(`/l/<열쇠>/…`)로 알아본다 — Bridge 화면은 Referer를 보내지 않으므로(no-referrer) 겹치지 않는다. Referer에 열쇠가 없으면
-  (절대 경로로 받은 CSS가 부른 글꼴 등) 중계 쿠키 `bridge_relay`로, 문서 이동이면 `/l/<열쇠>/…`로 돌려보낸다. 위쪽의 localhost
-  `Location`을 고쳐 쓰고, `bridge`로 시작하는 쿠키는 양쪽 다 넘기지 않으며, `X-Frame-Options`는 뗀다. **같은 출처로 돈다**(sandbox면
-  Referer가 안 붙고 앱의 쿠키·저장소도 막힌다) — 그 페이지의 스크립트는 로그인된 브라우저에서 Bridge API를 부를 수 있으므로 자기
-  개발 서버만 연다. 열린 포트 목록은 `lsof`(127.0.0.1·모든 주소에서 듣는 1024 이상, 시스템 프로세스 제외).
-- **파일 하나 링크**(`server/preview.py` `grant_file`): `/p/<열쇠>/<파일 이름>`(`?dl=1` 내려받기). 같은 폴더의 다른 파일은 안 열리고,
-  고른 기간(1시간·6시간·하루·7일) 동안 `DATA/filelinks.json`(600)에 남아 서버를 다시 띄워도 유지된다. HTML은 미리 보기처럼 sandbox.
-- **프로젝트 밖 파일**: 파일 API의 `project=fs`는 뿌리 `/`(Mac 전체 — 로그인한 사람은 터미널도 여는 같은 권한). 이 뿌리에서 HTML
-  미리 보기 열쇠는 그 파일의 폴더로만 준다.
-- **폴더 zip · 올리기**: `GET /api/files/zip`(기본은 `files.SKIP_DIRS` 제외, 5만 개·4GB 상한, `DATA/tmp`에 만들어 보내고 지움),
-  `POST /api/files/put?path=&name=`(본문을 흘려 받아 `.bridge-part` → 바꿔 넣기, `name`에 하위 폴더 가능, 있으면 409 →
-  `overwrite=1`).
-- **앱 푸시**(`server/push.py`, `web/sw.js`): 표준 Web Push. VAPID ES256 서명은 표준 라이브러리로 직접 한다(P-256). **본문 없는
-  푸시**로 기기를 깨우기만 하고, 서비스 워커가 `/api/push/pull?ep=<구독 주소>`로 알림 내용을 가져간다 — 대화 제목이 푸시 서버를
-  거치지 않고 본문 암호화도 필요 없다. 세션 사건(`done`·`ask`·`error`)마다 보내되, 화면을 보고 있는 탭이 있으면(핑 `v=1`, 40초)
-  건너뛴다. 404·410이 오면 구독을 지운다. 열쇠·구독은 `DATA/push/`(600).
-- **결정 도우미**(`server/decide.py`, `web/js/decide.js`): 마지막 답(마지막 사용자 요청 뒤, 마지막 도구 호출 뒤의 글)을 자동 정리 모델이
-  요지 · 고려할 점 · 직접 할 일 · 객관식 질문으로 바꿔 별도 창에 보인다. 이 요약은 대화에 넣지 않고 `DATA/decide.json`에만
-  답의 지문으로 300개까지 둔다. 사용자가 고른 것으로 만든 글만 보통 메시지로 세션에 보낸다. 머리말 단추나 `/decide`.
-- **질의 요약**(`server/qsum.py`): 긴 질의를 로컬 모델이 제목 + 요점 1~6개로 줄인다. 원문 지문으로 `DATA/qsum.json`에 2,000개까지.
-- **5시간 사용처**(`server/window.py`): 창 = `five_hour.resetsAt − 5시간`부터. 그 사이에 바뀐 대화 기록(본 대화 + 서브에이전트)에서
-  창 시작 위치를 이분 탐색으로 찾아 그 뒤만 읽고, 파일마다 읽은 위치를 기억한다. 무게 = (입력 + 캐시 쓰기×1.25 + 캐시 읽기×0.1 +
-  출력×5) × 모델 계수(Haiku 0.2 · Sonnet 0.6), Claude가 아닌 모델은 뺀다 — 순위·비중을 보는 어림값이다. 2분마다 미리 센다.
+- **개발 서버 중계**(`relay.py`): `/l/<열쇠>/<경로>` → `127.0.0.1:N`(모든 방식 · chunked · 웹소켓). 열쇠는 6시간 · 쓸 때마다 늘어남 · 메모리에만. 절대 경로 요청은 `Referer` → 중계 쿠키 `bridge_relay` 순으로 알아봅니다. **같은 출처로 돌므로** 자기 개발 서버만 여세요.
+- **파일 링크**(`preview.grant_file`): `/p/<열쇠>/<파일>`(`?dl=1` 내려받기). 고른 기간 동안 `filelinks.json`(600)에 남습니다.
+- **Mac 전체**: 파일 API `project=fs`는 뿌리 `/`(터미널과 같은 권한).
+- **zip · 올리기**: `GET /api/files/zip`(5만 개 · 4GB 상한), `POST /api/files/put`(흘려 받아 바꿔 넣기, 있으면 409 → `overwrite=1`).
+- **앱 푸시**(`push.py` · `web/sw.js`): 표준 Web Push, VAPID ES256 서명을 표준 라이브러리로. **본문 없는 푸시**로 깨우기만 하고 서비스 워커가 `/api/push/pull`로 내용을 가져갑니다(제목이 푸시 서버를 거치지 않음). 보고 있는 탭이 있으면 건너뜁니다.
+- **결정 도우미**(`decide.py`): 마지막 답 → 요지 · 고려할 점 · 객관식. `decide.json`에 300개까지, 대화에는 넣지 않습니다.
+- **질의 요약**(`qsum.py`): 제목 + 요점 1~6개, `qsum.json`에 2,000개까지.
+- **5시간 사용처**(`window.py`): 창 시작 위치를 이분 탐색으로 찾아 그 뒤만 읽습니다. 무게 = (입력 + 캐시 쓰기×1.25 + 캐시 읽기×0.1 + 출력×5) × 모델 계수 — 순위용 어림값.
 
 ## 화면 언어
 
-- **브라우저.** 한국어가 원문입니다. `web/js/i18n.js`의 `t(ko, …인자)`는 영어 사전에서 한국어 원문을 찾고(`{0}` 자리 표시),
-  `tn(n, ko, 단수, 복수)`는 복수형, `L(ko, en)`은 자리마다 영어가 달라지는 짧은 낱말에 씁니다. 사전은 모듈마다
-  `web/js/lang/en/<모듈>.js`에 있고 `lang/en/index.js`가 합칩니다. 언어는 `<html data-lang>`에서 읽는데, 서버가 설정 `lang`을 보고
-  채워 넣습니다. 언어를 바꾸면 화면을 다시 불러옵니다.
-- **서버.** `server/i18n.py`의 `tr()`가 오류·알림 글을 `server/i18n_en.py`로 옮깁니다(`{}`는 아무 조각, 조각 안 한국어도 다시 옮김,
-  결과는 기억). JSON의 `error` 칸, SSE 사건 글, 세션 활동·종료 까닭, GPU 판정, 페르소나 차트 라벨에 씁니다. 화면이 비교해야 하는
-  값은 글 대신 언어와 무관한 `why` 표식을 함께 보냅니다.
-- **로컬 모델.** 영어 모드에서는 모든 로컬 모델 호출의 시스템 글과 질문 끝에 언어 규칙을 붙여 제목·요약·업무 지도 변경·진행 현황이
-  영어로 옵니다. 지시문 자체는 한국어 그대로입니다.
-- `tools/i18n_check.mjs`가 감싸지 않은 한국어 글, 사전에 없는 열쇠, 자리 표시 불일치, 영어 값에 남은 한글을 잡습니다. 한국어로 남겨야
-  하는 줄(모델에 보내는 글, 서버 글을 읽는 패턴)에는 `// i18n-ok`를 답니다.
+- **브라우저**: 한국어가 원문. `t(ko, …)` · `tn(n, ko, 단수, 복수)` · `L(ko, en)`. 사전은 `web/js/lang/en/<모듈>.js`. 언어는 `<html data-lang>`(서버가 채움).
+- **서버**: `server/i18n.py`의 `tr()`가 `i18n_en.py`로 옮깁니다. 화면이 비교해야 하는 값은 언어와 무관한 `why` 표식을 함께 보냅니다.
+- **로컬 모델**: 영어 모드에서는 모든 호출 끝에 언어 규칙을 붙입니다.
+- `tools/i18n_check.mjs`가 감싸지 않은 한국어 · 빠진 사전 열쇠 · 자리 표시 불일치를 잡습니다. 예외 줄에는 `// i18n-ok`.
 
 ## GPU 판
 
-브라우저는 어디에나 있을 수 있으므로, 서버가 GPU 서버의 API 두 개를 대신 부르고(2초 캐시) 한 줄 판정과 함께 하나로 합칩니다.
-사용률은 10초마다 재서 1시간 분량을 시간 띠용으로 들고 있습니다. 승인과 취소는 작업 줄 API로 넘깁니다.
-[gpu-api.ko.md](gpu-api.ko.md) 참고.
+서버가 GPU 서버의 API 두 개를 대신 부르고(2초 캐시) 한 줄 판정과 합칩니다. 사용률은 10초마다 재서 1시간 분량을 듭니다. 승인 · 취소는 작업 줄 API로 넘깁니다. → [GPU 서버 API](gpu-api.ko.md)
 
 ## 소스 지도
 
 ```
 server/
-  app.py         HTTP 경로, SSE 허브, 화면 파일, 로그인 검사
-  runner.py      세션 수명, CLI 프로토콜, 권한 흐름, 모델 목록, 스스로 다시 뜨기
-  holder.py      tmux 안에서 CLI 프로세스 하나를 살려 둠(혼자 도는 파일, 표준 라이브러리만)
-  transcript.py  Claude Code 대화 기록 읽기            usage.py   토큰 집계
-  store.py       state.json(프로젝트·세션·설정)        auth.py    비밀번호·토큰·1회용 링크
-  files.py  term.py  links.py  archive.py               파일/git, pty 터미널, URL 목록, 보관
-  btw.py  deep.py  sumup.py  kofix.py                   곁 대화, 심층/울트라, 흐름 요약, 한국어 정제
-  digest.py                                             오늘의 진행 현황(세션별 상태·결정·남은 일)
-  persona.py                                            업무 페르소나(수치 추출·세션별 관찰·원칙·초상)
-  saferm.py                                             CLI가 묻는 rm을 대신 허용해도 되는지 판별
-  tidy.py  sessref.py  preview.py                       제목 자동·자동 보관, 다른 대화 참조, HTML 미리 보기·파일 링크
-  sched.py                                              예약 지시(한도 초기화 감지 → 세션에 메시지)
-  relay.py  push.py  qsum.py  window.py                 개발 서버 중계, 앱 푸시, 질의 요약, 5시간 창 사용처
-  decide.py                                             결정 도우미(마지막 답 → 객관식)
-  mcpman.py                                             MCP 서버: Claude Code 설정 읽기, CLI로 고치기, 연결 시험
-  tasks.py  tasksync.py  taskapi.py  taskconv.py        업무 지도 보드, 자동화, API, 대화 읽기
-  gpu2.py  qwenuse.py                                   GPU 서버 클라이언트, 로컬 모델 하루 사용량
-  i18n.py  i18n_en.py                                   화면 언어, 서버 글 영어 사전
-  config.py                                             설정
-web/             index.html, js/(ES 모듈), css/, vendor/(xterm, marked, highlight.js, DOMPurify)
-bin/             bridge(관리 명령), tb(업무 지도 명령줄)
-tools/           mock_gpu.py(`--lang en`이면 작업 글이 영어), i18n_check.mjs
-tests/           서버를 따로 띄워 도는 전 구간 시험
+  app.py         HTTP 경로 · SSE 허브 · 화면 파일 · 로그인 검사
+  runner.py      세션 수명 · CLI 프로토콜 · 권한 흐름 · 모델 목록 · 스스로 다시 뜨기
+  holder.py      tmux 안에서 CLI 하나를 살려 둠(혼자 도는 파일)
+  engines.py  codexshim.py                엔진 · 모델 · effort 목록, Codex 연결기
+  transcript.py  usage.py  window.py      대화 기록 읽기, 토큰 집계, 5시간 창 사용처
+  store.py  auth.py  config.py  setup.py  state.json, 로그인, 설정, 환경 설정
+  files.py  term.py  links.py  archive.py 파일/git, 터미널, URL 목록, 보관
+  btw.py  deep.py  sumup.py  kofix.py     곁 대화, 심층/울트라, 흐름 요약, 한국어 정제
+  digest.py  persona.py                   한눈에, 업무 페르소나
+  sched.py                                예약 지시
+  saferm.py                               rm 자동 허용 판정
+  llmstate.py  llmroute.py                로컬 모델 감시, 기능별 모델 고르기
+  projinfo.py                             프로젝트 창
+  tidy.py  sessref.py  preview.py         제목 · 보관, 대화 참조, 미리 보기 · 파일 링크
+  relay.py  push.py  qsum.py  decide.py   개발 서버 중계, 앱 푸시, 질의 요약, 결정 도우미
+  mcpman.py                               MCP 서버
+  tasks.py  tasksync.py  taskapi.py  taskconv.py   업무 지도
+  gpu2.py  qwenuse.py  codexuse.py       GPU 서버 클라이언트, 로컬 모델 · Codex 사용량
+  i18n.py  i18n_en.py                     화면 언어
+web/             index.html · js/(ES 모듈) · css/ · vendor/(xterm, marked, highlight.js, DOMPurify)
+bin/             bridge(관리 명령) · tb(업무 지도 명령줄)
+tools/           mock_gpu.py · i18n_check.mjs
+tests/           서버를 따로 띄워 도는 시험
 ```

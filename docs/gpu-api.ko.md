@@ -2,25 +2,25 @@
 
 [English](gpu-api.md) · **한국어**
 
-Bridge가 GPU를 직접 관리하지는 않습니다. GPU 장비의 작은 JSON API 두 개를 읽어 판을 그립니다.
+Bridge는 GPU를 직접 관리하지 않습니다. GPU 장비의 작은 JSON API 두 개를 읽어 GPU 판을 그립니다.
 
-> API를 만들지 않아도 됩니다. **환경 설정 › GPU 상태**에서 「SSH로 nvidia-smi 읽기」를 고르면 장비에 아무것도 깔지 않고 사용률·VRAM·전력·
-> GPU를 쓰는 프로세스를 볼 수 있습니다. 이 문서의 API는 작업 줄(실행·대기·승인)과 더 자세한 정보까지 보이고 싶을 때 씁니다.
+> **API 없이도 됩니다.** 환경 설정 › GPU 상태에서 「SSH로 nvidia-smi 읽기」를 고르면 장비에 아무것도 깔지 않고
+> 사용률 · VRAM · 전력 · 프로세스를 봅니다. 아래 API는 작업 줄(실행 · 대기 · 승인)까지 보이고 싶을 때 씁니다.
 
 | 설정 | API | 쓰임 |
 | --- | --- | --- |
-| `BRIDGE_GPUQ` | 작업 줄(스케줄러) | 누가 쓰는지 나눈 VRAM·RAM, 실행·대기 작업, 승인·취소, 기록 |
-| `BRIDGE_GPU_STATUS` | 장비 상태 | 사용률·전력·온도·CPU, 그리고 1시간 사용률 기록 |
+| `BRIDGE_GPUQ` | 작업 줄(스케줄러) | VRAM · RAM 나눠 보기, 실행 · 대기 작업, 승인 · 취소, 기록 |
+| `BRIDGE_GPU_STATUS` | 장비 상태 | 사용률 · 전력 · 온도 · CPU, 1시간 기록 |
 
-둘이 같은 서버여도 됩니다. `tools/mock_gpu.py`가 아래 내용을 250줄쯤으로 모두 구현하고 있어서, 내 스케줄러(또는 `nvidia-smi`를
-감싼 얇은 서버)에 Bridge를 붙일 때 가장 쉬운 출발점입니다.
+둘이 같은 서버여도 됩니다. `tools/mock_gpu.py`(약 250줄)가 아래 내용을 모두 구현하므로 출발점으로 쓰기 좋습니다.
 
 ```bash
 python3 tools/mock_gpu.py --port 8394
 BRIDGE_GPUQ=http://127.0.0.1:8394 BRIDGE_GPU_STATUS=http://127.0.0.1:8394 python3 -m server.app
 ```
 
-따로 적지 않으면 크기는 모두 GB입니다. 모르는 항목은 무시하고, 선택 항목이 없으면 화면의 그 자리만 비웁니다.
+- 따로 적지 않으면 크기는 GB입니다.
+- 모르는 항목은 무시하고, 없는 항목은 화면의 그 자리만 비웁니다.
 
 ## 상태 API
 
@@ -103,15 +103,15 @@ IP와 함께 감사 기록에 남깁니다.
 
 ## Bridge가 계산하는 것
 
-- **판정**: 승인이 필요한 대기 작업이 있으면 `approve` → 대기 작업이 있으면 `queue` → 도는 작업이 있거나 GPU가 60%를 넘거나 상주
-  LLM이 처리 중이면 `busy` → 아니면 `free`. 작업 줄 API가 답하지 않으면 `down`.
+- **판정**(위에서부터 먼저 맞는 것):
+  `approve`(승인 필요 작업) → `queue`(대기 작업) → `busy`(도는 작업 · GPU 60% 넘음 · 상주 LLM 처리 중) → `free`.
+  작업 줄 API가 답하지 않으면 `down`.
 - **GPU별 VRAM 막대**: 그 GPU의 상주 서비스 + 그 GPU에서 도는 작업 + 「그 밖」(`used`에서 아는 몫을 뺀 것).
 - **시간 띠**: 끝났거나 도는 작업을 막대로(`ended − ran … ended`), 그 뒤에 사용률 표본.
 
 ## 로컬 모델 사용량 막대
 
-위와는 별개입니다. `BRIDGE_QWEN_METRICS`는 vLLM 형식의 Prometheus 주소를 가리킵니다. Bridge가 이 누적 카운터를 1분마다 읽어
-차이를 지역 날짜·시간대별로 쌓습니다.
+위와 별개입니다. `BRIDGE_QWEN_METRICS`(vLLM Prometheus 주소)의 누적 카운터를 1분마다 읽어 날짜 · 시간대별로 쌓습니다.
 
 ```
 vllm:prompt_tokens_total{…}       vllm:generation_tokens_total{…}

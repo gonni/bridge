@@ -2,163 +2,177 @@
 
 **English** · [한국어](configuration.ko.md)
 
-All settings are environment variables named `BRIDGE_*`. They are looked up in this order:
+## Where settings go
 
-1. the process environment (for example the launchd plist),
-2. `bridge.env` next to the installed `server/` folder — `deploy_mac.sh` copies your `deploy.env` there,
-3. when running straight from a checkout, `deploy.env` in the repository root.
+| Order | Place | For |
+| --- | --- | --- |
+| 1 | **UI › Settings › Environment** or `bridge config` → `~/bridge-data/setup.json` | Models · GPU · public URL. Applies on save |
+| 2 | Environment variables · `deploy.env` (copied to `bridge.env` on install) | Install values such as host · port · data folder |
+| 3 | Defaults | With nothing set, Claude only (plus Codex if installed) |
 
-`deploy.env` is ignored by git. Start from `deploy.env.example`. After editing: `./deploy_mac.sh restart`.
-
-## Environment settings in the UI
-
-Models, the background model and the GPU can be set under **Settings › Environment** without editing a file. With nothing
-set, only Claude (and Codex, if installed) shows up — no local model or GPU is required.
-
-```
-UI (Environment) · bridge config   →   setup.json in the data folder   (wins; applied as soon as it is saved)
-deploy.env · environment           →   values chosen at install time
-nothing                            →   defaults (Claude only)
-```
-
-- Names are the same `BRIDGE_*` variables as below: everything in the "Engines and models" and "GPU" tables, plus
-  `BRIDGE_PUBLIC_URL`, `BRIDGE_LINK_DOMAIN` and `BRIDGE_USD_KRW`.
-- Keys are never stored in `setup.json`; they go to their own files (mode 600). The UI only shows the last four characters.
-- From a terminal: `bridge config` (show), `bridge config set NAME VALUE`, `bridge config unset NAME`,
-  `bridge config key qwen|llm`, `bridge config check` (test connections). A running server follows within seconds.
-- Sessions that are already running pick up new values the next time they start.
+- Higher rows win. Start `deploy.env` from `deploy.env.example`, and run `./deploy_mac.sh restart` after editing.
+- Settable in the UI: the "Engines and models" and "GPU box" tables below + `BRIDGE_PUBLIC_URL` · `BRIDGE_LINK_DOMAIN` · `BRIDGE_USD_KRW`.
+- Keys are stored in separate files (mode 600), not in `setup.json`; the UI shows only the last 4 characters.
+- `bridge config` · `bridge config set NAME VALUE` · `bridge config unset NAME` · `bridge config key qwen|llm` · `bridge config check`.
+- Running sessions use new values from their next start.
 
 ## Server
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `BRIDGE_HOST` | `127.0.0.1` | Listen address. Keep it on loopback and use a reverse proxy |
+| `BRIDGE_HOST` | `127.0.0.1` | Listen address. Keep it on loopback behind a reverse proxy |
 | `BRIDGE_PORT` | `8198` | Listen port |
-| `BRIDGE_DATA` | `~/bridge-data` | State, logins, uploads, logs, run folders |
-| `BRIDGE_PUBLIC_URL` | *(empty)* | Public URL, shown in login links and settings |
-| `BRIDGE_LOGIN_NAME` | `bridge` | Hidden username field on the login form (helps password managers) |
-| `BRIDGE_CLAUDE` | auto-detected | Claude Code CLI binary; `off` disables the Claude engine |
-| `BRIDGE_TMUX_BIN` | auto-detected | tmux binary; empty = run holders detached |
-| `BRIDGE_TMUX` | `bridge` (`bridge-<port>` on other ports) | tmux socket name |
+| `BRIDGE_DATA` | `~/bridge-data` | Data folder |
+| `BRIDGE_PUBLIC_URL` | | Public URL (shown in login links · Settings) |
+| `BRIDGE_LOGIN_NAME` | `bridge` | Hidden username on the login form (for password managers) |
+| `BRIDGE_CLAUDE` | auto | Claude Code CLI path. `off` = disable the Claude engine |
+| `BRIDGE_TMUX_BIN` | auto | tmux path. Empty = run the holder as a detached process |
+| `BRIDGE_TMUX` | `bridge` | tmux socket name (`bridge-<port>` on other ports) |
 | `BRIDGE_ARCHIVE` | `~/bridge-archive` | Where archived sessions are moved |
-| `BRIDGE_LINK_DOMAIN` | *(empty)* | Links tab shows only this domain (and subdomains) by default; empty = all URLs |
-| `BRIDGE_PATH_STRIP` | *(empty)* | Path prefix dropped when showing folders in the task map (e.g. `/Volumes/Work/`) |
-| `BRIDGE_ENV_FILE` | *(unset)* | Read settings from this file instead of `bridge.env` |
-| `BRIDGE_LANG` | system language | Default interface language (`ko` or `en`) until one is picked in Settings. Also sets the language of server messages and of text the local model writes for the UI |
-| `BRIDGE_USAGE_KNOWN_ONLY` | *(unset)* | `1` = demo / screen-sharing mode: the 5-hour usage breakdown and the Dev server list only show Bridge project folders |
+| `BRIDGE_LINK_DOMAIN` | | Your domain, shown by default in the Links tab |
+| `BRIDGE_PATH_STRIP` | | Prefix to strip from folders in the task map (e.g. `/Volumes/Work/`) |
+| `BRIDGE_LANG` | system language | Default UI language `ko` · `en` |
+| `BRIDGE_USAGE_KNOWN_ONLY` | | `1` = demo mode: usage and dev-server lists show only Bridge projects |
+| `BRIDGE_ENV_FILE` | | File to read instead of `bridge.env` |
 
-Only used by `deploy_mac.sh`:
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `BRIDGE_DEST` | `~/opt/bridge` | Install folder |
-| `BRIDGE_LABEL` | `io.github.gonni.bridge` | launchd job label |
-| `PY` | `/opt/homebrew/bin/python3.13` | Python used by the launchd job |
+Used only by `deploy_mac.sh`: `BRIDGE_DEST` (`~/opt/bridge`) · `BRIDGE_LABEL` (`io.github.gonni.bridge`) · `PY` (`/opt/homebrew/bin/python3.13`).
 
 ## Engines and models
 
-There are three engines: **Claude** (the Claude Code CLI), **local models** (the same CLI pointed at your gateway —
-Qwen and the like) and **Codex** (the OpenAI Codex CLI). `bridge models` prints what can be picked right now.
+`bridge models` shows what you can pick right now.
+
+**Claude · Codex**
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `BRIDGE_CLAUDE_MODELS` | *(empty)* | Extra Claude models that are not on the CLI's list: comma-separated `model id=label` |
-| `BRIDGE_QWEN` | on when a URL is set | Force the gateway engine `on` or `off` |
-| `BRIDGE_QWEN_BASE_URL` | *(empty)* | Anthropic-compatible gateway (`/v1/messages`) used by gateway-model sessions. The engine exists only when this is set |
-| `BRIDGE_QWEN_KEY` | `~/.config/bridge/local-llm.key` | File holding the gateway API key |
-| `BRIDGE_QWEN_MODELS` | `qwen4-35b-a3b` | Selectable local models: comma-separated `model name=label`, first is the default. The old single `BRIDGE_QWEN_MODEL` still works |
-| `BRIDGE_QWEN_EFFORTS` | *(empty)* | Effort levels each model accepts: `model=low/high/xhigh, other=low/medium/high, *=…`. Empty = the `bridge models --probe` result, then a guess from the name |
-| `BRIDGE_QWEN_CTX` | *(empty)* | Context limit (tokens) per model: `model=262144` or `model=256K` (K/M = ×1024), `*=131072` for the rest — the limit behind the context % bar. Local models get no limit from the CLI, so without this the bar is measured against 1M tokens. It is also passed to the CLI as `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (when ≥ 100000) so sessions auto-compact before the server's context runs out |
-| `BRIDGE_QWEN_LABEL` / `BRIDGE_QWEN_WHERE` | `Qwen` / GPU name | Engine button label, and the word for where it runs (e.g. `local`, `in-house`) |
-| `BRIDGE_CODEX` | `codex` on PATH → the ChatGPT app | Path to the Codex CLI; `off` disables the Codex engine. Models and effort levels come from Codex's own `~/.codex/models_cache.json` |
-| `BRIDGE_HELPER` | `llm` when a URL is set, else `off` | What does the background work (titles, summaries, task map, Today's progress). `llm` = the endpoint below, `claude` = the Claude Code CLI (uses your plan limits), `off` = none (only those features are turned off) |
-| `BRIDGE_HELPER_CLAUDE_MODEL` | `haiku` | Model used when the helper is `claude` |
-| `BRIDGE_HELPER_LABEL` | automatic | Name shown for the background model |
-| `BRIDGE_LLM_URL` | *(empty)* | OpenAI-style endpoint of the background model (`…/v1/chat/completions`) |
-| `BRIDGE_LLM_MODEL` | the gateway default model | Model name to call on that endpoint |
-| `BRIDGE_LLM_KEY` | *(empty)* | Key file for that endpoint. When empty and the endpoint is on the gateway's host, the gateway key is used |
-| `BRIDGE_LOCAL_LLMS` | the single `BRIDGE_LLM_URL`/`BRIDGE_LLM_MODEL` | Several local models (when you swap models on one GPU): comma-separated `model name=URL (…/v1)`, first ones first. Each one's `/models` is watched (missing from the list = off), and per feature you pick "Active local model · Only when this model is up · Claude · Off" under **Settings › Background model**. Active = the first one that is up. "Only when …" pauses while another model is up and resumes once it is back. Korean clean-up and the decision helper's persona answers use local models only |
-| `BRIDGE_LOCAL_LLM_HEALTH` | *(empty)* | Per-model URL used only to check that the model is up, e.g. `qwen4-35b-a3b=http://gpu:8001/v1/models`. Use it when `BRIDGE_LOCAL_LLMS` points at a gateway such as LiteLLM — the gateway's `/models` keeps listing the model even when its server is down |
-| `BRIDGE_LOCAL_LLM_EFFORT` | *(empty)* | `reasoning_effort` sent with background calls — e.g. `model=low` for models that always reason |
-| `BRIDGE_LLM_PARALLEL` | *(no cap)* | Most helper calls (summaries, clean-up, task map) in flight at once — for gateways that cap concurrent calls per key |
-| `BRIDGE_TASKS_LLM_URL` / `BRIDGE_TASKS_LLM_MODEL` | `BRIDGE_LLM_URL` / `BRIDGE_QWEN_MODEL` | Override for the task map and summaries only |
-| `BRIDGE_DIGEST_API_MODEL` | `claude-opus-5-5` | Messages API model for Claude analysis of Today's progress (tried first). Empty = never use the API |
-| `BRIDGE_DIGEST_API_EFFORT` | `medium` | `output_config.effort` for that API call |
-| `BRIDGE_ANTHROPIC_KEY` | (empty) | API key file for that call; empty = the `ant auth login` sign-in |
-| `BRIDGE_ANT` | `ant` on PATH | Path to the `ant` CLI |
-| `BRIDGE_DIGEST_CLAUDE_MODEL` | `sonnet` | `claude -p` model used when the API call fails (low credit, sign-in, network) |
-| `BRIDGE_KOFIX_LLM_URL` / `BRIDGE_KOFIX_LLM_MODEL` | same | Override for Korean clean-up only |
-| `BRIDGE_QWEN_METRICS` | *(empty)* | vLLM `/metrics` URL for the daily usage meter. Empty = Bridge counts on its own: tokens of the calls Bridge made, plus spend and the per-minute limit read from the gateway's (LiteLLM) response headers |
-| `BRIDGE_RATE_PROBE` | on | At startup, if no Claude limit is known, send one word to Haiku to read it. `off` disables this (the “Check now” button in the status bar still works) |
-| `BRIDGE_QWEN_PRICE` | `0.14,0.05,1.00` | USD per million tokens — input, cached input, output — for the "if this were an API" estimate |
-| `BRIDGE_QWEN_PRICE_BASIS` | a hosted 35B-class price | Label shown next to the estimate |
-| `BRIDGE_USD_KRW` | `1450` | Exchange rate for the won figure |
+| `BRIDGE_CLAUDE_MODELS` | | Add models missing from the CLI list. `model id=label,…` |
+| `BRIDGE_CODEX` | PATH → ChatGPT app | Codex CLI path. `off` = disable |
+
+**Local model (chat engine)** — the same Claude Code CLI pointed at your model server.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BRIDGE_QWEN_BASE_URL` | | Anthropic-style server (`/v1/messages`). **The engine exists only when set** |
+| `BRIDGE_QWEN_KEY` | `~/.config/bridge/local-llm.key` | Key file |
+| `BRIDGE_QWEN_MODELS` | `qwen4-35b-a3b` | `model=label,…` first is the default |
+| `BRIDGE_QWEN_EFFORTS` | `--probe` result | `model=low/high/xhigh, *=…` |
+| `BRIDGE_QWEN_CTX` | 1M | Context limit. `model=256K, *=131072`. At 100K+ the CLI auto-compacts before it |
+| `BRIDGE_QWEN` | on if a URL is set | `on` · `off` |
+| `BRIDGE_QWEN_LABEL` · `BRIDGE_QWEN_WHERE` | `Qwen` · GPU name | Engine button label · where it runs |
+
+**Helper model** — titles · summaries · task map · At a glance etc.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BRIDGE_HELPER` | `llm` if a URL is set | `llm` · `claude` (uses plan limits) · `off` |
+| `BRIDGE_LLM_URL` | | OpenAI-style endpoint (`…/v1/chat/completions`) |
+| `BRIDGE_LLM_MODEL` | server default | Model to call |
+| `BRIDGE_LLM_KEY` | local-model key | Key file (can be omitted on the same host) |
+| `BRIDGE_LOCAL_LLMS` | the URL above | Several local models. `model=url(…/v1),…` earlier first. Follows whichever is up |
+| `BRIDGE_LOCAL_LLM_HEALTH` | | Health-only URL (`model=http://gpu:8001/v1/models`). For models behind a gateway |
+| `BRIDGE_LOCAL_LLM_EFFORT` | | `reasoning_effort` to send (`model=low`) |
+| `BRIDGE_LLM_PARALLEL` | no cap | Max concurrent calls |
+| `BRIDGE_HELPER_CLAUDE_MODEL` | `haiku` | Model when `claude` |
+| `BRIDGE_HELPER_LABEL` | auto | Name shown in the UI |
+| `BRIDGE_TASKS_LLM_URL` · `_MODEL` | same as above | Task map · summaries only |
+| `BRIDGE_KOFIX_LLM_URL` · `_MODEL` | same as above | Korean clean-up only |
+
+Which model each feature uses is chosen in the UI under **Settings › Background model — per feature** (active local model · only when a given model is up · Claude · off).
+
+**At a glance — analysing with Claude**
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BRIDGE_DIGEST_API_MODEL` | `claude-opus-5-5` | Messages API model tried first. Empty = no API |
+| `BRIDGE_DIGEST_API_EFFORT` | `medium` | Effort for that call |
+| `BRIDGE_ANTHROPIC_KEY` | `ant auth login` | API key file |
+| `BRIDGE_ANT` | PATH | `ant` command path |
+| `BRIDGE_DIGEST_CLAUDE_MODEL` | `sonnet` | `claude -p` model when the API fails |
+
+**Usage · limits**
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BRIDGE_QWEN_METRICS` | | vLLM `/metrics` URL. Empty = count only calls Bridge made |
+| `BRIDGE_QWEN_PRICE` | `0.14,0.05,1.00` | "If this were an API" prices (USD per 1M tokens: input, cached input, output) |
+| `BRIDGE_QWEN_PRICE_BASIS` | 35B-class public price | Description of the price basis |
+| `BRIDGE_USD_KRW` | `1450` | Exchange rate |
+| `BRIDGE_RATE_PROBE` | on | At start, check with Haiku if no limit values are known. `off` = disable |
 
 ## GPU box
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `BRIDGE_GPU_MODE` | derived from the values below | Where GPU information comes from. `api` = the box's JSON API, `ssh` = run `nvidia-smi` over SSH, `local` = `nvidia-smi` on this machine, `off` = none |
-| `BRIDGE_GPU_SSH` | *(empty)* | Target for `ssh` (`user@host`, port as `host:2222`). Needs key-based login without a password. Nothing has to be installed on the box |
-| `BRIDGE_GPUQ` | *(empty)* | Job queue API base URL ([gpu-api.md](gpu-api.md)) |
-| `BRIDGE_GPU_STATUS` | *(empty)* | Hardware status API base URL |
-| `BRIDGE_GPU_NAME` | `GPU` | Name shown in the UI for the GPU box |
-| `BRIDGE_GPU_DASH_URL` | *(empty)* | Optional link to a fuller external dashboard |
+| `BRIDGE_GPU_MODE` | auto | `api` · `ssh` · `local` (`nvidia-smi` on this machine) · `off` |
+| `BRIDGE_GPU_SSH` | | `user@host` (port as `host:2222`). Key login required, nothing to install on the box |
+| `BRIDGE_GPUQ` | | Job queue API ([GPU box API](gpu-api.md)) |
+| `BRIDGE_GPU_STATUS` | | Hardware status API |
+| `BRIDGE_GPU_NAME` | `GPU` | Display name |
+| `BRIDGE_GPU_DASH_URL` | | Link to an external dashboard |
 
-With nothing set, the GPU tab and the status-bar GPU cell are hidden. With `ssh`, `local` or only the status API you
-get hardware status (utilisation, VRAM, power, processes using the GPU); the job queue (running, waiting, approval)
-appears only when the queue API is set.
+With nothing set the GPU tab is hidden. The job queue (running · queued · approval) appears only with the job queue API.
 
 ## MCP servers
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `BRIDGE_MCP_PRESETS` | `<data folder>/mcp_presets.json` | One-click server list (JSON array; the section is hidden when missing) |
+| `BRIDGE_MCP_PRESETS` | `<data folder>/mcp_presets.json` | Preset server list (JSON array) |
 
-Each entry: `{"name", "label", "desc", "type": "http"|"stdio", "url" or "command"/"args", "header", "header_prefix", "key_hint", "key_url", "doc_url"}`.
-With `header`, the page shows a key field and sends `header_prefix + key` in that header. The server config itself is
-Claude Code's (`~/.claude.json`, `.mcp.json`).
+One entry: `{"name", "label", "desc", "type": "http"|"stdio", "url" or "command"·"args", "header", "header_prefix", "key_hint", "key_url", "doc_url"}`.
+With `header`, a key field appears and `header_prefix + key` goes into that header.
 
-## Set by Bridge (read-only)
+## In-app settings
+
+Changed in the **Settings** dialog and stored in `state.json` (shared by all devices).
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| New-session defaults | Claude · allow all | Engine · model · permission mode · effort |
+| `instance_name` | | Name for this Bridge (next to the logo · tab title) |
+| `lang` | `BRIDGE_LANG` | UI language |
+| `enter_sends` | on | Enter sends (always a newline on phones) |
+| `auto_allow_bypass` | on | In "allow all" sessions, also approve CLI safety checks (only root-path `rm` is asked) |
+| `auto_safe_rm` | on | When the above is off: approve only `rm` of fixed paths in `/tmp` · the project |
+| `auto_resume` | on | Resume Claude turns that stopped at the limit after the reset |
+| `auto_refresh` | on | Master switch for automatic work (titles · task map · At a glance · query summaries) |
+| `auto_title` | on | Automatic conversation titles |
+| `llm_routes` | | Helper model per feature (background model) |
+| `auto_archive_days` | `3` | Archive conversations not opened for this long. `0` = off |
+| `idle_minutes` | `30` | Minutes before a quiet CLI process is stopped. `0` = never |
+| `project_view` · `project_groups` | all | Sidebar project view (all · by group) and the group list |
+| App push | off | Per device. https only; on iPhone, from the home-screen app |
+
+Task-map automation switches are in the task map's ✦ menu; per-project defaults, to-dos and planning docs are in the project window.
+
+## Variables Bridge sets
 
 | Variable | Where | Meaning |
 | --- | --- | --- |
-| `BRIDGE_SESSION=1` | tools run by a session | Lets scripts know they run inside a Bridge session (`deploy_mac.sh restart` only schedules a restart there) |
-| `BRIDGE_TERMINAL=1` | web terminal | Same, for the web terminal |
-| `BRIDGE_LAUNCHD_LABEL` | launchd plist | Tells the server it may restart itself through launchd |
-
-## Settings in the UI
-
-Stored in `~/bridge-data/state.json` and shared across devices: default backend / model / permission mode / effort
-for new sessions, project order (manual or by activity), idle timeout before a quiet CLI process is stopped
-(default 30 minutes), safety-check auto-allow for allow-all sessions (`auto_allow_bypass`, on by default; when off, safe rm only — see architecture, Permission modes),
-auto-resume of Claude turns that stopped at the usage limit (`auto_resume`, on by default — see architecture, Scheduled messages), automatic titles (`auto_title`, on by default), days before an unopened conversation is archived
-(`auto_archive_days`, default 3, 0 = off), app push (switched per device; subscriptions in `push/` — https only, and
-on iPhone/iPad only from the app added to the home screen), interface language (`lang`: `ko` or `en`; overrides `BRIDGE_LANG`),
-and per-project defaults. Task-map automation switches (auto-place, auto-sync, apply
-immediately, minimum interval) are in the task map's ✦ menu.
+| `BRIDGE_SESSION=1` | Tools a session runs | Tells scripts they run inside Bridge (`deploy_mac.sh restart` there only schedules) |
+| `BRIDGE_TERMINAL=1` | Web terminal | Same as above |
+| `BRIDGE_LAUNCHD_LABEL` | launchd | Tells the server it can restart itself |
 
 ## Data folder
 
 ```
-~/bridge-data/                 (mode 700)
-  state.json                   projects, sessions, settings
-  setup.json                   environment settings made in the UI (0600) — holds no keys
-  auth.json  tokens.json       password hash (scrypt), login tokens
-  uploads/<session>/           attachments
-  runs/<session>.<time>/       holder ⇄ server files for a live CLI process (in.jsonl, out.jsonl, pid.json, rc)
-  tasks/                       task map board, history, automation jobs
-  btw/  summaries/  kofix/     side chats, flow summaries, clean-up results
-  qwen_usage.json  rate.json   local-model daily usage, last seen Claude plan limits
-  schedule.json                scheduled messages (sent to a session after the limit resets or at a set time)
-  models.json  ctx_windows.json  model list and context sizes learned from the CLI
-  efforts.json                 effort levels per local model, as checked by `bridge models --probe`
-  codex/<session>.json         the thread id a Codex session resumes
-  push/                        app push VAPID key and subscribed devices (0600)
-  filelinks.json               file links sent to other devices (0600, dropped when expired)
-  qsum.json                    query-strip summaries (content hash → summary)
-  tmp/                         scratch space for folder zips (deleted after sending)
-  logs/                        server.log, audit.log, sessions/<id>.log
+~/bridge-data/                  (mode 700)
+  state.json                    projects · sessions · in-app settings
+  setup.json                    environment settings (600, no keys)
+  auth.json  tokens.json        password hash · login tokens
+  uploads/<session>/            attachments
+  runs/<session>.<time>/        files exchanged between a live CLI and the server
+  schedule.json                 scheduled messages
+  tasks/                        task map
+  digest/  persona/             At a glance · persona
+  btw/  summaries/  kofix/      side chats · flow summaries · Korean clean-up
+  decide.json  qsum.json        decision helper · query summaries
+  qwen_usage.json  rate.json    local-model usage · Claude limits
+  models.json  ctx_windows.json  efforts.json   model list · context sizes · effort levels
+  codex/                        Codex session thread ids
+  mcp_presets.json  mcp_checks.json   MCP presets · connection-test results
+  push/  filelinks.json         app push (600) · file links (600)
+  tmp/                          temporary folder zips
+  logs/                         server.log · audit.log · sessions/<id>.log
 ```
 
-Conversations themselves are not stored here — they stay in Claude Code's `~/.claude/projects/`.
+Conversations themselves stay in Claude Code's `~/.claude/projects/`.

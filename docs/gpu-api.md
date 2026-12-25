@@ -2,26 +2,25 @@
 
 **English** · [한국어](gpu-api.ko.md)
 
-> You do not have to build an API. Pick "Read nvidia-smi over SSH" under **Environment › GPU status** and Bridge shows
-> utilisation, VRAM, power and the processes using the GPU with nothing installed on the box. The APIs in this document
-> are for when you also want the job queue (running, waiting, approval) and finer detail.
+Bridge does not manage the GPU itself. It reads two small JSON APIs on the GPU box to draw the GPU panel.
 
-Bridge does not manage GPUs itself. It reads two small JSON APIs on your GPU machine and draws the panel from them:
+> **No API needed to start.** Pick "Read nvidia-smi over SSH" under Environment › GPU status and Bridge shows
+> utilisation · VRAM · power · processes with nothing installed on the box. Use the APIs below when you also want the job queue (running · queued · approval).
 
 | Setting | API | Used for |
 | --- | --- | --- |
-| `BRIDGE_GPUQ` | job queue / scheduler | VRAM and RAM by owner, running and queued jobs, approve / cancel, logs |
-| `BRIDGE_GPU_STATUS` | hardware status | utilisation, power, temperature, CPU — and the one-hour utilisation history |
+| `BRIDGE_GPUQ` | Job queue (scheduler) | VRAM · RAM by owner, running · queued jobs, approve · cancel, history |
+| `BRIDGE_GPU_STATUS` | Hardware status | Utilisation · power · temperature · CPU, one-hour history |
 
-Both can be the same server. `tools/mock_gpu.py` implements everything below in about 250 lines and is the easiest
-starting point for wiring Bridge to your own scheduler (or to a thin wrapper around `nvidia-smi`).
+Both can be the same server. `tools/mock_gpu.py` (about 250 lines) implements everything below, so it is a good starting point.
 
 ```bash
 python3 tools/mock_gpu.py --port 8394
 BRIDGE_GPUQ=http://127.0.0.1:8394 BRIDGE_GPU_STATUS=http://127.0.0.1:8394 python3 -m server.app
 ```
 
-All sizes are in GB unless noted. Unknown fields are ignored; missing optional fields just leave a blank in the UI.
+- Sizes are in GB unless noted.
+- Unknown fields are ignored; missing fields just leave a blank in the UI.
 
 ## Status API
 
@@ -37,9 +36,9 @@ All sizes are in GB unless noted. Unknown fields are ignored; missing optional f
 }
 ```
 
-`util` is percent, `mem_*` is MiB, `power*` is watts. Bridge samples this every 10 seconds for the timeline.
+`util` is percent, `mem_*` is MiB, `power*` is watts. Bridge reads it every 10 s for the timeline.
 
-## Queue API
+## Job queue API
 
 ### `GET /api/state`
 
@@ -62,14 +61,12 @@ All sizes are in GB unless noted. Unknown fields are ignored; missing optional f
 }
 ```
 
-- `residents` are long-running services that own memory outside the queue (an LLM server, an image server). The key
-  `qwen4` is special: Bridge uses its `state` / `busy` / `evicted` to warn in local-model sessions when the model is
-  down, and to label the approve button.
-- `outside` lists processes using a GPU without going through the queue.
-- `free` is what the scheduler would still hand out (after reservations), which may be less than physically free.
+- `residents` are resident services that hold memory outside the queue (LLM server, image server …). The key `qwen4` is special: Bridge reads its `state` · `busy` · `evicted` to tell local-model sessions "the model is down", and uses it in the approve button text.
+- `outside` lists processes using the GPU without going through the queue.
+- `free` is what the scheduler can still hand out (after reservations), so it can be less than what is actually free.
 - `events` are preformatted log lines, newest last.
 
-A job:
+One job:
 
 ```json
 {
@@ -84,36 +81,35 @@ A job:
 
 | Field | Meaning |
 | --- | --- |
-| `state` | `queued`, `running`, `done`, or a failure word (`failed`, `killed`, `oom`, `cancelled`, …) |
-| `gpu` | what was requested: a GPU index, `"any"`, or `"cpu"` |
-| `on` | the GPU it actually runs on (`null` while queued or for CPU jobs) |
-| `vram`, `ram` | reserved amounts |
-| `evict` | residents that must be stopped first. A queued job with a non-empty `evict` and `approved: false` is shown as **needs approval** |
-| `why` | for queued jobs, why it is waiting |
-| `waited`, `ran` | seconds in the queue / seconds running |
-| `ended`, `rc` | finish time (epoch seconds) and exit code |
-| `usage`, `peak` | measured now / highest so far |
+| `state` | `queued`, `running`, `done`, or a failure word (`failed`, `killed`, `oom`, `cancelled` …) |
+| `gpu` | What was requested: a GPU index, `"any"`, `"cpu"` |
+| `on` | The GPU it actually runs on (`null` while queued or for CPU jobs) |
+| `vram`, `ram` | Reserved amounts |
+| `evict` | Resident services that must go first. A queued job with a non-empty `evict` and `approved: false` shows as **needs approval** |
+| `why` | Why it is waiting |
+| `waited`, `ran` | Seconds queued / seconds running |
+| `ended`, `rc` | End time (epoch seconds) and exit code |
+| `usage`, `peak` | Measured now / highest so far |
 
 ### `GET /api/log?ref=<id>&n=<lines>`
 
-Plain text: the last `n` lines of the job's output.
+Plain text: the last `n` lines of that job's output.
 
 ### `POST /api/approve` · `POST /api/cancel`
 
-Body `{"ref": "<job id>"}` (approve also sends `"by": "bridge-web"`). Any JSON reply is passed through. Bridge writes
-both actions to its audit log with the caller's IP.
+Body `{"ref": "<job id>"}` (approve also sends `"by": "bridge-web"`). The JSON reply is passed through. Bridge records both actions in the audit log with the requester's IP.
 
-## What Bridge derives
+## What Bridge computes
 
-- **Verdict**: `approve` if any queued job needs approval → `queue` if anything is queued → `busy` if something runs,
-  a GPU is above 60 %, or the resident LLM is busy → `free`. `down` if the queue API does not answer.
-- **VRAM bar per GPU**: residents on that GPU + running jobs on it + "other" (`used` minus the known owners).
-- **Timeline**: finished and running jobs as bars (`ended − ran … ended`), over the utilisation samples.
+- **Verdict** (first match from the top):
+  `approve` (a job needs approval) → `queue` (queued jobs) → `busy` (running jobs · GPU above 60% · resident LLM busy) → `free`.
+  `down` if the job queue API does not answer.
+- **Per-GPU VRAM bar**: that GPU's residents + jobs running on it + "others" (`used` minus the known shares).
+- **Timeline**: finished or running jobs as bars (`ended − ran … ended`), utilisation samples behind them.
 
 ## Local-model usage meter
 
-Separate from the above: `BRIDGE_QWEN_METRICS` points at a vLLM-style Prometheus endpoint. Bridge reads these
-counters once a minute and accumulates the differences per local day and hour:
+Separate from the above. The cumulative counters at `BRIDGE_QWEN_METRICS` (a vLLM Prometheus URL) are read every minute and stacked by date and hour.
 
 ```
 vllm:prompt_tokens_total{…}       vllm:generation_tokens_total{…}
@@ -121,4 +117,4 @@ vllm:request_success_total{…}     vllm:prefix_cache_hits_total{…}
 process_start_time_seconds
 ```
 
-A changed start time or a counter going backwards is treated as a restart.
+A changed start time or a counter going down is treated as a restart.
