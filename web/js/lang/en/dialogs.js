@@ -112,7 +112,7 @@ export default {
   '쉼 — {0}': 'Paused — {0}',
   '기본 따름': 'Use default',
   '기능 칸이 「기본 따름」이면 이 값': 'Used by every feature set to "Use default"',
-  '활성 로컬 모델 = 지금 떠 있는 로컬 모델(앞에 등록한 것부터). 「…일 때만」은 그 모델이 떠 있을 때만 돌고, 다른 모델이 떠 있으면 쉬었다가 돌아오면 저절로 이어집니다. Claude 는 요금제 한도를 씁니다. 한국어 정제와 결정 도우미의 페르소나 답은 로컬 모델에서만 돕니다.': 'Active local model = whichever local model is up now (in registration order). "Only when …" runs only while that model is up; if another model is up it pauses and resumes by itself once that model is back. Claude uses your plan limits. Korean cleanup and the decision helper\'s persona answers run on local models only.',
+  '활성 로컬 모델 = 지금 떠 있는 로컬 모델(앞에 등록한 것부터). 「…일 때만」은 그 모델이 떠 있을 때만 돌고, 다른 모델이 떠 있으면 쉬었다가 돌아오면 저절로 이어집니다. Claude 는 요금제 한도를 씁니다. 한국어 정제, 결정 도우미의 페르소나 답, 기획서의 내 페르소나 검토는 로컬 모델에서만 돕니다.': 'Active local model = whichever local model is up now (in registration order). "Only when …" runs only while that model is up; if another model is up it pauses and resumes by itself once that model is back. Claude uses your plan limits. Korean cleanup, the decision helper\'s persona answers and plan reviews by your own persona run on local models only.',
   '뒷일 모델 — 기능마다': 'Background model — per feature',
   '(정한 모델이 대화가 몇 턴 나아갈 때마다 다시 지음. 직접 정한 제목은 건드리지 않음 — 세션 메뉴에서 자동으로 되돌릴 수 있음)': '(the chosen model renames it every few turns. Titles you set yourself are left alone — switch back to automatic from the session menu)',
   '기능에 정한 로컬 모델이 꺼져 있는 동안에는 켜 둬도 쉬었다가, 다시 켜지면 저절로 이어집니다(상태 표시줄에 마우스를 올리면 쉬는 기능이 보입니다).': 'While the local model chosen for a feature is off, it pauses even when turned on and resumes by itself once the model is back (hover the status bar to see paused features).',

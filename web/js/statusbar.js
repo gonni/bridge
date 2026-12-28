@@ -1,4 +1,4 @@
-// 아래 상태 표시줄: 통신 지연 · GPU 서버 · Claude 한도(5시간·7일) · Codex 한도 · Qwen 하루 사용량 · 세션 상태 수 · 터미널·보관함·설정 단추.
+// 아래 상태 표시줄: 통신 지연 · 작업자 에너지(fatigue.js) · GPU 서버 · Claude 한도(5시간·7일) · Codex 한도 · Qwen 하루 사용량 · 세션 상태 수 · 터미널·보관함·설정 단추.
 // Claude 칸은 Claude 엔진이 있으면 값이 없어도 보인다(눌러서 「지금 확인」). Qwen 칸은 두 방식 — vLLM 지표(내 GPU 서버) · 직접 세기(사내 게이트웨이, Q.src === 'bridge').
 // 예전에는 사이드바 위(GPU 한 줄)·아래(사용 한도)에 있어 세션 목록 자리를 먹었다(12-15 사용자 요청으로 한 줄로 모음).
 import { h, icon, menu, api, $, LS, toastErr } from './util.js';
@@ -7,8 +7,9 @@ import { netBadge } from './net.js';
 import { openArchive } from './archive.js';
 import { t, tn, L, LOCALE, EN_UI } from './i18n.js';
 import { schedSection, schedCount } from './sched.js';
+import { initFatigue, energyBar, fatigueDetail, fatigueTip, hm } from './fatigue.js';
 
-let A, bar, gpuEl, rateEl, codexEl, qwenEl, sessEl, termEl, pop = null;
+let A, bar, energyEl, gpuEl, rateEl, codexEl, qwenEl, sessEl, termEl, pop = null;
 
 const WD = L(['일', '월', '화', '수', '목', '금', '토'], ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);   // i18n-ok (L의 두 배열 — 영어 쪽이 번역)
 const p2 = (n) => String(n).padStart(2, '0');
@@ -54,6 +55,7 @@ const tm = (ts) => { const d = new Date(ts * 1000); return `${p2(d.getHours())}:
 export function initStatusBar(actions) {
   A = actions;
   bar = $('#statusbar');
+  energyEl = h('button.sb-item.sb-energy', { hidden: true, onclick: (e) => togglePop(e.currentTarget, 'energy') });
   gpuEl = h('button.sb-item.sb-gpu', { title: t('GPU 상태 — 눌러서 자세히 보기'), onclick: () => A.openPanel('gpu') });
   rateEl = h('button.sb-item.sb-rate', { onclick: (e) => togglePop(e.currentTarget, 'rate') });
   codexEl = h('button.sb-item.sb-codex', { onclick: (e) => togglePop(e.currentTarget, 'codex') });
@@ -61,7 +63,7 @@ export function initStatusBar(actions) {
   sessEl = h('div.sb-sess');
   termEl = h('button.sb-item.sb-btn', { title: t('터미널 열기/닫기 (Ctrl+`)'), onclick: () => A.toggleTerm() });
   bar.replaceChildren(
-    h('div.sb-l', netBadge('sb only-sm'), gpuEl, rateEl, codexEl, qwenEl),
+    h('div.sb-l', netBadge('sb only-sm'), energyEl, gpuEl, rateEl, codexEl, qwenEl),
     h('div.sb-m', sessEl),
     h('div.sb-r',
       termEl,
@@ -74,11 +76,26 @@ export function initStatusBar(actions) {
   on('state', drawAll);
   on('sess', drawSess);
   on('term', drawTerm);
+  on('fatigue', () => { drawEnergy(); if (pop && pop.kind === 'energy') pop.redraw(); });
+  initFatigue();
   setInterval(() => { drawRate(); drawCodex(); }, 60000);   // 초기화 시각이 지나면 표시를 바꾼다
   drawAll();
 }
 
-function drawAll() { drawGpu(); drawRate(); drawCodex(); drawQwen(); drawSess(); drawTerm(); }
+function drawAll() { drawEnergy(); drawGpu(); drawRate(); drawCodex(); drawQwen(); drawSess(); drawTerm(); }
+
+// ---------------------------------------------------------------- 작업자 에너지(피로도)
+function drawEnergy() {
+  const f = S.fatigue;
+  if (!energyEl || !f) return;
+  energyEl.hidden = false;
+  energyEl.title = fatigueTip(f) + '\n' + t('눌러서 자세히');
+  const need = !f.resting && (f.level === 'rest' || f.level === 'danger');
+  energyEl.classList.toggle('danger', !f.resting && f.level === 'danger');
+  energyEl.replaceChildren(h('b.hide-md', t('에너지')), energyBar(f), h('span.sb-num', f.energy + '%'),
+    f.rest_min || f.streak_min ? h('span.sb-t.hide-md', f.resting ? t('휴식 {0}', hm(f.rest_min)) : t('{0}째', hm(f.streak_min))) : null,
+    need ? h('span.sb-chip.' + (f.level === 'danger' ? 'off' : 'warn'), t('쉬세요')) : null);
+}
 
 // ---------------------------------------------------------------- GPU
 function drawGpu() {
@@ -377,7 +394,7 @@ function drawTerm() {
 function togglePop(anchor, kind) {
   if (pop) { const same = pop.kind === kind; pop.close(); if (same) return; }
   const el = h('div.sb-pop');
-  const redraw = () => el.replaceChildren(kind === 'rate' ? rateDetail() : kind === 'codex' ? codexDetail() : qwenDetail());
+  const redraw = () => el.replaceChildren(kind === 'energy' ? fatigueDetail() : kind === 'rate' ? rateDetail() : kind === 'codex' ? codexDetail() : qwenDetail());
   redraw();
   document.body.appendChild(el);
   const r = anchor.getBoundingClientRect();

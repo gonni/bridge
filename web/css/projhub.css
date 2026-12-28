@@ -11,6 +11,19 @@
 @media (prefers-color-scheme: dark) {
   .inst-name { color: hsl(var(--ih) 70% 75%); background: hsl(var(--ih) 35% 20%); border-color: hsl(var(--ih) 30% 32%); }
 }
+.inst-name { transition: color 2s, background-color 2s, border-color 2s; }
+/* 피로도(sidebar.js): 쉴 시간이면 천천히 숨 쉬듯, 과로면 진한 빨강 바탕에 빠르게 — 움직임 줄이기 설정이면 멈춤 */
+.inst-name.fatigue-rest { animation: inst-breathe 4s ease-in-out infinite; }
+.inst-name.fatigue-danger {
+  color: #fff; background: hsl(0 78% 48%); border-color: hsl(0 80% 38%);
+  box-shadow: 0 0 0 0 hsl(0 85% 55% / .6); animation: inst-alarm 1.6s ease-out infinite;
+}
+@keyframes inst-breathe { 50% { opacity: .55; } }
+@keyframes inst-alarm { 0% { box-shadow: 0 0 0 0 hsl(0 85% 55% / .6); } 70% { box-shadow: 0 0 0 7px hsl(0 85% 55% / 0); } 100% { box-shadow: 0 0 0 0 hsl(0 85% 55% / 0); } }
+@media (prefers-color-scheme: dark) {
+  .inst-name.fatigue-danger { color: #fff; background: hsl(0 72% 45%); border-color: hsl(0 75% 58%); }
+}
+@media (prefers-reduced-motion: reduce) { .inst-name.fatigue-rest, .inst-name.fatigue-danger { animation: none; } }
 .inst-name[hidden] { display: none; }
 
 /* ---------- 사이드바 그룹 ---------- */

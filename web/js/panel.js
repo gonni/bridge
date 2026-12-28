@@ -1,6 +1,6 @@
 // 오른쪽 판: 곁 대화(btw) · 파일(HTML 미리 보기) · 바뀐 파일(git) · 링크(이 대화에 나온 URL) · GPU 서버
 // 터미널은 가운데 아래 도크로 옮겼다(termdock.js)
-import { h, icon, api, ago, dur, size, toast, toastErr, confirmDlg, promptDlg, modal, menu, lightbox, copyText, LS, $, U, patch } from './util.js';
+import { h, icon, api, ago, dur, size, toast, toastErr, confirmDlg, promptDlg, modal, menu, lightbox, copyText, LS, $, U, patch, sendFile } from './util.js';
 import { renderMd } from './markdown.js';
 import { unifiedView } from './blocks.js';
 import { S, on, emit, project } from './state.js';
@@ -525,16 +525,10 @@ const UP = { el: h('div.up-bar'), busy: false };
 function upDraw(text, frac) {
   UP.el.replaceChildren(h('span', text), h('div.up-track', h('i', { style: { width: Math.round((frac || 0) * 100) + '%' } })));
 }
-function putOne(root, dir, item, ow, onProg) {
-  return new Promise((res) => {
-    const x = new XMLHttpRequest();
-    x.open('POST', U(`/api/files/put?${qs(root)}&path=${encodeURIComponent(dir)}&name=${encodeURIComponent(item.rel)}&overwrite=${ow ? 1 : 0}`));
-    x.setRequestHeader('X-Bridge', '1');
-    x.upload.onprogress = (e) => { if (e.lengthComputable) onProg(e.loaded); };
-    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch { } res({ status: x.status, data: d }); };
-    x.onerror = () => res({ status: 0, data: { error: t('연결이 끊겼습니다') } });
-    x.send(item.file);
-  });
+async function putOne(root, dir, item, ow, onProg) {
+  const r = await sendFile(`/api/files/put?${qs(root)}&path=${encodeURIComponent(dir)}&name=${encodeURIComponent(item.rel)}&overwrite=${ow ? 1 : 0}`, item.file, null, onProg);
+  if (!r.status) r.data = { error: t('연결이 끊겼습니다') };
+  return r;
 }
 async function putFiles(items) {
   items = items.filter((it) => it.file && !/(^|\/)\.DS_Store$/.test(it.rel));
@@ -622,7 +616,7 @@ function splitLines(html) {
 // 열쇠가 권한이라 새 탭·휴대폰에서도 열리고, 응답은 sandbox라 Bridge 쿠키·API에 닿지 못한다. 상대 경로의 CSS·JS·그림도 그대로 불린다.
 const PV = { timer: null, tokens: new Map() };
 function stopPreview() { clearInterval(PV.timer); PV.timer = null; }
-async function previewBase(root, dir) {
+export async function previewBase(root, dir) {
   const k = qs(root) + (dir != null ? `&dir=${encodeURIComponent(dir)}` : '');
   const hit = PV.tokens.get(k);
   if (hit && Date.now() - hit.t < 5 * 3600e3) return hit.url;
@@ -631,7 +625,7 @@ async function previewBase(root, dir) {
   PV.tokens.set(k, { url, t: Date.now() });
   return url;
 }
-const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
+export const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
 const PV_W = [['fit', t('맞춤'), 'monitor', ''], ['tablet', t('태블릿 820'), 'panel', '820px'], ['phone', t('휴대폰 390'), 'phone', '390px']];
 
 function htmlPreview(path, root) {

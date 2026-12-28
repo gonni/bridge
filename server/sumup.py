@@ -24,7 +24,7 @@ PUBLISH = None            # app.main이 HUB.publish를 넣어 준다
 _running = {}             # sid → 진행 상태
 _lock = threading.Lock()
 
-BRIDGE_TAGS = re.compile(r"<bridge-(readonly|readonly-off)>.*?</bridge-\1>\n?", re.S)
+BRIDGE_TAGS = re.compile(r"<bridge-(readonly|readonly-off|rewind)>.*?</bridge-\1>\n?", re.S)
 
 SYSTEM_CHUNK = """너는 개발 대화 기록을 정리하는 비서다. 사용자와 AI 코딩 도우미(Claude 또는 Qwen)의 대화 일부를 받는다.
 턴마다 「사용자가 무엇을 요청·질문했는지」와 「도우미가 무엇을 했고 결과가 어땠는지」를 짧게 적는다.
@@ -112,9 +112,9 @@ def _clean_hanja(data):
 
 def clean_user(t):
     """사람 글에서 Bridge가 붙인 꼬리표를 떼어 낸다. Bridge가 자동으로 보낸 글(심층 검토 요청)이면 None."""
-    if t.lstrip().startswith("<bridge-review>"):
-        return None
     t = BRIDGE_TAGS.sub("", t)
+    if t.lstrip().startswith(("<bridge-review>", "<bridge-autopick")):     # 뒤는 페르소나가 대신 고른 답 — 사람이 쓴 글이 아니다
+        return None
     t = re.sub(r"\n*<bridge-drafts>.*?</bridge-drafts>\s*$", "", t, flags=re.S)
     t = re.sub(r"\n*<bridge-session-refs>.*?</bridge-session-refs>", "", t, flags=re.S)   # 다른 대화 참조 자료(server/sessref.py)
     t = re.sub(r"<bridge-handoff[^>]*>.*?</bridge-handoff>", "[이전 대화에서 넘겨받은 맥락]", t, flags=re.S)

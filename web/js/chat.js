@@ -11,6 +11,7 @@ import { openDecide } from './decide.js';
 import { initNotices, bell } from './notices.js';
 import { sessionChip } from './tasks.js';
 import { schedChip, resumeBar, resumeBtn, schedDialog, pendingOf } from './sched.js';
+import { cpMark, pickBar, autopickEl } from './rewind.js';
 import { t, tn, L } from './i18n.js';
 
 let A;
@@ -283,7 +284,9 @@ export async function openSession(sid) {
   if (V !== v) return;
   v.inner.replaceChildren();
   if (v.hasMore) v.inner.appendChild(moreBtn());
+  setCps(hist.cps);
   for (const m of hist.messages || []) applyMsg(m, v.inner);
+  askAgain();
   if (!(hist.messages || []).length) {
     v.inner.appendChild(h('div.draft-intro', h('h2', v.sess.title || t('새 세션')), h('div.path', v.sess.cwd || ''),
       h('p', hist.found ? t('보여 줄 메시지가 없습니다.') : t('아직 대화가 없습니다. 첫 메시지를 보내세요.'))));
@@ -369,6 +372,8 @@ function apply1(ev) {
       break;
     }
     case 'perm': addAsk(ev.req); break;
+    case 'cp': if (!old) { setCps(ev.cps); for (const c of V.cps) if (!V.marks.has(c.id) && c.ts * 1000 > Date.now() - 60000) addMark(c, V.inner); } break;
+    case 'rewound': if (!old) { if (ev.to && ev.to !== V.sid) A.open(ev.to); else openSession(V.sid); } break;
     case 'perm_done': doneAsk(ev.rid, ev.behavior); break;
     case 'perm_auto': if (!old) V.inner.appendChild(h('div.msg-note.info', { title: t('CLI의 안전 확인을 Bridge가 대신 허용했습니다(설정에서 끌 수 있음)') }, icon('shield'), t('자동 허용 · ') + (ev.why || ''))); break;
     case 'result': if (!old) addResult(ev); break;
@@ -408,6 +413,20 @@ function applyMsg(m, target, older) {
   }
 }
 
+// ---------- 되돌릴 지점(rewind.js) ----------
+
+function setCps(cps) { V.cps = cps || []; V.marks = V.marks || new Set(); }
+function addMark(c, target) {
+  V.marks.add(c.id);
+  const el = cpMark(V.sid, c);
+  if (el) target.appendChild(el);
+}
+/** 페르소나가 답한 질문 카드로 되돌렸으면 그 질문을 다시 띄운다 — 고른 답은 메시지로 보낸다(카드 자체는 이미 지나간 요청) */
+function askAgain() {
+  const w = V.sess && V.sess.rewind_ask;
+  if (w && w.input) addAsk({ rid: 'again-' + w.cp, kind: 'question', input: w.input, again: true });
+}
+
 function applyMsg1(m, target, older) {
   if (!m) return;
   if (m.uuid) {
@@ -428,6 +447,7 @@ function applyMsg1(m, target, older) {
       else if (el) group(target).appendChild(el);
     }
     if (!older) unstream();
+    for (const c of V.cps || []) if (c.at === m.uuid && !V.marks.has(c.id)) addMark(c, target);
     return;
   }
   if (m.role === 'user') {
@@ -515,7 +535,7 @@ function cleanOut(s) {
 }
 
 function userEl(m) {
-  const texts = m.blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  let texts = m.blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
   if (m.kind === 'command') {
     const name = (texts.match(/<command-name>([\s\S]*?)<\/command-name>/) || [])[1] || '';
     const args = (texts.match(/<command-args>([\s\S]*?)<\/command-args>/) || [])[1] || '';
@@ -528,6 +548,10 @@ function userEl(m) {
     th.setLabel(t('이전 대화 요약'));
     return th.el;
   }
+  const rw = /^\s*<bridge-rewind>\[([\s\S]*?)\]<\/bridge-rewind>\n?/.exec(texts);   // 앞 지점으로 되돌린 뒤 첫 메시지 → 딱지
+  if (rw) texts = texts.slice(rw[0].length);
+  const auto = autopickEl(texts.replace(/^\s*<bridge-readonly(-off)?>[\s\S]*?<\/bridge-readonly(?:-off)?>\n?/, ''), m.ts);
+  if (auto) return auto;
   if (/^\s*<bridge-review>/.test(texts)) {   // 심층: Bridge가 자동으로 보낸 검토 요청
     return h('details.thinking.deep-note', h('summary', icon('search'), t('심층 검토 — Bridge가 자동으로 요청함')),
       h('div.tx', texts.replace(/<\/?bridge-review>/g, '').trim()));
@@ -566,6 +590,7 @@ function userEl(m) {
     }, icon('chat'), h('span.n', r.title || r.sid.slice(0, 8)), h('span.m', r.mode === 'full' ? L('전체', 'Full') : r.mode === 'error' ? t('실패') : t('요약'))))) : null,
     ro ? (ro[1] ? h('div.ro-chip.off', { title: t('「검토만」을 풀고 보낸 첫 메시지 — 이제 파일을 고칠 수 있다고 알림') }, icon('edit'), t('검토만 풀림'))
       : h('div.ro-chip', { title: t('「검토만」(읽기 전용) 방식으로 보냄 — 파일을 고치지 않고 검토 의견만') }, icon('read'), t('검토만'))) : null,
+    rw ? h('div.ro-chip.off', { title: rw[1] }, icon('refresh'), t('되돌린 지점에서 이어감')) : null,
     drafts ? h('details.thinking.deep-drafts', h('summary', icon('sparkle'), t('울트라 — 갈래 초안 {0}개', nDrafts)), renderMd(drafts, mdCtx)) : null,
     h('div.meta', m.ts ? clock(m.ts) : ''));
 }
@@ -674,6 +699,13 @@ function doneAsk(rid) {
 async function respond(q, body, card) {
   const btns = [...card.querySelectorAll('button')];
   btns.forEach((b) => { b.disabled = true; });
+  if (q.again) {
+    if (body.behavior !== 'allow') { doneAsk(q.rid); return; }
+    const a = Object.entries(body.answers);
+    try { await send(a.map(([k, v], i) => (a.length > 1 ? `${i + 1}. ` : '') + `${k}\n→ ${v}`).join('\n'), []); doneAsk(q.rid); }
+    catch { btns.forEach((b) => { b.disabled = false; }); }
+    return;
+  }
   try {
     await api(`/api/sessions/${V.sid}/respond`, { rid: q.rid, ...body });
     doneAsk(q.rid);
@@ -908,9 +940,9 @@ function syncComposer() {
 /** 예약 지시 막대(대화와 입력창 사이) · 입력창의 「한도 풀리면 이어 하기」 단추 */
 function syncSched() {
   const s = V && V.sid && !V.page && !V.home ? V.sess : null;
-  const bar = s ? resumeBar(s) : null;
-  schedBarEl.hidden = !bar;
-  schedBarEl.replaceChildren(...(bar ? [bar] : []));
+  const bars = s ? [pickBar(s), resumeBar(s)].filter(Boolean) : [];
+  schedBarEl.hidden = !bars.length;
+  schedBarEl.replaceChildren(...bars);
   composer.setExtra(s ? resumeBtn(s) : null);
 }
 
@@ -958,6 +990,7 @@ async function setOpt(key, value) {
 
 async function send(text, atts, force) {
   if (!V) return;
+  for (const rid of [...V.asks.keys()]) if (rid.startsWith('again-')) doneAsk(rid);      // 되돌린 질문에 직접 써서 답함
   const cmd = (text || '').trim();
   if (cmd === '/resume' && !atts.length) {   // Bridge가 처리: 이 폴더의 이전 대화 고르기
     const pid = V.draft ? (S.draft || {}).project : (V.sess || {}).project;
@@ -1012,6 +1045,26 @@ async function send(text, atts, force) {
   addQueued(text, atts);
 }
 
+/** 그 대화의 입력창에 글을 넣는다(보내지는 않음). 다른 화면이면 그 대화를 열고, 다 불러온 뒤에 */
+export function fillSession(sid, text) {
+  const here = () => V && V.sid === sid;
+  if (here()) { composer.setText(text); return; }
+  A.open(sid);
+  let n = 0;
+  const iv = setInterval(() => {
+    if (here() && !V.loading) { clearInterval(iv); composer.setText(text); }
+    else if (++n > 50) { clearInterval(iv); toast(t('다른 대화로 옮겨 가서 입력창에 넣지 못했습니다'), { err: true }); }
+  }, 100);
+}
+/** 그 프로젝트의 새 대화를 열고 입력창에 글을 넣는다 */
+export function fillDraft(pid, text) {
+  A.newDraft(pid);
+  let n = 0;
+  const iv = setInterval(() => {
+    if (V && V.draft && V.pid === pid) { clearInterval(iv); composer.setText(text); } else if (++n > 50) clearInterval(iv);
+  }, 50);
+}
+
 /** 결정 도우미 — 입력창의 단추 · /decide. sid 를 주면 그 세션, 없으면 지금 보는 세션 */
 function decide(target) {
   const sid = target || (V && V.sid);
@@ -1019,15 +1072,7 @@ function decide(target) {
   const here = () => V && V.sid === sid;      // 창을 연 사이 다른 대화로 옮겼으면 그 세션에 직접 보낸다
   openDecide(sid, {
     send: (text) => here() ? send(text, [], false) : api(`/api/sessions/${sid}/send`, { text, attachments: [] }).catch((e) => { toastErr(e); throw e; }),
-    fill: (text) => {             // 다른 세션이면(알림 기록 창에서 연 경우) 그 세션을 열고, 다 불러온 뒤 입력창에 넣는다
-      if (here()) { composer.setText(text); return; }
-      A.open(sid);
-      let n = 0;
-      const iv = setInterval(() => {
-        if (here() && !V.loading) { clearInterval(iv); composer.setText(text); }
-        else if (++n > 50) { clearInterval(iv); toast(t('다른 대화로 옮겨 가서 입력창에 넣지 못했습니다'), { err: true }); }
-      }, 100);
-    },
+    fill: (text) => fillSession(sid, text),
     setup: () => A.envSetup(),
   });
 }

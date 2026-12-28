@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import i18n
 from . import decide
 from . import setup as envsetup
-from . import archive, auth, btw, codexuse, config, deep, digest, engines, llmroute, llmstate, mcpman, persona, preview, files, kofix, gpu2, links, projinfo, push, qsum, relay, runner, sched, sessref, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, tidy, transcript, usage, window
+from . import archive, auth, autopick, btw, checkpoint, codexuse, config, deep, digest, fatigue, engines, llmroute, llmstate, mcpman, persona, planreview, preview, files, kofix, gpu2, links, projinfo, push, qsum, relay, runner, sched, sessref, store, qwenuse, sumup, taskapi, taskconv, tasksync, term, tidy, transcript, usage, window
 from .runner import HUB, RATE
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -67,8 +67,15 @@ def audit(msg):
 
 def setup_watch():
     """터미널에서 `bridge config set …` 으로 바꾼 환경 설정을 돌고 있는 서버가 따라간다(3초마다 파일 시각만 본다)."""
+    n = 0
     while True:
         time.sleep(3)
+        n += 1
+        if n % 20 == 0:   # 1분마다: CLI 를 새 판으로 올렸으면(자동 업데이트) 모델 목록을 다시 받는다 — 새 모델이 고르기 칸에 바로
+            try:
+                runner.refresh_models_if_cli_changed()
+            except Exception:
+                traceback.print_exc()
         try:
             if config.reload_if_changed():
                 audit("setup reloaded (file changed)")
@@ -445,6 +452,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/sched":   # 예약 지시(한도 초기화 뒤·정한 시각에 세션에 보낼 메시지 — server/sched.py)
             return self.send_json({"items": sched.view(q.get("all") == "1"), "reset": sched.reset_target(),
                                    "resume_text": sched.resume_text(), "keep": sched.KEEP_DONE})
+        if path == "/api/fatigue":  # 작업자 피로도(server/fatigue.py) — 아래 줄 에너지 막대·별칭 색, 모델은 부르지 않음
+            return self.send_json(fatigue.view())
         if path == "/api/archive":
             return self.send_json(archive.listing())
         if path == "/api/digest":   # 오늘의 진행 현황(server/digest.py) — 만들어 둔 것 + 새 내용 표시, 모델은 부르지 않음
@@ -473,6 +482,15 @@ class H(BaseHTTPRequestHandler):
             if not u:
                 raise ApiError(404, "프로젝트가 없습니다")
             return self.send_json(u)
+        m = re.match(r"^/api/sessions/([0-9a-f-]{36})/checkpoints$", path)
+        if m:
+            return self.send_json({"items": checkpoint.items(m.group(1))})
+        m = re.match(r"^/api/sessions/([0-9a-f-]{36})/checkpoints/([0-9a-f]{12})$", path)    # 되돌리면 바뀔 것 미리 보기
+        if m:
+            try:
+                return self.send_json(checkpoint.preview(m.group(1), m.group(2)))
+            except checkpoint.Fail as e:
+                raise ApiError(409, str(e))
         m = re.match(r"^/api/sessions/([0-9a-f-]{36})/img/([0-9a-f]{24})$", path)
         if m:   # 기록 속 그림(기록 응답에는 열쇠만 — 내용 지문이라 바뀌지 않으므로 브라우저가 오래 캐시)
             s = store.session(m.group(1))
@@ -580,6 +598,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(taskapi.get(path, q))
             except taskapi.Err as e:
                 raise ApiError(e.code, e.msg)
+        if path == "/api/plans" or path.startswith("/api/plans/"):   # 기획서(HTML) 목록·검토 결과(server/planreview.py) — 모델은 부르지 않음
+            try:
+                return self.send_json(planreview.get(path, q))
+            except planreview.Err as e:
+                raise ApiError(e.code, e.msg)
         raise ApiError(404, "없는 경로입니다")
 
     # ------------------------------------------------------------ POST
@@ -617,6 +640,9 @@ class H(BaseHTTPRequestHandler):
                 store.update_session(sid, unread=False)
                 runner.get_run(sid).publish_sess()
             return self.send_json({"ok": True, "seq": HUB.seq})
+        if path == "/api/activity":     # 사용자가 화면을 만졌다(키보드·마우스·터치 — 시각만) → 피로도
+            fatigue.mark(self.body().get("ago"))
+            return self.send_json(fatigue.view())
         if path == "/api/usage/rate/refresh":   # Claude 한도를 지금 확인(Haiku 에 한 단어 — runner.probe_rate)
             ok, why = runner.probe_rate()
             if not ok:
@@ -649,6 +675,8 @@ class H(BaseHTTPRequestHandler):
                     b.pop("auto_archive_days")
             if "llm_routes" in b:
                 b["llm_routes"] = llmroute.clean(b["llm_routes"])
+            if "plan_personas" in b:
+                b["plan_personas"] = planreview.clean_personas(b["plan_personas"])
             if "project_view" in b and b["project_view"] not in ("all", "group"):
                 b.pop("project_view")
             if "instance_name" in b:
@@ -723,6 +751,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(taskapi.post(path, self.body()))
             except taskapi.Err as e:
                 raise ApiError(e.code, e.msg)
+        if path.startswith("/api/plans/"):   # 기획서 페르소나 검토 시작·지우기
+            try:
+                return self.send_json(planreview.post(path, self.body()))
+            except planreview.Err as e:
+                raise ApiError(e.code, e.msg)
         if path == "/api/qsum":    # 긴 질의를 줄인 글(server/qsum.py, 로컬 모델)
             text = (self.body().get("text") or "").strip()
             if not text:
@@ -767,7 +800,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/sched":   # 예약 만들기: {sid, text, when: reset|at, at}
             b = self.body()
             try:
-                x = sched.add(str(b.get("sid") or ""), str(b.get("text") or ""), str(b.get("when") or "reset"), b.get("at"))
+                x = sched.add(str(b.get("sid") or ""), str(b.get("text") or ""), str(b.get("when") or "reset"), b.get("at"),
+                              pick=b.get("pick") if isinstance(b.get("pick"), bool) else None)
             except ValueError as e:
                 raise ApiError(400, str(e))
             audit("sched add %s %s %s ip=%s" % (x["id"], x["sid"], x["when"], self.client_ip()))
@@ -786,7 +820,8 @@ class H(BaseHTTPRequestHandler):
                 elif act == "fire":
                     sched.fire_now(iid)
                 else:
-                    sched.update(iid, text=b.get("text") if "text" in b else None, when=b.get("when"), at=b.get("at"))
+                    sched.update(iid, text=b.get("text") if "text" in b else None, when=b.get("when"), at=b.get("at"),
+                                 pick=b.get("pick") if isinstance(b.get("pick"), bool) else None)
             except ValueError as e:
                 raise ApiError(409, str(e))
             audit("sched %s %s ip=%s" % (act, iid, self.client_ip()))
@@ -795,6 +830,8 @@ class H(BaseHTTPRequestHandler):
             return self.create_session(self.body())
         if path == "/api/sessions/import":
             return self.import_session(self.body())
+        if path == "/api/upload/part":
+            return self.upload_part()
         if path.startswith("/api/upload"):
             return self.upload()
         m = re.match(r"^/api/sessions/([0-9a-f-]{36})(?:/([a-z-]+))?$", path)
@@ -868,7 +905,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_file(p, download=True)
         cors = {"Access-Control-Allow-Origin": "*"}     # 이름 없는 출처(sandbox)에서 모듈·fetch 로 같은 폴더 파일을 읽게
         if ct.startswith("text/html"):
-            return self.send_bytes(preview.html_bytes(p), ct, csp=preview.CSP, extra=cors)
+            locate = "rv=1" in urllib.parse.urlparse(self.path).query.split("&")   # 기획서 읽기 화면 — 글자리 찾기를 끼운다
+            return self.send_bytes(preview.html_bytes(p, locate), ct, csp=preview.CSP, extra=cors)
         return self.send_file(p, ctype=ct, csp=preview.CSP, as_is=True, extra=cors)
 
     # ------------------------------------------------------------ 로그인
@@ -1129,8 +1167,10 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 pass
         h["live"] = r.snapshot() if r else None
+        h["cps"] = checkpoint.items(sid)      # 되돌릴 지점(server/checkpoint.py)
         h["session"] = runner.public_session(sid)
-        h["elsewhere"] = bool((not r or not r.alive()) and h.get("mtime") and time.time() - h["mtime"] < 120)
+        h["elsewhere"] = bool((not r or not r.alive()) and h.get("mtime") and time.time() - h["mtime"] < 120
+                               and not (store.session(sid) or {}).get("rewound"))      # 방금 되돌리느라 Bridge 가 멈춘 것
         return self.send_json(h)
 
     def session_action(self, sid, act):
@@ -1276,9 +1316,35 @@ class H(BaseHTTPRequestHandler):
             if s.get("handoff") and b.get("force") is not True and transcript.recently_written(sid, s.get("cwd"), 120) \
                     and not r.alive():
                 raise ApiError(409, "데스크톱/터미널에서 방금까지 쓰던 대화입니다. 그쪽을 멈춘 뒤 보내거나 '그래도 보내기'를 누르세요")
+            autopick.disarm(sid, "직접 메시지를 보내 자동 선택을 껐습니다")
             refs = deliver(sid, text, lambda t: self.build_content(sid, t, atts))
             audit("send %s chars=%d atts=%d refs=%d ip=%s" % (sid, len(text), len(atts), len(refs), self.client_ip()))
             return self.send_json({"ok": True, "refs": refs})
+        if act in ("interrupt", "stop", "kill"):
+            autopick.disarm(sid, "직접 멈춰 자동 선택을 껐습니다")
+        if act == "autopick-off":
+            autopick.disarm(sid, "직접 껐습니다")
+            return self.send_json({"ok": True})
+        if act == "checkpoint":        # 지금을 되돌릴 지점으로 저장(커밋 + 대화 위치)
+            if r.pending or runner.activity_of(sid) == "busy":
+                raise ApiError(409, "턴이 도는 중입니다 — 끝난 뒤에 저장하세요")
+            try:
+                x = checkpoint.create(sid, "manual", note=str(b.get("note") or "")[:200])
+            except checkpoint.Fail as e:
+                raise ApiError(409, str(e))
+            audit("checkpoint %s %s commit=%s ip=%s" % (sid, x["id"], x["code"]["commit"][:9], self.client_ip()))
+            return self.send_json({"ok": True, "item": x})
+        if act == "rewind":            # {cp, what: both|chat|code, force}
+            autopick.disarm(sid, "앞 지점으로 되돌려 자동 선택을 껐습니다")
+            for x in sched.pending_for(sid):
+                if x.get("auto"):
+                    sched.cancel(x["id"])
+            try:
+                res = checkpoint.rewind(sid, str(b.get("cp") or ""), str(b.get("what") or "both"), bool(b.get("force")))
+            except checkpoint.Fail as e:
+                raise ApiError(409, str(e))
+            audit("rewind %s cp=%s what=%s undo=%s code=%s ip=%s" % (sid, b.get("cp"), b.get("what"), res["undo"], res["code"], self.client_ip()))
+            return self.send_json(dict(res, ok=True))
         if act == "interrupt":
             deep.cancel(sid)
             store.update_session(sid, review_due=False)
@@ -1330,6 +1396,7 @@ class H(BaseHTTPRequestHandler):
                 r.stop("목록에서 지움")
             store.delete_session(sid)
             sched.drop_session(sid)
+            checkpoint.drop(sid)
             HUB.publish({"t": "state"})
             audit("session delete %s (대화 기록은 남김)" % sid)
             return self.send_json({"ok": True})
@@ -1340,6 +1407,8 @@ class H(BaseHTTPRequestHandler):
     def handoff(self, s, r, b):
         if r.state == "busy" and not b.get("force"):
             raise ApiError(409, "작업 중입니다. 끝나거나 중단한 뒤에 넘기세요")
+        if transcript.rewind_args(s["id"], s.get("cwd")):       # 데스크톱 앱은 되돌린 지점을 모른다 — 되돌리기 전 대화로 열린다
+            raise ApiError(409, "앞 지점으로 되돌린 대화입니다. 여기서 메시지를 하나 보낸 뒤에 넘기세요")
         if not engines.is_claude(s):
             raise ApiError(400, "Claude 세션만 데스크톱 앱으로 넘길 수 있습니다(터미널 명령을 쓰세요)")
         if r.alive():
@@ -1363,13 +1432,68 @@ class H(BaseHTTPRequestHandler):
         return self.send_json({"ok": ok, "output": out})
 
     # ------------------------------------------------------------ 첨부
+    # 큰 파일은 화면이 조각으로 나눠 보낸다(util.js sendFile) — Cloudflare가 요청 하나를 100MB에서 끊는다(413).
+    # 조각은 DATA/parts/<id> 에 이어 붙이고, 마지막에 본문 없이 up=<id>&size=<전체> 로 본래 주소(/api/upload · /api/files/put)를 부른다.
+    PART_KEEP = 6 * 3600        # 끊긴 채 남은 조각을 지울 때까지(초)
+
+    @staticmethod
+    def part_path(up):
+        if not re.match(r"^[0-9a-f]{32}$", up or ""):
+            raise ApiError(400, "올리기 id가 이상합니다")
+        return os.path.join(config.DATA, "parts", up)
+
+    def upload_part(self):
+        """조각 하나를 off 자리부터 쓴다. 끊겨서 다시 보낸 조각이면 그 자리까지 잘라 내고 다시 쓴다."""
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
+        p = self.part_path(q.get("up"))
+        n = int(self.headers.get("Content-Length") or 0)
+        off = int(q.get("off") or 0)
+        if n <= 0 or off < 0:
+            raise ApiError(411, "본문 길이가 필요합니다")
+        if off + n > config.UPLOAD_MAX:
+            raise ApiError(413, "파일이 너무 큽니다(최대 %s)" % human(config.UPLOAD_MAX))
+        d = os.path.dirname(p)
+        os.makedirs(d, exist_ok=True)
+        if off == 0:
+            for x in os.scandir(d):
+                try:
+                    if time.time() - x.stat().st_mtime > self.PART_KEEP:
+                        os.remove(x.path)
+                except OSError:
+                    pass
+        elif not os.path.exists(p) or os.path.getsize(p) < off:
+            raise ApiError(400, "올리기가 중간에 끊겼습니다")
+        left = n
+        with open(p, "r+b" if off else "wb") as f:
+            f.truncate(off)
+            f.seek(off)
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        if left > 0:
+            raise ApiError(400, "올리기가 중간에 끊겼습니다")
+        return self.send_json({"ok": True, "size": off + n})
+
+    def upload_src(self, q):
+        """올린 내용을 읽을 곳 → (파일 객체, 길이, 조각 파일 경로 또는 None)"""
+        if not q.get("up"):
+            return self.rfile, int(self.headers.get("Content-Length") or 0), None
+        p = self.part_path(q["up"])
+        if not os.path.isfile(p) or os.path.getsize(p) != int(q.get("size") or -1):
+            raise ApiError(400, "올리기가 중간에 끊겼습니다")
+        return open(p, "rb"), os.path.getsize(p), p
+
     def upload(self):
         u = urllib.parse.urlparse(self.path)
         q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
         sid = q.get("sid") or ""
         if not UUID_RE.match(sid):
             raise ApiError(400, "세션 id가 이상합니다")
-        n = int(self.headers.get("Content-Length") or 0)
+        src, n, part = self.upload_src(q)
         if n <= 0:
             raise ApiError(411, "본문 길이가 필요합니다")
         if n > config.UPLOAD_MAX:
@@ -1392,7 +1516,7 @@ class H(BaseHTTPRequestHandler):
         left = n
         with open(dest + ".part", "wb") as f:
             while left > 0:
-                chunk = self.rfile.read(min(1 << 20, left))
+                chunk = src.read(min(1 << 20, left))
                 if not chunk:
                     break
                 f.write(chunk)
@@ -1401,6 +1525,9 @@ class H(BaseHTTPRequestHandler):
             os.remove(dest + ".part")
             raise ApiError(400, "올리기가 중간에 끊겼습니다")
         os.replace(dest + ".part", dest)
+        if part:
+            src.close()
+            os.remove(part)
         mime = self.headers.get("X-Mime") or mimetypes.guess_type(dest)[0] or "application/octet-stream"
         ext = os.path.splitext(dest)[1].lower()
         kind = "image" if ext in IMG_INLINE or ext in IMG_CONVERT or ext == ".svg" else \
@@ -1472,7 +1599,7 @@ class H(BaseHTTPRequestHandler):
         이미 있으면 409(overwrite=1 이면 덮어씀)."""
         u = urllib.parse.urlparse(self.path)
         q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
-        n = int(self.headers.get("Content-Length") or 0)
+        src, n, part = self.upload_src(q)
         if n < 0:
             raise ApiError(411, "본문 길이가 필요합니다")
         if n > config.UPLOAD_MAX:
@@ -1497,7 +1624,7 @@ class H(BaseHTTPRequestHandler):
         try:
             with open(tmp, "wb") as f:
                 while left > 0:
-                    chunk = self.rfile.read(min(1 << 20, left))
+                    chunk = src.read(min(1 << 20, left))
                     if not chunk:
                         break
                     f.write(chunk)
@@ -1508,6 +1635,9 @@ class H(BaseHTTPRequestHandler):
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
+        if part:
+            src.close()
+            os.remove(part)
         audit("put %s %d ip=%s" % (dest, n, self.client_ip()))
         return self.send_json({"ok": True, "path": os.path.relpath(dest, os.path.realpath(root)), "size": n})
 
@@ -1603,6 +1733,7 @@ def deliver(sid, text, build=None):
         elif s.get("ro_lifted"):
             tag = runner.READONLY_OFF_TAG
             store.update_session(sid, ro_lifted=False)
+        tag = checkpoint.tag(sid) + tag          # 앞 지점으로 되돌린 뒤 첫 메시지
     if tag:
         for blk in content:
             if blk.get("type") == "text":
@@ -1656,6 +1787,10 @@ def main():
     sched.DELIVER = lambda sid, text: deliver(sid, text)
     sched.NOTIFY = lambda title, body, sid: push.notify(title, body, url="#/s/%s" % sid, tag=sid + "sched")
     runner.LIMIT_HOOK = sched.on_limit
+    checkpoint.PUBLISH = HUB.publish
+    autopick.PUBLISH, autopick.DELIVER = HUB.publish, sched.DELIVER      # 이어 하다가 골라야 할 때 페르소나가 대신(server/autopick.py)
+    autopick.NOTIFY = lambda title, body, sid: push.notify(title, body, url="#/s/%s" % sid, tag=sid + "pick")
+    threading.Thread(target=autopick.loop, daemon=True).start()
     threading.Thread(target=sched.loop, daemon=True).start()
     threading.Thread(target=qwenuse.sampler, args=(lambda q: HUB.publish({"t": "qwen", "qwen": q}),), daemon=True).start()
     threading.Thread(target=codexuse.sampler, args=(lambda c: HUB.publish({"t": "codex", "codex": c}),), daemon=True).start()
@@ -1664,6 +1799,7 @@ def main():
     digest.PUBLISH = HUB.publish     # 오늘의 진행 현황 진행
     threading.Thread(target=digest.warm, daemon=True).start()   # 대화 파일 목록 미리 만들기
     persona.PUBLISH = HUB.publish    # 업무 페르소나 진행
+    planreview.PUBLISH = HUB.publish   # 기획서 페르소나 검토 진행
     tidy.PUBLISH = HUB.publish       # 제목 자동 짓기 · 오래 안 본 대화 자동 보관
     tidy.PUBLISH_SESS = lambda sid: HUB.publish({"t": "sess", "sid": sid, "sess": runner.public_session(sid), "quiet": True})
     tidy.ACTIVE = runner.activity_of
@@ -1671,7 +1807,7 @@ def main():
     threading.Thread(target=llmstate.loop, daemon=True).start()
     threading.Thread(target=tidy.loop, daemon=True).start()
     threading.Thread(target=window.warm, daemon=True).start()   # 5시간 창 사용처 미리 셈
-    HUB.hooks.append(lambda ev: push.on_event(ev, lambda pid: (store.project(pid) or {}).get("name", "")))   # 앱 푸시
+    HUB.hooks.append(lambda ev: autopick.quiet(ev) or push.on_event(ev, lambda pid: (store.project(pid) or {}).get("name", "")))   # 앱 푸시
     threading.Thread(target=persona.warm, daemon=True).start()  # 대화 파일에서 수치 미리 뽑기(모델 없음)
     tasksync.start()   # gpu2 사용률 1시간 기록(시간 띠)   # 모델·effort 고르기 목록(CLI가 알려 줌)
     srv = Server((config.HOST, config.PORT), H)

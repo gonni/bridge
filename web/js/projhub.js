@@ -1,14 +1,15 @@
 // 프로젝트 창(12-23): 사이드바에서 프로젝트 이름을 누르면 열린다.
-//   할 일(직접 적는 목록 + 업무 지도의 열린 업무) · 기획 문서(지정 + 후보) · 추가 개발 예정·메모 · 대화에서 만든 문서 · 주소 · 토큰 사용량
+//   기획서(HTML 기획서 읽기·페르소나 검토 plans.js + 그 밖의 문서) · 할 일(직접 적는 목록 + 업무 지도의 열린 업무) · 추가 개발 예정·메모 · 대화에서 만든 문서 · 주소 · 토큰 사용량
 // 사람이 적는 칸은 프로젝트에 저장(POST /api/projects/<id>), 저절로 찾는 것은 GET /api/projects/<id>/info(server/projinfo.py).
 import { h, icon, api, modal, ago, toast, toastErr, copyText, size, LS, menu, promptDlg } from './util.js';
 import { S } from './state.js';
 import { memoBox, projectUsageInto } from './usage.js';
+import { planGallery } from './plans.js';
 import { t, tn, L } from './i18n.js';
 
 const TABS = [
+  ['plan', () => t('기획서')],
   ['todo', () => t('할 일')],
-  ['plan', () => t('기획 문서')],
   ['memo', () => t('추가 개발·메모')],
   ['docs', () => t('만든 문서')],
   ['urls', () => t('주소')],
@@ -21,13 +22,14 @@ const rid = () => Math.random().toString(36).slice(2, 12);
 export function projectHub(pid, A, tab) {
   const p = S.projects.find((x) => x.id === pid);
   if (!p) return;
-  let cur = tab || LS.get('projHubTab', 'todo');
-  if (!TABS.some(([k]) => k === cur)) cur = 'todo';
+  let cur = tab || LS.get('projHubTab2', 'plan');   // 처음에는 기획서 칸(12-26 — 예전 열쇠 projHubTab 은 할 일이 첫 칸이던 때의 것)
+  if (!TABS.some(([k]) => k === cur)) cur = 'plan';
   let info = null;               // 서버가 모아 준 것(처음 한 번 + 「새로 읽기」)
   let todos = (p.todos || []).map((x) => ({ ...x }));
   let planDocs = [...(p.plan_docs || [])];
   let pinLinks = (p.links || []).map((x) => ({ ...x }));
   let docsAll = LS.get('projHubDocsAll', false);
+  let planN = 0, gallery = null; // HTML 기획서 수 · 목록(칸을 다시 그려도 다시 찾지 않게)
   const tabsEl = h('div.seg.ph-tabs');
   const body = h('div.ph-body');
   const save = (patch) => api(`/api/projects/${pid}`, patch).then((r) => { Object.assign(p, patch); return r; }).catch((e) => { toastErr(e); throw e; });
@@ -46,13 +48,13 @@ export function projectHub(pid, A, tab) {
   const head = h('div.ph-head', icon('folder'), h('b', p.name), h('span.faint.mono.ell', { title: p.path }, p.path), h('span.grow'), grpBtn,
     h('button.icon-btn.sm', { title: t('다시 읽기 — 대화 기록·폴더를 다시 훑습니다'), onclick: () => load(true) }, icon('refresh')));
 
-  const m = modal({ title: L('프로젝트', 'Project'), body: h('div.ph', head, tabsEl, body), cls: 'lg.ph-modal' });
+  const m = modal({ title: L('프로젝트', 'Project'), body: h('div.ph', head, tabsEl, body), cls: 'lg.ph-modal', focus: false });
 
   function drawTabs() {
     const openN = todos.filter((x) => !x.done).length;
-    tabsEl.replaceChildren(...TABS.map(([k, lbl]) => h('button' + (k === cur ? '.on' : ''), { onclick: () => { cur = k; LS.set('projHubTab', k); draw(); } },
+    tabsEl.replaceChildren(...TABS.map(([k, lbl]) => h('button' + (k === cur ? '.on' : ''), { onclick: () => { cur = k; LS.set('projHubTab2', k); draw(); } },
       lbl(), k === 'todo' && openN ? h('i', ' ' + openN) : null,
-      k === 'plan' && planDocs.length ? h('i', ' ' + planDocs.length) : null)));
+      k === 'plan' && planN ? h('i', ' ' + planN) : null)));
   }
 
   function draw() {
@@ -68,6 +70,7 @@ export function projectHub(pid, A, tab) {
     if (again) body.replaceChildren(loading());
     try { info = await api(`/api/projects/${pid}/info`); } catch (e) { body.replaceChildren(h('p', t('못 읽었습니다: ') + e.message)); return; }
     if (again) {                      // 다른 창에서 고친 것을 따라온다
+      gallery = null;
       todos = info.todos.map((x) => ({ ...x }));
       planDocs = info.plan.pinned.map((d) => d.key);
       pinLinks = info.links.pinned.map((x) => ({ ...x }));
@@ -150,9 +153,11 @@ export function projectHub(pid, A, tab) {
     save({ todos }).catch(() => { });
   }
 
-  // ---------- 기획 문서
+  // ---------- 기획서: HTML은 plans.js 의 목록(읽기·검토), 그 밖의 문서(md 등)는 지정 + 후보
+  const isHtml = (d) => /\.html?$/i.test(d.rel || d.key || '');
   function drawPlan() {
-    const pinned = info ? info.plan.pinned : planDocs.map((k) => ({ key: k, rel: k, path: k, exists: true }));
+    const pinned = (info ? info.plan.pinned : planDocs.map((k) => ({ key: k, rel: k, path: k, exists: true }))).filter((d) => !isHtml(d) || d.exists === false);
+    const suggest = info ? info.plan.suggest.filter((d) => !isHtml(d)) : [];
     const inp = h('input.input', { placeholder: t('경로 추가 — 프로젝트 기준 상대 경로 또는 절대 경로'), onkeydown: (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing) addPath(); } });
     const addPath = () => { const v = inp.value.trim().replace(/^\.\//, ''); if (v) setPlan([...planDocs, v]); };
     const docRow = (d, pinnedRow) => h('div.ph-row',
@@ -161,14 +166,22 @@ export function projectHub(pid, A, tab) {
       h('span.grow'),
       pinnedRow ? h('button.icon-btn.sm', { title: t('기획 문서에서 빼기(파일은 그대로)'), onclick: () => setPlan(planDocs.filter((k) => k !== d.key)) }, icon('x'))
         : h('button.btn.small.ghost', { title: t('기획 문서로 지정'), onclick: () => setPlan([...planDocs, d.rel]) }, icon('pin'), t('지정')));
+    gallery = gallery || planGallery(pid, { close: () => m.close(), alive: () => m.box.isConnected, onCount: (n) => { planN = n; drawTabs(); }, pin: pinPlan });
     body.replaceChildren(
+      gallery,
       h('div.ph-sec',
-        h('div.ph-sub', icon('plan'), t('기획 문서'), h('span.faint', ' ' + t('— 눌러서 오른쪽 판에서 읽기'))),
-        pinned.length ? h('div.ph-rows', pinned.map((d) => docRow(d, true))) : h('div.faint.ph-empty', t('아직 지정한 문서가 없습니다 — 아래 후보에서 「지정」을 누르거나 경로를 적으세요')),
+        h('div.ph-sub', icon('file'), t('그 밖의 기획 문서'), h('span.faint', ' ' + t('— 마크다운 같은 글 문서. 눌러서 오른쪽 판에서 읽기'))),
+        pinned.length ? h('div.ph-rows', pinned.map((d) => docRow(d, true))) : h('div.faint.ph-empty', t('지정한 문서가 없습니다 — 아래 후보에서 「지정」을 누르거나 경로를 적으세요')),
         h('div.ph-add', inp, h('button.btn.small', { onclick: addPath }, icon('plus'), t('추가')))),
-      info ? (info.plan.suggest.length ? h('div.ph-sec',
+      info ? (suggest.length ? h('div.ph-sec',
         h('div.ph-sub', icon('search'), t('폴더에서 찾은 후보'), h('span.faint', ' ' + t('— 뿌리와 docs/·plan/·spec/ 같은 폴더의 문서'))),
-        h('div.ph-rows', info.plan.suggest.map((d) => docRow(d, false)))) : null) : loading());
+        h('div.ph-rows', suggest.map((d) => docRow(d, false)))) : null) : loading());
+  }
+  /** 목록에서 기획서를 지정하거나 뺀다 — 지정은 프로젝트의 plan_docs 하나로 같이 쓴다 */
+  function pinPlan(d, on) {
+    const mine = new Set([d.rel, d.path]);
+    planDocs = on ? [...planDocs, d.rel] : planDocs.filter((k) => !mine.has(k));
+    return save({ plan_docs: planDocs }).then(() => load(false)).catch(() => { });
   }
   function setPlan(list) {
     planDocs = [...new Set(list)];

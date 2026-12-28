@@ -1,6 +1,6 @@
 // projhub.js 영어 사전
 export default {
-  '— 눌러서 오른쪽 판에서 읽기': '— click to read in the side panel',
+  '— 마크다운 같은 글 문서. 눌러서 오른쪽 판에서 읽기': '— Markdown and other text files. Click to read in the side panel',
   '— 뿌리와 docs/·plan/·spec/ 같은 폴더의 문서': '— documents in the root and folders like docs/, plan/, spec/',
   '— 사용자·Claude가 쓴 공개 주소(내부망·localhost 제외), 자주 나온 순': '— public URLs written by you or Claude (LAN and localhost excluded), most frequent first',
   '— 서비스·문서·스토어처럼 자주 여는 공개 주소': '— public URLs you open often: service, docs, store…',
@@ -18,7 +18,7 @@ export default {
   '고정한 주소로 올리기': 'Pin this URL',
   '그룹 없음': 'No group',
   '그룹': 'Group',
-  '기획 문서': 'Planning docs',
+  '그 밖의 기획 문서': 'Other planning docs',
   '기획 문서로 지정': 'Mark as a planning doc',
   '기획 문서에서 빼기(파일은 그대로)': 'Remove from planning docs (the file stays)',
   '나온 대화 열기: {0}': 'Open the conversation: {0}',
@@ -37,7 +37,7 @@ export default {
   '모든 파일': 'All files',
   '사용량': 'Usage',
   '아직 고정한 주소가 없습니다 — 직접 적거나 아래 「대화에서 나온 주소」에서 고정하세요': 'No pinned URLs yet — type one, or pin one from "URLs from conversations" below',
-  '아직 지정한 문서가 없습니다 — 아래 후보에서 「지정」을 누르거나 경로를 적으세요': 'No planning docs yet — press "Mark" on a candidate below or enter a path',
+  '지정한 문서가 없습니다 — 아래 후보에서 「지정」을 누르거나 경로를 적으세요': 'No planning docs yet — press "Mark" on a candidate below or enter a path',
   '업무 지도를 읽는 중…': 'Reading the task map…',
   '업무 지도의 열린 업무': 'Open tasks on the task map',
   '완료 {0}개': '{0} done',

@@ -102,7 +102,7 @@ def _branch(sid, s, cwd, i, content, out):
     if eff:
         args += ["--effort", eff]
     if transcript.find(sid, cwd):
-        args += ["--resume", sid, "--fork-session"]
+        args += ["--resume", sid, "--fork-session", *transcript.rewind_args(sid, cwd)]
     res = {"i": i, "name": name, "text": "", "err": "", "ms": 0, "tools": 0}
     out[i] = res
     t0 = time.time()

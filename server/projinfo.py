@@ -21,12 +21,13 @@ import uuid
 from . import links, preview, store, tasks, transcript
 
 _lock = threading.Lock()
-_files = {}   # 대화 기록 path -> {"ino", "off", "paths": {path: {"first", "last", "n"}}}
+_files = {}   # 대화 기록 path -> {"ino", "off", "paths": {path: {"first", "last", "n"}}, "html": {도구 입력에 나온 HTML 경로: 처음 나온 때}}
 
 DOC_EXT = {".md", ".markdown", ".txt", ".html", ".htm", ".pdf", ".docx", ".doc", ".pptx", ".xlsx", ".csv", ".rst", ".adoc", ".org", ".hwp", ".hwpx", ".key", ".pages"}
 PLAN_DIRS = {"docs", "doc", "plan", "plans", "planning", "spec", "specs", "design", "notes", "wiki", "기획", "문서"}
 PLAN_WORDS = re.compile(r"기획|계획|설계|명세|로드맵|요구|plan|spec|design|roadmap|prd|proposal|architecture|readme|todo|backlog|brief|concept|gdd", re.I)
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".cache", "target", ".idea", ".vscode", "vendor", "Library"}
+HTML_PATH = re.compile(r"[^\s\"'`<>()\[\]{}=,;:|*]{1,240}\.html?\b", re.I)
 MAX_TODOS = 500
 MAX_LINKS = 200
 
@@ -178,7 +179,7 @@ def _scan_writes(path):
     with _lock:
         c = _files.get(path)
         if not c or c["ino"] != st.st_ino or st.st_size < c["off"]:
-            c = _files[path] = {"ino": st.st_ino, "off": 0, "paths": {}}
+            c = _files[path] = {"ino": st.st_ino, "off": 0, "paths": {}, "html": {}}
         if st.st_size == c["off"]:
             return c
         with open(path, "rb") as f:
@@ -189,7 +190,7 @@ def _scan_writes(path):
             return c
         c["off"] += end + 1
         for line in data[:end].split(b"\n"):
-            if b'"tool_use"' not in line or (b'"Write"' not in line and b'"NotebookEdit"' not in line):
+            if b'"tool_use"' not in line or (b'"Write"' not in line and b'"NotebookEdit"' not in line and b".htm" not in line):
                 continue
             try:
                 o = json.loads(line)
@@ -199,9 +200,14 @@ def _scan_writes(path):
                 continue
             ts = links._ts(o)
             for b in (o.get("message") or {}).get("content") or []:
-                if not isinstance(b, dict) or b.get("type") != "tool_use" or b.get("name") not in ("Write", "NotebookEdit"):
+                if not isinstance(b, dict) or b.get("type") != "tool_use":
                     continue
                 inp = b.get("input") or {}
+                for x in links._strings(inp):       # 도구 입력에 적힌 HTML 경로 — 스크립트로 구운 기획서를 만든 대화 찾기(plandocs.origins)
+                    for m in HTML_PATH.finditer(x) if ".htm" in x else ():
+                        c["html"].setdefault(m.group(0), ts)
+                if b.get("name") not in ("Write", "NotebookEdit"):
+                    continue
                 fp = inp.get("file_path") or inp.get("notebook_path")
                 if not isinstance(fp, str) or not fp.startswith("/"):
                     continue

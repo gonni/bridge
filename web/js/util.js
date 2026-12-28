@@ -139,6 +139,8 @@ const P = {
   max: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
   code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  brief: '<rect x="2" y="7" width="20" height="13" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M2 13h20"/>',
   phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
 };
 export function icon(name, cls) {
@@ -161,6 +163,42 @@ export class HttpError extends Error {
 // 하위 경로(example.com/code/)에서도 돌게: 서버가 <html data-base>에 접두사를 적어 준다
 export const BASE = (document.documentElement.dataset.base || '').replace(/\/$/, '');
 export const U = (p) => (p.startsWith('/') ? BASE + p : p);
+
+/** 파일 하나 올리기(XHR — 진행률) → {status, data}. 끊기면 status 0.
+ *  큰 파일은 조각으로 나눠 보낸다: Cloudflare를 거치면 요청 하나가 100MB를 넘을 때 413으로 막힌다. */
+const PART = 32 * 1024 * 1024;
+const sent = new WeakMap();   // 파일 → 다 올려 둔 조각 id(「이미 있음」 뒤 덮어쓰기에서 다시 올리지 않게)
+function post(url, body, headers, onProg) {
+  return new Promise((res) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', U(url));
+    x.setRequestHeader('X-Bridge', '1');
+    for (const [k, v] of Object.entries(headers || {})) x.setRequestHeader(k, v);
+    if (onProg) x.upload.onprogress = (e) => { if (e.lengthComputable) onProg(e.loaded); };
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch { } res({ status: x.status, data: d || {} }); };
+    x.onerror = () => res({ status: 0, data: {} });
+    x.send(body);
+  });
+}
+export async function sendFile(url, file, headers, onProg) {
+  if (file.size <= PART) return post(url, file, headers, onProg);
+  let up = sent.get(file);
+  if (!up) {
+    up = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    for (let off = 0; off < file.size; off += PART) {
+      let r;
+      for (let i = 0; i < 3; i++) {     // 끊김·게이트웨이 오류는 그 조각만 다시
+        if (i) await new Promise((ok) => setTimeout(ok, 1500 * i));
+        r = await post(`/api/upload/part?up=${up}&off=${off}`, file.slice(off, off + PART), null, (n) => onProg(off + n));
+        if (r.status && r.status < 500) break;
+      }
+      if (r.status !== 200) return r;
+    }
+  }
+  const r = await post(`${url}${url.includes('?') ? '&' : '?'}up=${up}&size=${file.size}`, null, headers);
+  if (r.status === 409) sent.set(file, up); else sent.delete(file);
+  return r;
+}
 
 export async function api(path, body, opts = {}) {
   const init = { method: body === undefined && !opts.method ? 'GET' : (opts.method || 'POST'), headers: { 'X-Bridge': '1' }, credentials: 'same-origin' };
@@ -245,7 +283,7 @@ export function toast(msg, opts = {}) {
 export const toastErr = (e) => toast(e && e.message ? e.message : String(e), { err: true });
 
 // ---------- 대화상자 ----------
-export function modal({ title, body, foot, cls = '', onClose, dismiss = true }) {
+export function modal({ title, body, foot, cls = '', onClose, dismiss = true, focus = true }) {   // focus: false = 첫 입력칸으로 내려가지 않고 창 맨 위에서 시작
   const root = document.getElementById('modal-root');
   const close = () => { scrim.remove(); document.removeEventListener('keydown', onKey); onClose && onClose(); };
   const onKey = (e) => { if (e.key === 'Escape' && dismiss) { e.stopPropagation(); close(); } };
@@ -256,7 +294,8 @@ export function modal({ title, body, foot, cls = '', onClose, dismiss = true }) 
   const scrim = h('div.scrim', { onmousedown: (e) => { if (e.target === scrim && dismiss) close(); } }, box);
   root.appendChild(scrim);
   document.addEventListener('keydown', onKey);
-  setTimeout(() => { const f = box.querySelector('[autofocus], input, textarea, select'); f && f.focus(); }, 30);
+  if (focus) setTimeout(() => { const f = box.querySelector('[autofocus], input, textarea, select'); f && f.focus(); }, 30);
+  else { box.tabIndex = -1; box.focus({ preventScroll: true }); }
   return { close, box };
 }
 export function confirmDlg(title, text, { ok = L('확인', 'OK'), danger = false } = {}) {

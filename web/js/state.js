@@ -47,6 +47,7 @@ export const LLM_FEATS = [
   ['qsum', () => t('긴 질의 요약')],
   ['persona', () => t('페르소나')],
   ['decide', () => t('결정 도우미')],
+  ['planrev', () => t('기획서 페르소나 검토')],
   ['kofix', () => t('한국어 정제')],
 ];
 export const llmFeatName = (key) => { const f = LLM_FEATS.find((x) => x[0] === key); return f ? f[1]() : key; };
@@ -98,7 +99,7 @@ export function llmFeatModel(key) {
   return t('로컬 모델');
 }
 
-/** 기능(titles·tasks·digest·sumup·qsum·persona·decide·kofix)의 뒷일 모델 상태 {ok, why, paused, use, choice} | null(예전 서버) */
+/** 기능(titles·tasks·digest·sumup·qsum·persona·decide·planrev·kofix)의 뒷일 모델 상태 {ok, why, paused, use, choice} | null(예전 서버) */
 export function llmFeat(key) {
   const R = S.llmRoutes;
   return (R && R.features && R.features.find((f) => f.key === key)) || null;
@@ -240,6 +241,9 @@ function handle(ev) {
       S.sched = ev.items || [];
       emit('sched');
       return;
+    case 'cp': case 'rewound':    // 되돌릴 지점(rewind.js) — 보고 있는 세션의 사건
+      emit('sev', ev);
+      return;
     case 'codex':    // Codex 한도(Codex 기록에서 읽음 — 바뀌었을 때만)
       S.codex = ev.codex;
       emit('rate');
@@ -265,6 +269,9 @@ function handle(ev) {
       return;
     case 'persona':    // 업무 페르소나 분석 진행
       emit('persona', ev);
+      return;
+    case 'planrev':    // 기획서 페르소나 검토 진행
+      emit('planrev', ev);
       return;
     case 'mcp':        // MCP 서버 설정이 바뀜(다른 창에서 고침 포함)
       emit('mcp', ev);

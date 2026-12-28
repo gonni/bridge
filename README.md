@@ -16,10 +16,12 @@ Each session is a real [Claude Code](https://claude.com/claude-code) process run
 | **Pick a model per session** | Claude · a local model on your GPU (Qwen and the like) · Codex. Switch model, effort and permission mode from the composer |
 | **Turns survive disconnects** | Work keeps going when the server restarts or the browser closes |
 | **Auto-resume at the limit** | When the Claude limit resets, Bridge sends "continue" for you |
+| **Persona chooses · restore** | If the resumed work needs a choice, your persona can make it (opt-in). The code is committed first, so you can take the conversation and code back to that point |
 | **Decision helper** | Turns the "which way should I go?" at the end of a long answer into multiple choice |
 | **At a glance** | For every session that moved today: where it stands · what you need to decide · what is left |
 | **Task map** | A graph of topics and steps, linked to conversations and kept in sync |
-| **Project window** | To-dos · planning docs · created docs · URLs for each project in one place |
+| **Plans · persona review** | Collects the HTML plans made in a project and reviews them as you, a first-time user, a developer and more |
+| **Project window** | Plans · to-dos · created docs · URLs for each project in one place |
 | **GPU monitoring** | Utilisation · VRAM · RAM · job queue · local-model usage |
 | **Remote tools** | Terminal · files · git · dev-server relay · file links · app push |
 

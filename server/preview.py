@@ -29,6 +29,37 @@ SHIM = (b"<script>(function(){function M(){var d={};return{getItem:function(k){r
         b"key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}"
         b"['localStorage','sessionStorage'].forEach(function(n){try{window[n].getItem('_')}catch(e){"
         b"try{Object.defineProperty(window,n,{value:M(),configurable:true})}catch(_){}}})})();</script>")
+# 기획서 읽기 화면(web/js/plans.js)이 ?rv=1 로 열 때만 넣는다 — 이름 없는 출처라 바깥에서 문서 안을 만질 수 없어서, 문서 안에서 글자리를 찾아
+# 칠하고 옮겨 간다. 받는 말: marks(칠할 글들) · go(그 글로 가기) · scroll(자리 되돌리기), 보내는 말: ready · hit(칠한 곳을 누름) · at(지금 자리).
+# 글자·숫자만 남겨 견준다 — server/plandocs.py bare 와 같은 규칙
+LOCATOR = r"""<script>(function(){
+var P=window.parent;if(P===window)return;var ix=null,marks=[],W=/[\p{L}\p{N}]/u;
+function say(o){o.bridge='doc';P.postMessage(o,'*')}
+function build(){var s='',at=[],w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:function(n){
+return /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(n.parentNode.nodeName)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}}),n;
+while((n=w.nextNode())){var t=n.data,i=0;while(i<t.length){var c=String.fromCodePoint(t.codePointAt(i));if(W.test(c)){var l=c.toLowerCase();for(var k=0;k<l.length;k++){s+=l[k];at.push([n,i,c.length])}}i+=c.length}}
+return{s:s,at:at}}
+function bare(q){return Array.from(q).filter(function(c){return W.test(c)}).join('').toLowerCase()}
+function seen(r){var b=r.getClientRects();for(var i=0;i<b.length;i++)if(b[i].width&&b[i].height)return true;return false}
+function find(q,head){if(!ix)ix=build();q=bare(q||'');if(!q)return null;var i=-1,first=null;
+while((i=ix.s.indexOf(q,i+1))>=0){var a=ix.at[i],z=ix.at[i+q.length-1],r=document.createRange();r.setStart(a[0],a[1]);r.setEnd(z[0],z[1]+z[2]);
+var h=a[0].parentElement;if(seen(r)&&(!head||h.closest('h1,h2,h3,h4,h5,h6')))return r;first=first||r}
+if(first&&!seen(first))for(var e=first.startContainer.parentElement;e;e=e.parentElement)if(e.nodeName==='DETAILS')e.open=true;
+return first}
+function paint(name,rs){if(window.CSS&&CSS.highlights&&window.Highlight){if(rs.length)CSS.highlights.set(name,new Highlight(...rs));else CSS.highlights.delete(name)}}
+addEventListener('message',function(e){if(e.source!==P||!e.data||e.data.bridge!=='rv')return;var d=e.data;
+if(d.t==='marks'){marks=[];(d.list||[]).forEach(function(m){var r=find(m.q,m.head);if(r&&!m.head)marks.push([m.id,r])});paint('bridge-rv',marks.map(function(m){return m[1]}))}
+else if(d.t==='go'){var r=find(d.q,d.head);if(r){paint('bridge-rv-on',[r]);var b=r.getBoundingClientRect();
+if(!(window.CSS&&CSS.highlights)){var s=getSelection();s.removeAllRanges();s.addRange(r)}
+r.startContainer.parentElement.scrollIntoView({block:b.height>innerHeight?'start':'center',behavior:'smooth'})}say({t:'went',ok:!!r})}
+else if(d.t==='scroll')scrollTo({top:d.y||0,behavior:'instant'})});
+addEventListener('click',function(e){for(var i=0;i<marks.length;i++){var b=marks[i][1].getClientRects();for(var k=0;k<b.length;k++)
+if(e.clientX>=b[k].left&&e.clientX<=b[k].right&&e.clientY>=b[k].top&&e.clientY<=b[k].bottom){say({t:'hit',id:marks[i][0]});return}}});
+var tm=0;addEventListener('scroll',function(){if(!tm)tm=setTimeout(function(){tm=0;say({t:'at',y:scrollY})},200)},{passive:true});
+function ready(e){ix=null;say({t:'ready',done:!!e})}
+addEventListener('load',ready);addEventListener('DOMContentLoaded',function(){var s=document.createElement('style');
+s.textContent='::highlight(bridge-rv){background-color:rgba(255,196,0,.32);color:inherit}::highlight(bridge-rv-on){background-color:rgba(255,140,0,.6);color:inherit}';
+document.head.appendChild(s);ready()})})();</script>""".encode("utf-8")
 TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".html": "text/html", ".htm": "text/html",
          ".json": "application/json", ".wasm": "application/wasm", ".glb": "model/gltf-binary", ".gltf": "model/gltf+json",
          ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".map": "application/json", ".md": "text/plain",
@@ -149,22 +180,23 @@ def ctype(path):
     return t
 
 
-def html_bytes(path):
-    """HTML 본문 + 저장소 대체품(맨 앞 <head> 바로 뒤, 없으면 맨 앞)"""
+def html_bytes(path, locate=False):
+    """HTML 본문 + 저장소 대체품(맨 앞 <head> 바로 뒤, 없으면 맨 앞). locate = 글자리 찾기(LOCATOR)도"""
     with open(path, "rb") as f:
         data = f.read()
+    add = SHIM + LOCATOR if locate else SHIM
     low = data[:4096].lower()
     i = low.find(b"<head")
     if i >= 0:
         j = low.find(b">", i)
         if j >= 0:
-            return data[:j + 1] + SHIM + data[j + 1:]
+            return data[:j + 1] + add + data[j + 1:]
     i = low.find(b"<!doctype")
     if i >= 0:
         j = low.find(b">", i)
         if j >= 0:
-            return data[:j + 1] + SHIM + data[j + 1:]
-    return SHIM + data
+            return data[:j + 1] + add + data[j + 1:]
+    return add + data
 
 
 _latest = {}

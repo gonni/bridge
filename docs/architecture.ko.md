@@ -64,6 +64,16 @@ CLI는 서버의 자식이 아닙니다. `server/holder.py`가 tmux(`tmux -L bri
 - **초기화 감지**: 예상 시각(`resetsAt`) + 45초 뒤 Haiku에 한 단어를 보내(`runner.probe_rate`) 확인합니다. 다른 세션이 먼저 「허용」을 받았으면 건너뜁니다. 아직 막혔으면 새 시각까지, 확인 실패면 2 · 5 · 10 · 15분 간격.
 - **보내기**: 화면의 보내기와 같은 길(`app.deliver`). 세션이 바쁘면 끝난 뒤, 여럿이면 3초 간격. 앱 푸시 + `audit.log`의 `sched` 줄.
 
+## 페르소나 자동 선택 · 되돌릴 지점 (`server/autopick.py` · `server/checkpoint.py`)
+
+- 예약에 `pick`이 켜져 있으면 보낼 때 세션의 `autopick`이 켜집니다. 3초마다 상태를 보고, 골라야 해서 멈춘 세션이면 고릅니다: 질문 카드, 모델이 스스로 만든 계획 카드, 글로 묻고 끝난 턴(결정 도우미가 질문을 뽑음).
+- **예측**: `decide.predict(auto=True)`. 페르소나 자료가 밖으로 나가지 않게 로컬 모델만 씁니다. 꺼져 있으면 켜질 때까지 다시 시도합니다.
+- **남겨 두는 것**: 되돌릴 수 없는 선택(배포 · 푸시 · 외부 전송 · 폴더 밖 삭제 · 운영 자료 변경), 도구 권한 요청, 사용자가 「계획」 방식으로 둔 세션의 승인. 되돌릴 수 있는지는 모델이 판단하고, 판단이 빠지면 남겨 둡니다.
+- **끝나는 때**: 직접 보내기 · 중단 · 오류 · 한 번 이어 하기에 10번.
+- **지점**: 고르기 전에 만들고, 만들지 못하면 고르지 않습니다. git 저장소면 현재 브랜치에 커밋(`--no-verify`, 커밋되지 않은 변경 전부, `refs/bridge/cp/<id>`로도 붙잡음). 비밀로 보이는 파일 · 50MB 넘는 파일 · 안쪽 저장소는 뺍니다. 병합 · 리베이스 도중이면 브랜치를 건드리지 않는 보관용 커밋만 만듭니다.
+- **git이 아닌 폴더**: `checkpoints/shadow/`의 별도 저장소에 담습니다. 1MB 이하 글 파일만이라 그림 · 영상은 돌아오지 않습니다.
+- **되돌리기**: 먼저 지금 상태를 지점으로 남깁니다. 코드는 파일 내용만 바꾸고 브랜치와 커밋 기록은 그대로 둡니다. 대화는 `--resume-session-at`으로 같은 세션의 그 자리에서 이어 가고, 그 뒤 압축되었으면 그 지점까지 복사한 새 세션을 엽니다.
+
 ## 곁 대화 · 심층 · 울트라
 
 셋 다 `claude -p --resume <세션> --fork-session --no-session-persistence` + 읽기 전용 도구. 대화 전체를 보고 캐시를 함께 쓰며 기록을 남기지 않습니다.
@@ -75,7 +85,7 @@ CLI는 서버의 자식이 아닙니다. `server/holder.py`가 tmux(`tmux -L bri
 ## 자동 정리 모델 (`llmstate.py` · `llmroute.py`)
 
 - **`llmstate`**: `BRIDGE_LOCAL_LLMS`의 모델마다 `/models`(또는 `BRIDGE_LOCAL_LLM_HEALTH`)를 봅니다. 목록에 그 이름이 없으면 꺼진 것. 하나라도 꺼져 있으면 10초, 모두 살아 있으면 20초마다, 호출이 실패하면 곧바로 다시 봅니다. 바뀌면 화면에 `{"t": "llm"}`을 알립니다.
-- **`llmroute`**: 기능(`titles` · `tasks` · `digest` · `sumup` · `qsum` · `persona` · `decide` · `kofix`)마다 `active` · `model:<id>` · `claude` · `off`. 설정 `llm_routes`에 두고, 비면 `*`, 그것도 비면 `BRIDGE_HELPER`를 따릅니다. `kofix`는 Claude를 고를 수 없습니다.
+- **`llmroute`**: 기능(`titles` · `tasks` · `digest` · `sumup` · `qsum` · `persona` · `decide` · `planrev` · `kofix`)마다 `active` · `model:<id>` · `claude` · `off`. 설정 `llm_routes`에 두고, 비면 `*`, 그것도 비면 `BRIDGE_HELPER`를 따릅니다. `kofix`는 Claude를 고를 수 없습니다.
 - 정한 모델이 꺼져 있으면 그 기능은 부르지 않고 쉬었다가 돌아오면 이어 갑니다.
 
 ## 업무 지도 (`tasks.py` · `tasksync.py`)
@@ -84,6 +94,9 @@ CLI는 서버의 자식이 아닙니다. `server/holder.py`가 tmux(`tmux -L bri
 - 화면 · 텍스트 칸 · 프롬프트 칸 · `tb` · 자동화 모두 같은 조작(`add` · `update` · `log` · `link` · `edge` · `move` · `remove`)의 묶음입니다.
 - 자동화는 작업 스레드 하나로 차례로 돕니다(로컬 모델에 겹쳐 보내지 않도록). 턴 끝 동기화는 45초 모아서, 노드마다 간격 제한.
 - 모델의 답은 사본에 하나씩 적용해 보고, 틀린 조작만 뺍니다.
+- **현행화**(`taskflow.py`): 처음 읽는 대화는 하나씩 「단계」로 정리하고(동시에 4개, `tasks/reads/<세션>.json`), 모델은 그 단계를 어디에 묶을지만 정합니다. 상태 · 기록 · 앞뒤 순서 · 빠진 열린 일은 코드가 옮겨 적습니다. 이미 있는 노드와 같은 일인지는 따로 묻습니다.
+- **새 글만**(`taskread.py`): 대화 파일마다 글의 위치를 기억하고(`tasks/text_index.json`), 업무마다 읽은 위치 뒤만 넘깁니다. 새 글이 없으면 모델을 부르지 않습니다.
+- 모델이 꺼져 있으면 대화를 읽는 작업은 기다렸다가 이어 갑니다. 서버가 다시 떠도 하던 현행화를 이어 갑니다.
 
 ## 한눈에 (`digest.py`)
 
@@ -105,6 +118,14 @@ CLI는 서버의 자식이 아닙니다. `server/holder.py`가 tmux(`tmux -L bri
 - 사람이 적는 칸(`group` · `todos` · `roadmap` · `plan_docs` · `links`)은 프로젝트에 저장됩니다(`POST /api/projects/<id>`).
 - 저절로 찾는 것은 `GET /api/projects/<id>/info`가 모읍니다: 업무 지도의 열린 일 · 기획 문서 후보(뿌리와 `docs/` · `plan/` 등) · 대화에서 `Write`로 쓴 파일 · 대화에 나온 공개 주소 · 이 폴더의 파일 링크.
 - 대화 기록은 파일마다 읽은 위치를 기억해 늘어난 부분만 읽습니다.
+
+## 기획서 읽기 · 페르소나 검토 (`plandocs.py` · `planreview.py`)
+
+- **찾기**: 폴더의 `.html`을 훑어 `<title>`과 경로로 기획서 · 보고 · 그 밖을 가릅니다. 만든 대화는 대화 기록의 도구 입력에 그 경로가 처음 나온 곳입니다.
+- **읽기 화면**: HTML 미리 보기(`/p/<열쇠>/…`)에 `?rv=1`을 붙이면 글자리 찾기 스크립트(`preview.LOCATOR`)가 끼워집니다. 페이지는 이름 없는 출처라 화면과 `postMessage`로만 말합니다.
+- **검토**: 검토자마다 두 번 부릅니다. ① 의견 쓰기 → ② 의견마다 기획서와 대조(`wrong` · `known`은 뺌). 인용은 본문에 실제로 있는지 코드로 확인합니다(글자 · 숫자만 남겨 견줌).
+- 결과는 `planreview/<경로 지문>.json`, 진행은 `{"t": "planrev"}`. 직접 만든 검토자는 설정 `plan_personas`에 둡니다.
+- 「내 페르소나」는 `local_only`로 부릅니다. 페르소나 자료는 다른 검토자의 요청에 넣지 않습니다.
 
 ## MCP 서버 (`mcpman.py`)
 
@@ -157,13 +178,15 @@ server/
   btw.py  deep.py  sumup.py  kofix.py     곁 대화, 심층/울트라, 흐름 요약, 한국어 정제
   digest.py  persona.py                   한눈에, 업무 페르소나
   sched.py                                예약 지시
+  autopick.py  checkpoint.py              페르소나 자동 선택, 되돌릴 지점
   saferm.py                               rm 자동 허용 판정
   llmstate.py  llmroute.py                로컬 모델 감시, 기능별 모델 고르기
   projinfo.py                             프로젝트 창
+  plandocs.py  planreview.py              기획서 찾기 · 글 뽑기, 페르소나 검토
   tidy.py  sessref.py  preview.py         제목 · 보관, 대화 참조, 미리 보기 · 파일 링크
   relay.py  push.py  qsum.py  decide.py   개발 서버 중계, 앱 푸시, 질의 요약, 결정 도우미
   mcpman.py                               MCP 서버
-  tasks.py  tasksync.py  taskapi.py  taskconv.py   업무 지도
+  tasks.py  tasksync.py  taskflow.py  taskread.py  taskapi.py  taskconv.py   업무 지도
   gpu2.py  qwenuse.py  codexuse.py       GPU 서버 클라이언트, 로컬 모델 · Codex 사용량
   i18n.py  i18n_en.py                     화면 언어
 web/             index.html · js/(ES 모듈) · css/ · vendor/(xterm, marked, highlight.js, DOMPurify)

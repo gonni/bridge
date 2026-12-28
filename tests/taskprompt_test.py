@@ -1,4 +1,5 @@
-"""업무 지도 프롬프트 칸 실기 시험 — 임시 자료 폴더·포트(8294)에 실제 보드를 복사해 gpu2 Qwen4로 돌린다.
+"""업무 지도 프롬프트 칸 실기 시험 — 임시 자료 폴더·포트(8294)에 작은 보드를 만들어 gpu2 Qwen4로 돌린다
+(예전엔 실제 보드를 복사했는데, 그 보드의 노드가 바뀌면 시험이 깨졌다).
 
   /opt/homebrew/bin/python3.13 tests/taskprompt_test.py [--keep]
 
@@ -18,7 +19,23 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8294
 data = tempfile.mkdtemp(prefix="bridge-data-")
 os.makedirs(os.path.join(data, "tasks"))
-shutil.copy(os.path.expanduser("~/bridge-data/tasks/board.json"), os.path.join(data, "tasks", "board.json"))
+
+
+def _seed():
+    """Forest Fighter 출시(ff) 업무 하나와 딴 업무(saju) 하나 — 시험이 아는 id로."""
+    t = time.strftime("%Y-%m-%dT%H:%M:%S")
+    rows = [("ff", None, "Forest Fighter 스팀 출시", "doing"), ("saju", None, "사주 앱", "todo"), ("ff-sw", "ff", "Steamworks 가입", "doing"),
+            ("ff-fee", "ff", "앱 등록비 내기", "todo"), ("ff-assets", "ff", "스토어 자료 준비", "todo"), ("ff-build", "ff", "출시 빌드 점검", "todo"),
+            ("ff-page", "ff", "스토어 페이지 작성·검수", "todo"), ("ff-launch", "ff", "출시", "todo")]
+    nodes = {i: {"id": i, "parent": p, "title": n, "detail": "", "status": st, "tags": [], "due": "", "projects": [], "sessions": [], "log": [], "order": k,
+                 "created": t, "updated": t} for k, (i, p, n, st) in enumerate(rows)}
+    nodes["ff"]["analyzed"] = {"t": t, "sizes": {}}
+    edges = [{"from": a, "to": b} for a, b in (("ff-sw", "ff-fee"), ("ff-fee", "ff-page"), ("ff-assets", "ff-page"), ("ff-page", "ff-launch"), ("ff-build", "ff-launch"))]
+    with open(os.path.join(data, "tasks", "board.json"), "w", encoding="utf-8") as f:
+        json.dump({"rev": 1, "nodes": nodes, "edges": edges, "reads_v": 2}, f, ensure_ascii=False)
+
+
+_seed()
 env = dict(os.environ, BRIDGE_PORT=str(PORT), BRIDGE_DATA=data)
 env.pop("TASKBOARD_STATE", None)
 srv = subprocess.Popen([sys.executable, "-m", "server.app"], cwd=HERE, env=env)

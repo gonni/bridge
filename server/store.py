@@ -29,9 +29,12 @@ DEFAULT_SETTINGS = {
     "instance_name": "",         # 이 Bridge 인스턴스의 별칭 — 머리줄 로고 옆·브라우저 탭 제목에 보인다(여러 원격을 구분하려고)
     "auto_refresh": True,        # 자동 갱신 전체 스위치 — 끄면 제목 자동 짓기·업무 지도 자동 연결·동기화·진행 현황 자동 분석·긴 질의 자동 요약이 모두 쉰다(각 화면의 단추로 손으로)
     "llm_routes": {},            # 기능마다 뒷일 모델: {"*": 기본, "titles"|"tasks"|…: "active" | "model:<id>" | "claude" | "off"}(server/llmroute.py)
+    "plan_personas": [],         # 기획서 검토에 쓰는, 직접 만든 검토자 [{id, name, desc}](server/planreview.py)
     "auto_title": True,          # 사용자가 직접 정하지 않은 대화 제목을 로컬 모델이 내용에 맞게 다시 짓는다(server/tidy.py)
     "auto_archive_days": 3,      # 이만큼(일) 열지도 쓰지도 않은 대화를 보관 영역으로 옮긴다(목록만, 0 = 끔)
     "auto_resume": True,         # Claude 세션이 요금제 한도에 걸려 멈추면 「한도 초기화 뒤 이어 하기」를 저절로 예약(server/sched.py)
+    "auto_pick": False,          # 이어 하다가 골라야 할 것이 나오면 업무 페르소나가 대신 고르고 계속(server/autopick.py) — 새 예약의 기본값
+    "auto_pick_risky": False,    # 되돌릴 수 없는 선택(배포 · 푸시 · 외부 전송 · 폴더 밖 삭제)도 대신 고르기
     "auto_allow_bypass": True,   # 「모두 허용」 세션: CLI가 안전 확인으로 따로 묻는 도구 권한도 Bridge가 모두 대신 허용(뿌리 경로 rm 만 예외, runner._auto_allow)
     "auto_safe_rm": True,        # 위를 껐을 때만: 안전 확인 rm 중 /tmp·프로젝트 폴더 안 고정 경로만 대신 허용
     "lang": config.LANG,         # 화면 언어 ko | en — 로컬 모델이 쓰는 제목·요약 등도 이 언어로(server/i18n.py)

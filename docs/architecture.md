@@ -64,6 +64,16 @@ Permission requests arrive as stdio control messages, show as cards, and answers
 - **Detecting the reset**: at the expected time (`resetsAt`) + 45 s, one word goes to Haiku (`runner.probe_rate`). Skipped if another session already got "allowed". Still blocked → wait for the new time; check failed → retry after 2 · 5 · 10 · 15 minutes.
 - **Sending**: the same path as the Send button (`app.deliver`). After the turn if the session is busy, 3 s apart for several. App push + a `sched` line in `audit.log`.
 
+## Persona auto-pick · restore points (`server/autopick.py` · `server/checkpoint.py`)
+
+- A schedule with `pick` on turns on the session's `autopick` when it is sent. The server looks every 3 s and answers a session that stopped for a choice: question cards, plan cards the model made on its own, and turns that end with a written question (extracted by the decision helper).
+- **Prediction**: `decide.predict(auto=True)`, local model only, so persona data never leaves. If the model is down, it retries until it is back.
+- **Left for you**: choices that cannot be undone (deploy · push · sending things out · deleting outside the folder · changing production data), tool permission requests, and plan approval in sessions you put in plan mode. The model judges whether a choice can be undone; if the judgement is missing, the choice is left for you.
+- **Ends when**: you send something, interrupt, an error occurs, or after 10 choices per resume.
+- **Restore point**: made before each choice; no point, no choice. In a git repository it commits everything uncommitted to the current branch (`--no-verify`, also held by `refs/bridge/cp/<id>`). Likely secrets, files over 50 MB and nested repositories are left out. During a merge or rebase it only makes a side commit that does not touch the branch.
+- **Folders without git**: kept in a separate repository under `checkpoints/shadow/`. Text files up to 1 MB only, so images and video do not come back.
+- **Restoring**: the current state is saved as a point first. Code: only file contents change; the branch and its history stay. Conversation: the same session continues from there with `--resume-session-at`; if it was compacted since, a new session copied up to that point opens.
+
 ## Side chat · deep · ultra
 
 All three use `claude -p --resume <session> --fork-session --no-session-persistence` with read-only tools. They see the whole conversation, share the cache and leave no record.
@@ -75,7 +85,7 @@ All three use `claude -p --resume <session> --fork-session --no-session-persiste
 ## Helper model (`llmstate.py` · `llmroute.py`)
 
 - **`llmstate`**: checks `/models` (or `BRIDGE_LOCAL_LLM_HEALTH`) for each model in `BRIDGE_LOCAL_LLMS`. Missing name = down. Rechecks every 10 s if any is down, 20 s if all are up, and immediately after a failed call. Changes are pushed to the UI as `{"t": "llm"}`.
-- **`llmroute`**: per feature (`titles` · `tasks` · `digest` · `sumup` · `qsum` · `persona` · `decide` · `kofix`): `active` · `model:<id>` · `claude` · `off`. Stored in the `llm_routes` setting; empty falls back to `*`, then to `BRIDGE_HELPER`. `kofix` can't pick Claude.
+- **`llmroute`**: per feature (`titles` · `tasks` · `digest` · `sumup` · `qsum` · `persona` · `decide` · `planrev` · `kofix`): `active` · `model:<id>` · `claude` · `off`. Stored in the `llm_routes` setting; empty falls back to `*`, then to `BRIDGE_HELPER`. `kofix` can't pick Claude.
 - While the chosen model is down, the feature makes no calls and resumes when it is back.
 
 ## Task map (`tasks.py` · `tasksync.py`)
@@ -84,6 +94,9 @@ All three use `claude -p --resume <session> --fork-session --no-session-persiste
 - UI · text pane · prompt bar · `tb` · automation all produce batches of the same operations (`add` · `update` · `log` · `link` · `edge` · `move` · `remove`).
 - Automation runs one at a time on a worker thread (so it never piles onto the local model). End-of-turn sync batches for 45 s, rate-limited per node.
 - Model replies are applied one operation at a time to a copy; only the bad ones are dropped.
+- **Update from conversations** (`taskflow.py`): a conversation read for the first time is boiled down to "steps" (4 at a time, `tasks/reads/<session>.json`); the model only decides how those steps are grouped. Status · log · order · any open step it left out are carried over by code. Whether a step already exists on the board is asked separately.
+- **New messages only** (`taskread.py`): remembers message offsets per file (`tasks/text_index.json`) and sends only what comes after each task's read position. Nothing new means no model call.
+- If the model is off, jobs that read conversations wait and continue when it is back. A restarted server resumes an unfinished update.
 
 ## At a glance (`digest.py`)
 
@@ -105,6 +118,14 @@ Local model only, three stages.
 - Fields you write (`group` · `todos` · `roadmap` · `plan_docs` · `links`) are stored on the project (`POST /api/projects/<id>`).
 - Things found automatically are gathered by `GET /api/projects/<id>/info`: open task-map items · planning-doc candidates (root and `docs/` · `plan/` etc.) · files written with `Write` in conversations · public URLs from conversations · file links in this folder.
 - Transcripts are read incrementally, remembering the position per file.
+
+## Plans · persona review (`plandocs.py` · `planreview.py`)
+
+- **Finding**: scans the folder's `.html` files and sorts them into plans · reports · other by `<title>` and path. The conversation that made a plan is the one whose tool input first mentions its path.
+- **Reading page**: adding `?rv=1` to the HTML preview (`/p/<key>/…`) injects a text locator (`preview.LOCATOR`). The page has an opaque origin, so it talks to Bridge only through `postMessage`.
+- **Review**: two calls per reviewer. ① write comments → ② check each against the plan (`wrong` · `known` are removed). Code confirms that quotes really exist in the text (letters and digits only).
+- Results go to `planreview/<path hash>.json`, progress is `{"t": "planrev"}`. Your own reviewers are in the `plan_personas` setting.
+- "My persona" is called with `local_only`. Persona data is never put into other reviewers' requests.
 
 ## MCP servers (`mcpman.py`)
 
@@ -157,13 +178,15 @@ server/
   btw.py  deep.py  sumup.py  kofix.py     side chat, deep/ultra, flow summary, Korean clean-up
   digest.py  persona.py                   At a glance, work persona
   sched.py                                scheduled messages
+  autopick.py  checkpoint.py              persona auto-pick, restore points
   saferm.py                               rm auto-allow decisions
   llmstate.py  llmroute.py                local-model watch, per-feature model choice
   projinfo.py                             project window
+  plandocs.py  planreview.py              finding plans · extracting text, persona review
   tidy.py  sessref.py  preview.py         titles · archive, conversation references, preview · file links
   relay.py  push.py  qsum.py  decide.py   dev-server relay, app push, query summaries, decision helper
   mcpman.py                               MCP servers
-  tasks.py  tasksync.py  taskapi.py  taskconv.py   task map
+  tasks.py  tasksync.py  taskflow.py  taskread.py  taskapi.py  taskconv.py   task map
   gpu2.py  qwenuse.py  codexuse.py        GPU box client, local-model · Codex usage
   i18n.py  i18n_en.py                     UI language
 web/             index.html · js/ (ES modules) · css/ · vendor/ (xterm, marked, highlight.js, DOMPurify)

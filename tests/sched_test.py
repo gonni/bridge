@@ -220,6 +220,13 @@ got.clear()
 rr._on_result({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "API Error: 500"})
 time.sleep(0.2)
 check("다른 오류는 훅 안 부름", not got, got)
+# 한도가 풀린 뒤 새 턴을 보내면 그 턴이 끝나기 전이라도 「멈춤」 표시를 지운다(12-25 — 긴 턴 내내 띠가 남던 것)
+store.update_session(B, limit_hit=time.time(), limit_reset=123)
+rr.alive = lambda: True
+rr._write = lambda obj: None
+rr.state = "idle"
+rr.send_user([{"type": "text", "text": "이어서"}])
+check("새 턴을 보내면 「멈춤」 표시를 바로 지움", not store.session(B).get("limit_hit") and rr.state == "busy")
 
 print("\n%d OK, %d FAIL" % (ok, fail))
 sys.exit(1 if fail else 0)

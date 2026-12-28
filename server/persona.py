@@ -21,7 +21,7 @@ import time
 import traceback
 import urllib.error
 
-from . import config, digest, store, sumup, taskconv, tasksync
+from . import checkpoint, config, digest, store, sumup, taskconv, tasksync
 
 DIR = os.path.join(config.DATA, "persona")
 SESS_DIR = os.path.join(DIR, "sessions")
@@ -198,7 +198,8 @@ def _new_rec(sid, path):
             "interrupts": [], "rejects": [], "models": {}, "la": 0.0, "pend": {}, "obs": None, "obs_n": 0}
 
 
-_NOT_HUMAN = ("<task-notification>", "<side-sessions-event>", "<scheduled-task", "<bash-input>", "<bash-stdout>", "<local-command", "<command-name>", "[Orca:")
+_NOT_HUMAN = ("<task-notification>", "<side-sessions-event>", "<scheduled-task", "<bash-input>", "<bash-stdout>", "<local-command", "<command-name>", "[Orca:",
+              "[Bridge 자동 이어 하기]", "[Bridge auto-resume]")
 _ATTACH = re.compile(r"<attachments>.*?</attachments>", re.S)
 _PASTED = re.compile(r"<pasted_content[^>]*>(.*?)</pasted_content>", re.S)
 
@@ -306,6 +307,8 @@ def _scan_file(sid, path, rec):
             if isinstance(tur, dict) and isinstance(tur.get("questions"), list) and isinstance(tur.get("answers"), dict):
                 tid = next((b.get("tool_use_id") for b in c if isinstance(b, dict) and b.get("type") == "tool_result"), "")
                 t0 = pend.pop(tid, 0)
+                if tid in checkpoint.picked_tools(sid):      # 페르소나가 대신 고른 답(server/autopick.py)은 배우지 않는다
+                    continue
                 for q in tur["questions"]:
                     if not isinstance(q, dict):
                         continue

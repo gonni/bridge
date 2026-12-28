@@ -4,21 +4,21 @@
 import { h, icon, api, ago, toast, toastErr, confirmDlg, modal, LS, narrow } from './util.js';
 import { S, on, emit, llmPaused, llmFeat, llmFeatModel, llmRouteOpts, saveLlmRoute } from './state.js';
 import * as TX from './tasktext.js';
-import { t, tn, L } from './i18n.js';
+import { t, tn, L, EN_UI } from './i18n.js';
 
 const ST = ['todo', 'doing', 'blocked', 'done', 'drop'];
 // 상태 이름은 짧은 낱말이라 다른 화면 사전과 겹치지 않게 L()로 직접 고른다
 const B_BUSY = L('분석', 'AI');   // 업무 노드가 자동 정리 중일 때 붙는 작은 표 — 예전엔 「Qwen」
 const STK = { todo: L('대기', 'To do'), doing: L('진행', 'Doing'), blocked: L('막힘', 'Blocked'), done: L('완료', 'Done'), drop: L('보류', 'Dropped') };
-const LEAF_W = 210, LEAF_H = 74, HEAD = 40, PAD = 16, MIN_GW = 330, GX = 56, GY = 18, PACK_GAP = 28;
+const LEAF_W = 210, LEAF_H = 74, HEAD = 40, PAD = 16, MIN_GW = 330, GX = 56, GY = 18, PACK_GAP = 28, GROUP_ASPECT = 2.2;
 const JOB_KO = { queued: L('줄 섬', 'Queued'), running: L('분석 중', 'Analyzing'), applied: L('적용함', 'Applied'), ready: L('검토 대기', 'Awaiting review'),
   nochange: L('바뀐 것 없음', 'No changes'), error: L('실패', 'Failed'), reverted: L('되돌림', 'Reverted'), dismissed: L('덮음', 'Dismissed'),
   linked: L('연결함', 'Linked'), created: L('새 업무', 'New task'), ignored: L('관리 안 함', 'Not tracked'), skipped: L('건너뜀', 'Skipped') };
-const KIND_KO = { sync: L('진행 동기화', 'Progress sync'), build: L('그래프 짜기', 'Graph build'), place: L('자리 정하기', 'Placement'), prompt: L('프롬프트', 'Prompt') };
+const KIND_KO = { flow: L('현행화', 'Update'), sync: L('진행 동기화', 'Progress sync'), build: L('그래프 짜기', 'Graph build'), place: L('자리 정하기', 'Placement'), prompt: L('프롬프트', 'Prompt') };
 
 export const T = { sideOpen: LS.get('tasks.side', false), board: null, rev: -1, fh: '', view: null, sel: null, depth: LS.get('tasks.depth', 1),
   tf: { x: 40, y: 40, k: 1 }, fitNext: true, layout: null, rects: {}, meta: {}, page: null,
-  textOpen: LS.get('tasks.textPane', true), tx: { fmt: LS.get('tasks.textFmt2', 'json'), edit: false, baseRev: 0, err: '' }, pj: null };
+  live: {}, flowDone: null, textOpen: LS.get('tasks.textPane', true), tx: { fmt: LS.get('tasks.textFmt2', 'json'), edit: false, baseRev: 0, err: '' }, pj: null };
 let A = {};
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -44,6 +44,7 @@ export async function loadBoard(force) {
       if (d.same) return;
       T.base = d; T.rev = d.rev; T.fh = d.fh;
       T.board = d;
+      T.live = Object.fromEntries((d.jobs || []).map((j) => [j.id, j]));   // 줄에 있거나 도는 작업 — 화면을 새로 열어도 진행이 보이게
       if (T.pv) { T.pv = null; refreshPreview(); }   // 텍스트를 고치는 중이면 새 보드 위에 다시 미리보기
       if (T.view && !d.nodes[T.view]) T.view = null;
       if (T.sel && T.sel.type === 'node' && !d.nodes[T.sel.id]) T.sel = null;
@@ -59,6 +60,17 @@ const SEEN = new Map();   // 프롬프트 작업의 최근 알림 — 보내기 
 function onJob(j) {
   if (!j) return;
   if (T.page && T.sel && T.sel.type === 'node' && j.node === T.sel.id) loadJobs(j.node);
+  if (['queued', 'running'].includes(j.state)) T.live[j.id] = j; else delete T.live[j.id];
+  if (j.kind === 'flow') {
+    if (j.state === 'dismissed') return renderFlow();
+    if (!T.live[j.id] && T.page) {
+      T.flowDone = j;
+      if (j.state !== 'error') T.hl = new Set(j.changed || []);
+      if (j.n_applied && T.view) { T.fitNext = true; loadBoard(true); }   // 노드가 크게 바뀌면 보던 자리가 비어 버린다 — 새 그래프에 다시 맞춘다
+    }
+    renderFlow();
+    if (tasksPageActive() && (!T.view || flowNode() === j.node)) return;   // 현행화 줄이 보여 준다
+  }
   if (j.kind === 'prompt') { SEEN.set(j.id, j); if (SEEN.size > 20) SEEN.delete(SEEN.keys().next().value); }
   if (j.kind === 'prompt' && T.pj && j.id === T.pj.id) {
     T.pj = { ...T.pj, ...j };
@@ -134,6 +146,27 @@ function dag(ids, edges, size) {
   return { X, Y, W: Math.max(0, x - GX), H: Math.max(0, ...ids.map((i) => Y[i] + size[i].h)) };
 }
 
+// 길게 이어진 흐름은 화면 비율에 맞게 여러 단으로 접는다(열네 칸을 한 줄로 늘이면 읽을 수 없다). 접어서 훨씬 크게 보일 때만.
+function fold(ids, edges, size, aspect) {
+  const whole = dag(ids, edges, size);
+  const xs = [...new Set(ids.map((i) => whole.X[i]))].sort((a, b) => a - b);
+  const scale = (L) => Math.min(aspect / Math.max(1, L.W), 1 / Math.max(1, L.H));
+  let best = whole, bestK = scale(whole) * 1.3;
+  for (let rows = 2; rows <= Math.min(6, Math.floor(xs.length / 3)); rows++) {
+    const per = Math.ceil(xs.length / rows), X = {}, Y = {};
+    let y = 0, W = 0;
+    for (let r = 0; r * per < xs.length; r++) {
+      const band = new Set(xs.slice(r * per, (r + 1) * per)), g = ids.filter((i) => band.has(whole.X[i])), set = new Set(g);
+      const L = dag(g, edges.filter((e) => set.has(e.from) && set.has(e.to)), size);
+      g.forEach((i) => { X[i] = L.X[i]; Y[i] = y + L.Y[i]; });
+      y += L.H + GY * 2; W = Math.max(W, L.W);
+    }
+    const L = { X, Y, W, H: y - GY * 2 }, k = scale(L);
+    if (k > bestK) { best = L; bestK = k; }
+  }
+  return best;
+}
+
 // 맨 바깥: 서로 이어지지 않은 덩어리(업무)들을 화면 비율에 맞게 여러 단으로
 function pack(ids, edges, size, aspect) {
   const comp = {}; const find = (i) => (comp[i] === i ? i : (comp[i] = find(comp[i])));
@@ -141,8 +174,8 @@ function pack(ids, edges, size, aspect) {
   edges.forEach((e) => { comp[find(e.from)] = find(e.to); });
   const groups = [], seen = {};
   ids.forEach((i) => { const r = find(i); if (!(r in seen)) { seen[r] = groups.length; groups.push([]); } groups[seen[r]].push(i); });
-  if (groups.length <= 1) return dag(ids, edges, size);
-  const parts = groups.map((g) => { const set = new Set(g); return { g, L: dag(g, edges.filter((e) => set.has(e.from)), size) }; });
+  if (groups.length <= 1) return fold(ids, edges, size, aspect);
+  const parts = groups.map((g) => { const set = new Set(g); return { g, L: fold(g, edges.filter((e) => set.has(e.from)), size, aspect) }; });
   const area = parts.reduce((s, p) => s + (p.L.W + PACK_GAP) * (p.L.H + PACK_GAP), 0);
   // 두 방식(세로 단 채우기 · 가로 줄 채우기)을 여러 목표 크기로 해 보고, 화면 비율에서 가장 크게 보이는 것을 고른다
   const colPack = (targetH) => {
@@ -184,18 +217,24 @@ function layoutLevel(pid, depthLeft, aspect) {
   const size = {}, inner = {};
   for (const id of ids) {
     if (depthLeft > 0 && kids(id).length) {
-      const L = layoutLevel(id, depthLeft - 1, 0);
+      const L = layoutLevel(id, depthLeft - 1, GROUP_ASPECT);
       inner[id] = L;
       size[id] = { w: Math.max(L.w + PAD * 2, MIN_GW), h: L.h + HEAD + PAD };
     } else size[id] = { w: LEAF_W, h: LEAF_H };
   }
-  const { X, Y, W, H } = aspect ? pack(ids, edges, size, aspect) : dag(ids, edges, size);
+  const { X, Y, W, H } = pack(ids, edges, size, aspect);
   return { items: ids.map((id) => ({ id, x: X[id], y: Y[id], w: size[id].w, h: size[id].h, inner: inner[id] })), edges, w: W, h: H };
 }
 
 // ======================================================================== 그리기(가운데 화면·작은 지도 공용)
 
 const anchorY = (r) => r.y + (r.h > LEAF_H + 4 ? HEAD / 2 : r.h / 2);
+
+// 다음 단으로 넘어가는 선 — 카드 위를 가로지르지 않고 단 사이(my)로 돌아간다
+function turnBack(x1, y1, x2, y2, my) {
+  const a = x1 + 14, b = x2 - 10, r = 8, s1 = Math.sign(my - y1) || 1, s2 = Math.sign(y2 - my) || 1;
+  return `M${x1},${y1} H${a - r} Q${a},${y1} ${a},${y1 + r * s1} V${my - r * s1} Q${a},${my} ${a - r},${my} H${b + r} Q${b},${my} ${b},${my + r * s2} V${y2 - r * s2} Q${b},${y2} ${b + r},${y2} H${x2}`;
+}
 
 function drawLevel(L, ox, oy, g, rects, sel) {
   for (const it of L.items) {
@@ -225,7 +264,7 @@ function drawLevel(L, ox, oy, g, rects, sel) {
     const a = rects[e.from], b = rects[e.to];
     const ya = anchorY(a), yb = anchorY(b);
     const x1 = a.x + a.w, x2 = b.x - 2, dx = Math.max(30, (x2 - x1) / 2);
-    const d = `M${x1},${ya} C${x1 + dx},${ya} ${x2 - dx},${yb} ${x2},${yb}`;
+    const d = x2 > x1 ? `M${x1},${ya} C${x1 + dx},${ya} ${x2 - dx},${yb} ${x2},${yb}` : turnBack(x1, ya, x2, yb, yb > ya ? b.y - GY : b.y + b.h + GY / 2);
     const hi = selId && (e.from === selId || e.to === selId);
     const selE = sel && sel.type === 'edge' && sel.from === e.from && sel.to === e.to;
     const done = ['done', 'drop'].includes(AG(e.from).status);
@@ -292,11 +331,13 @@ function buildPage() {
     h('div.tk-legend', ...ST.map((s) => h('span', h('i.tk-dot.st-' + s), STK[s])), h('span.sep'),
       h('span', t('→ 순차')), h('span', t('세로로 나란히 = 병렬')), h('span.sep'),
       h('span', h('b.tk-badge.ready', B_NOW), t('시작 가능')), h('span', h('b.tk-badge.fresh', B_FRESH), t('동기화 전')), h('span', h('b.tk-badge.busy', B_BUSY), t('모델이 읽는 중'))));
-  const empty = h('div.tk-empty', { hidden: true }, h('p'), h('button.btn.primary', { onclick: () => addDialog({ parent: T.view }) }, t('+ 추가')));
+  const empty = h('div.tk-empty', { hidden: true }, h('p'), h('div.tk-acts', h('button.btn.primary', { onclick: () => addDialog({ parent: T.view }) }, t('+ 추가')),
+    h('button.btn', { onclick: () => flowDlg(T.view) }, icon('refresh'), t('대화를 읽고 채우기'))));
   const topics = h('div.tk-topics');
+  const flow = h('div.tk-flow');
   const grid = h('div.tk-grid', { hidden: true });
   const dock = buildDock();
-  stage.append(empty, topics, grid, h('div.tk-pv-badge', t('미리보기 · 텍스트대로 그린 모습(저장 전)')));
+  stage.append(empty, topics, flow, grid, h('div.tk-pv-badge', t('미리보기 · 텍스트대로 그린 모습(저장 전)')));
   const side = h('div.tk-side');
   const text = buildText();
   // 주제 화면: 위 그래프 · 가운데 텍스트(JSON·Markdown) · 아래 프롬프트 (12-09 사용자 그림대로)
@@ -311,7 +352,7 @@ function buildPage() {
     h('button.icon-btn', { title: t('자동화 설정'), onclick: settingsDlg }, icon('sparkle')),
     h('button.icon-btn', { title: t('변경 기록'), onclick: historyDlg }, icon('clock')),
     h('button.icon-btn', { title: t('되돌리기 (⌘Z)'), onclick: undo }, icon('refresh')));
-  T.page = { root, svg, world, g, stage, side, empty, crumbs, tools, depth, topics, grid, dock, text, active: false };
+  T.page = { root, svg, world, g, stage, side, empty, crumbs, tools, depth, topics, flow, grid, dock, text, active: false };
   wireStage();
   new ResizeObserver(() => { if (T.page.active) applyTf(); }).observe(stage);
 }
@@ -327,6 +368,7 @@ function renderPage() {
   P.depth.hidden = !T.view;
   P.tools.querySelector('.btn.primary').lastChild.textContent = T.view ? L('단계', 'Step') : L('업무', 'Task');
   renderTopics();
+  renderFlow();
   const overview = !T.view;
   P.stage.classList.toggle('overview', overview);
   P.grid.hidden = !overview;
@@ -349,6 +391,7 @@ function renderPage() {
   P.svg.classList.toggle('preview', !!T.pv);
   P.stage.classList.toggle('previewing', !!T.pv);
   if (T.pv) for (const id of T.pv.changed) P.g.nodes.querySelectorAll(`.tk-n[data-id="${CSS.escape(id)}"]`).forEach((n) => n.classList.add('tk-pv'));
+  if (T.hl) for (const id of T.hl) P.g.nodes.querySelectorAll(`.tk-n[data-id="${CSS.escape(id)}"]`).forEach((n) => n.classList.add('tk-chg'));
   const none = !kids(T.view).length;
   P.empty.hidden = !none;
   if (none) {
@@ -439,11 +482,12 @@ function fit() {
   const L = T.layout, r = T.page.stage.getBoundingClientRect();
   if (!L || !L.w || !r.width) { T.tf = { x: 30, y: 30, k: 1 }; return applyTf(); }
   // 너무 작아 글자가 안 읽히면 0.6배에서 멈추고 왼쪽 위부터 보여 준다(나머지는 끌어서)
-  const top = 64, bot = 46;
+  const top = 64, bot = 46 + 38;   // 38 = 현행화 줄 높이
   const k = Math.min(1.15, (r.width - 60) / L.w, (r.height - top - bot) / L.h);
   T.tf.k = Math.max(0.8, k);
   T.tf.x = L.w * T.tf.k > r.width - 40 ? 24 : (r.width - L.w * T.tf.k) / 2;
-  T.tf.y = L.h * T.tf.k > r.height - top - bot ? top : Math.max(top, top + (r.height - top - bot - L.h * T.tf.k) / 2);
+  const first = L.items.reduce((a, i) => (i.x < a.x || (i.x === a.x && i.y < a.y) ? i : a), L.items[0]);   // 높은 그래프에서 첫 칸이 화면 밖으로 내려가지 않게
+  T.tf.y = L.h * T.tf.k > r.height - top - bot ? top - (first.y * T.tf.k > (r.height - top - bot) * 0.6 ? first.y * T.tf.k : 0) : Math.max(top, top + (r.height - top - bot - L.h * T.tf.k) / 2);
   applyTf();
 }
 function zoomAt(f, cx, cy) {
@@ -596,7 +640,7 @@ function overviewSide() {
     h('div.tk-note', t('노드를 누르면 자세히 보고 고칩니다. 두 번 누르면 안으로 들어갑니다. 노드 오른쪽 끝 동그라미를 끌어 다른 노드에 놓으면 순차 연결입니다.')),
     T.view ? h('div.tk-acts', { style: { marginTop: '8px' } }, h('button.btn.small', { onclick: () => select({ type: 'node', id: T.view }) }, t('이 업무 편집'))) : null,
     h('div.tk-auto', icon('sparkle'), h('span', t('자동화({0}): ', llmFeatModel('tasks')),
-      [st.auto_place && t('새 대화 자리 정하기'), st.auto_sync && t('턴 끝 동기화'), st.auto_build && t('새 업무 그래프')].filter(Boolean).join(' · ') || t('꺼짐'),
+      [st.auto_place && t('새 대화 자리 정하기'), st.auto_sync && t('새 내용 이어서 반영'), st.auto_build && t('새 업무 그래프')].filter(Boolean).join(' · ') || t('꺼짐'),
       st.auto_apply ? t(' (바로 적용)') : t(' (변경안 검토)'),
       S.settings && S.settings.auto_refresh === false ? h('b.tk-paused', t(' — 자동 갱신 전체 꺼짐(설정)이라 쉬는 중')) : llmPaused('tasks') ? h('b.tk-paused', t(' — 로컬 모델 꺼짐, 켜지면 이어서')) : null),
       h('a', { onclick: settingsDlg }, t('설정'))),
@@ -642,7 +686,8 @@ export function nodeDetail(id, { inPage } = {}) {
     h('h4', t('설명')), detail,
     h('h4', t('자동 정리') + ' ', (T.board.busy || []).includes(id) ? h('span.chip.accent', t('분석 중')) : null),
     h('div.tk-acts',
-      h('button.btn.small' + (T.board.fresh[id] ? '.primary' : ''), { title: t('연결된 대화를 읽고 상태·기록·새 단계를 반영'), onclick: () => runJob(id, 'sync') }, icon('refresh'), t('진행 동기화')),
+      h('button.btn.small' + (T.board.fresh[id] ? '.primary' : ''), { title: t('새로 오간 대화만 읽고 상태·기록·새 단계를 반영'), onclick: () => runJob(id, 'sync') }, icon('refresh'), t('새 내용 반영')),
+      h('button.btn.small', { title: t('읽을 대화를 골라 그래프와 진행 상태를 지금에 맞춤'), onclick: () => flowDlg(id) }, t('대화 골라 현행화')),
       h('button.btn.small', { title: t('설명·대화로 하위 단계를 짬'), onclick: () => runJob(id, 'build') }, icon('sparkle'), t('하위 그래프 짜기'))),
     jobsBox,
     h('h4', t('노드 더하기')),
@@ -719,7 +764,7 @@ function jobItem(j) {
   return h('div.tk-item.click', { onclick: () => openJob(j.id) },
     h('div.grow', h('div.t', `${KIND_KO[j.kind] || j.kind} · ${JOB_KO[j.state] || j.state}`,
       j.state === 'applied' ? t(' {0}건', j.n_applied || 0) : '', live ? h('span.tk-spin') : null,
-      j.trigger === 'turn' || j.trigger === 'first' ? h('span.chip', { style: { marginLeft: '6px' } }, L('자동', 'Auto')) : null),
+      ['turn', 'first', 'follow'].includes(j.trigger) ? h('span.chip', { style: { marginLeft: '6px' } }, L('자동', 'Auto')) : null),
     h('div.s', j.summary || j.error || (j.title ? `「${j.title}」` : ''))),
     h('span.tk-note', (j.created || '').slice(5, 16).replace('T', ' ')));
 }
@@ -730,6 +775,221 @@ async function runJob(id, kind) {
     toast(t('「{0}」 {1}을 시작했습니다({2}) — 보통 10~40초', N(id).title, KIND_KO[kind], llmFeatModel('tasks')));
     loadBoard(true);
   } catch (e) { toastErr(e); }
+}
+
+// ======================================================================== 현행화 — 고른 대화를 읽고 그래프·진행 상태를 지금에 맞춘다(server/taskflow.py)
+
+// 지금 보는 자리에서 현행화할 노드: 대화나 폴더가 연결된 가장 가까운 노드, 없으면 주제
+function flowNode() {
+  if (!T.view || !T.board || !N(T.view)) return null;
+  return [T.view, ...ancestors(T.view)].find((x) => N(x).flow || (N(x).sessions || []).length || (N(x).projects || []).length) || topicOf(T.view);
+}
+const scopeOf = (id) => [id, ...descendants(id)];
+// 다른 일도 함께 받는 모델이라 두 배까지 걸린다(실측: 대화 13개가 한가할 때 54초, 바쁠 때 104초)
+const etaText = (s) => s < 30 ? t('약 {0}~{1}초', Math.max(5, Math.round(s / 5) * 5), Math.max(10, Math.round(s * 2 / 10) * 10)) : t('약 {0}~{1}분', Math.max(1, Math.round(s / 60)), Math.max(2, Math.ceil(s * 2 / 60)));
+const flowJob = (id) => Object.values(T.live).find((j) => j.kind === 'flow' && (!id || j.node === id));
+const one = (x) => x.toFixed(1).replace(/\.0$/, '');
+function chars(n) {
+  if (n >= 10000 && !EN_UI) return t('{0}만 자', one(n / 10000));
+  return n >= 1000 ? (EN_UI ? one(n / 1000) + 'k chars' : t('{0}천 자', one(n / 1000))) : t('{0}자', n);
+}
+
+function countsText(c) {
+  c = c || {};
+  return [[c.add, t('단계 {0} 추가', c.add)], [(c.status || 0) + (c.update || 0), t('상태·내용 {0} 고침', (c.status || 0) + (c.update || 0))], [c.log, t('기록 {0}', c.log)],
+    [(c.edge || 0) + (c.unedge || 0) + (c.move || 0), t('순서 {0}', (c.edge || 0) + (c.unedge || 0) + (c.move || 0))], [c.remove, t('지움 {0}', c.remove)]].filter((x) => x[0]).map((x) => x[1]).join(' · ');
+}
+
+function renderFlow() {
+  const P = T.page;
+  if (!P || !P.active || !T.board) return;
+  clearInterval(T.flowTimer);
+  const id = flowNode();
+  const live = flowJob(id), done = T.flowDone && (!id || T.flowDone.node === id) ? T.flowDone : null;
+  const cls = 'tk-flow' + (live ? ' busy' : done ? ' ' + done.state : '');
+  const btn = (label, fn, primary, title) => h('button.btn.small' + (primary ? '.primary' : ''), { onclick: fn, title: title || null }, label);
+  if (live) {
+    const p = live.progress || { done: 0, total: 1 };
+    const wait = Object.values(T.live).filter((j) => j.kind === 'flow').length - 1;
+    const sec = h('span.tk-note.num');
+    const tick = () => { sec.textContent = live.t0 ? t('{0}초', Math.max(0, Math.round(Date.now() / 1000 - live.t0))) : ''; };
+    tick(); T.flowTimer = setInterval(tick, 1000);
+    P.flow.className = cls;
+    P.flow.replaceChildren(h('span.tk-spin'), h('b', id ? KIND_KO.flow : `${KIND_KO.flow} · ${live.title || ''}`),
+      h('span.txt', p.what === 'wait' ? t('로컬 모델이 꺼져 있습니다 — 켜지면 이어서 합니다') : live.state === 'queued' ? t('앞선 작업이 끝나기를 기다리는 중') : p.what === 'read' ? t('대화를 읽는 중 {0}/{1}', Math.min(p.done + 1, Math.max(1, p.total - 1)), Math.max(1, p.total - 1)) : t('그래프에 맞추는 중'),
+        !id && wait > 0 ? t(' · 뒤에 {0}개', wait) : ''),
+      p.what === 'wait' ? btn(t('그만두기'), async () => { try { await api('/api/tasks/job/cancel', { id: live.id }); loadBoard(true); } catch (e) { toastErr(e); } })
+        : h('div.tk-prog', h('i', { style: { width: Math.round(100 * (p.done + 0.3) / Math.max(1, p.total)) + '%' } })), sec);
+    return;
+  }
+  if (done) {
+    const n = done.n_applied || 0;
+    const close = () => { T.flowDone = null; T.hl = null; renderPage(); };
+    P.flow.className = cls;
+    P.flow.replaceChildren(
+      done.state === 'error' ? h('b.err', t('현행화 실패')) : done.state === 'ready' ? h('b', t('변경안 {0}건 — 검토 대기', done.n_ops)) : done.state === 'applied' ? h('b.ok', t('현행화함')) : h('b', JOB_KO[done.state] || done.state),
+      h('span.txt', { title: done.error || done.summary || '' }, id ? '' : `${done.title || ''} · `, done.state === 'applied' && n ? countsText(done.counts) + ' — ' : '', done.error || done.summary || ''),
+      btn(t('자세히'), () => openJob(done.id)),
+      done.state === 'applied' && n ? btn(t('되돌리기'), async () => {
+        try { await api('/api/tasks/job/revert', { id: done.id }); T.flowDone = null; T.hl = null; await loadBoard(true); renderPage(); toast(t('되돌렸습니다')); } catch (e) { toastErr(e); }
+      }) : null,
+      done.state === 'error' ? btn(t('다시'), () => { T.flowDone = null; startFlow({ node: done.node }); }) : null,
+      h('button.icon-btn.sm', { title: t('닫기'), onclick: close }, icon('x')));
+    return;
+  }
+  P.flow.className = cls;
+  if (!id) {
+    const news = kids(null).filter((n) => scopeOf(n.id).some((x) => T.board.fresh[x])).length;
+    P.flow.replaceChildren(icon('refresh'), h('b', KIND_KO.flow),
+      h('span.txt', news ? tn(news, '새로 오간 대화가 있는 업무 {0}개', '{0} task has new conversation', '{0} tasks have new conversation') : t('모든 업무가 연결된 대화까지 반영되어 있습니다')),
+      news ? btn(t('모두 현행화'), flowAll, true, t('업무마다 새로 오간 대화만 읽어 반영합니다')) : null,
+      btn(t('프로젝트 대화로 현행화'), () => flowDlg(null), !news, t('프로젝트와 읽을 대화를 골라 업무의 그래프와 진행 상태를 맞춥니다')));
+    return;
+  }
+  const n = N(id), scope = scopeOf(id);
+  const ses = new Set(scope.flatMap((x) => N(x).sessions || []));
+  const news = scope.some((x) => T.board.fresh[x]);
+  const at = (n.analyzed || {}).t;
+  const read = ses.size && at;
+  P.flow.replaceChildren(icon('refresh'), h('b', KIND_KO.flow),
+    h('span.txt', { title: n.title }, id !== T.view ? `「${n.title}」 · ` : '',   // i18n-ok
+      ses.size ? tn(ses.size, '대화 {0}개 연결', '{0} linked conversation', '{0} linked conversations') : (n.projects || []).length ? t('폴더만 연결됨 — 아직 읽은 대화 없음') : t('연결된 대화 없음 — 읽을 대화를 골라 주세요'),
+      read ? t(' · 마지막 반영 {0}', ago(at)) : ''),
+    news ? h('b.tk-badge.fresh', B_FRESH) : null,
+    read ? btn(t('지난 결과'), () => lastFlow(id), false, t('마지막 현행화에서 무엇이 바뀌었는지 봅니다')) : null,
+    ses.size ? btn(t('새 내용 반영'), () => startFlow({ node: id }), news, t('마지막으로 읽은 뒤 새로 오간 대화만 반영합니다')) : null,
+    btn(t('대화 골라 현행화'), () => flowDlg(id), !ses.size, t('읽을 대화를 골라 그래프와 진행 상태를 지금에 맞춤')));
+}
+
+// 끝난 뒤에 화면을 열었어도 무엇이 바뀌었는지 보고 되돌릴 수 있게
+async function lastFlow(id) {
+  try {
+    const j = (await api('/api/tasks/jobs?n=20&node=' + encodeURIComponent(id))).find((x) => x.kind === 'flow' || x.kind === 'sync');
+    if (!j) return toast(t('남아 있는 현행화 기록이 없습니다'));
+    T.flowDone = j; T.hl = j.state === 'applied' ? new Set(j.changed || []) : null;
+    renderPage();
+  } catch (e) { toastErr(e); }
+}
+
+async function startFlow(body) {
+  try {
+    const j = await api('/api/tasks/flow', body);
+    if (!T.live[j.id] && ['queued', 'running'].includes(j.state)) T.live[j.id] = j;
+    T.flowDone = null; T.hl = null;
+    await loadBoard(true);
+    renderFlow();
+    return j;
+  } catch (e) { toastErr(e); return null; }
+}
+
+async function flowAll() {
+  try {
+    const r = await api('/api/tasks/flow', { all: true });
+    T.flowDone = null;
+    toast(r.jobs.length ? tn(r.jobs.length, '업무 {0}개를 차례로 현행화합니다', 'Updating {0} task', 'Updating {0} tasks one by one') : t('새로 오간 대화가 없습니다'));
+    loadBoard(true);
+  } catch (e) { toastErr(e); }
+}
+
+const NEW = '+new';
+async function flowDlg(nodeId) {
+  const st = { node: nodeId || '', cwd: '', items: [], on: new Set(), touched: false, fresh: false, seq: 0 };
+  const cur = S.cur && S.sessions.get(S.cur);
+  const folders = new Map();   // 폴더 → 이름(이 업무의 폴더 먼저, 그다음 Bridge 프로젝트)
+  const addF = (p, name) => { if (p && !folders.has(p)) folders.set(p, name || p.split('/').pop()); };
+  if (nodeId) for (const x of [...scopeOf(nodeId), ...ancestors(nodeId)]) for (const p of N(x).projects || []) addF(p);
+  st.cwd = [...folders.keys()][0] || (nodeId ? '' : (cur && cur.cwd) || '');
+  for (const p of S.projects || []) addF(p.path, p.name);
+  addF(st.cwd);
+  const owners = (cwd) => Object.values(T.board.nodes).filter((n) => (n.projects || []).includes(cwd)).map((n) => n.id).sort((a, b) => ancestors(a).length - ancestors(b).length);
+  const fSel = h('select.input', { onchange: (e) => { st.cwd = e.target.value; if (!nodeId) st.node = owners(st.cwd)[0] || NEW; drawTask(); load(); } });
+  const tSel = h('select.input', { onchange: (e) => { st.node = e.target.value; drawTask(); load(); } });
+  const name = h('input.input', { placeholder: t('새 업무 이름') });
+  const list = h('div.tk-list.tk-src');
+  const sum = h('div.tk-note'), eta = h('span.tk-note', { style: { marginRight: 'auto' } });
+  const again = h('input', { type: 'checkbox', onchange: (e) => { st.fresh = e.target.checked; draw(); } });
+  const go = h('button.btn.primary', { onclick: run }, KIND_KO.flow);
+  const drawFolders = () => fSel.replaceChildren(h('option', { value: '' }, nodeId ? t('(연결된 대화만)') : t('폴더를 고르세요')),
+    [...folders].map(([p, nm]) => h('option', { value: p, selected: p === st.cwd ? true : null }, `${nm} — ${short(p)}`)));
+  const drawTask = () => {
+    const own = owners(st.cwd), top = topicList().filter((x) => !own.includes(x));
+    const opt = (x) => h('option', { value: x, selected: x === st.node ? true : null }, pathOf(x));
+    const keep = st.node && st.node !== NEW && ![...own, ...top].includes(st.node) ? [st.node] : [];
+    tSel.replaceChildren(h('option', { value: NEW, selected: st.node === NEW ? true : null }, t('+ 새 업무로 만들기')),
+      own.length ? h('optgroup', { label: t('이 폴더의 업무') }, own.map(opt)) : null, h('optgroup', { label: t('다른 업무') }, [...keep, ...top].map(opt)));
+    name.hidden = st.node !== NEW;
+    if (st.node === NEW && !name.value) name.value = folders.get(st.cwd) || '';
+  };
+  const want = (x) => st.on.has(x.id);
+  const amount = (x) => st.fresh ? x.chars : x.new_chars;
+  const draw = () => {
+    list.replaceChildren(st.items.map((x) => {
+      const other = x.links.filter((l) => !l.inside);
+      return h('label.tk-item.click' + (want(x) ? '.on' : ''), h('input', { type: 'checkbox', checked: want(x) ? true : null, onchange: (e) => { e.target.checked ? st.on.add(x.id) : st.on.delete(x.id); draw(); } }),
+        h('div.grow', h('div.t', x.title), h('div.s', [ago(x.last), t('질의 {0}', x.turns), chars(x.chars)].join(' · '),
+          other.length ? t(' · 다른 업무 「{0}」에 연결됨', other[0].title) : '', x.cwd !== st.cwd ? ' · ' + short(x.cwd) : '')),
+        x.live === 'busy' ? h('span.chip.bad', L('작업 중', 'Running')) : x.live === 'ask' ? h('span.chip.warn', L('답 기다림', 'Waiting')) : null,
+        x.auto ? h('span.chip', { title: t('프로그램이 띄운 대화') }, L('자동 실행', 'Automated')) : null,
+        !x.new_chars ? h('span.chip.ok', L('반영됨', 'Read')) : x.read ? h('b.tk-badge.fresh', x.new_turns ? t('새 질의 {0}', x.new_turns) : t('새 답')) : null,
+        h('button.btn.small', { onclick: (e) => { e.preventDefault(); viewTranscript(x.id); } }, t('보기')));
+    }));
+    if (!st.items.length) list.replaceChildren(h('div.tk-note', st.cwd || nodeId ? t('이 폴더에서 돈 대화가 없습니다.') : t('프로젝트 폴더를 고르면 그 폴더에서 돈 대화가 나옵니다.')));
+    const on = st.items.filter(want), total = on.reduce((s, x) => s + amount(x), 0);
+    sum.textContent = st.items.length ? t('{0}개 중 {1}개 고름 · 읽을 글 {2}', st.items.length + (st.more || 0), on.length, chars(total)) + (st.more ? t(' (최근 {0}개만 보임)', st.items.length) : '') : '';
+    const f = llmFeat('tasks');
+    // 처음 읽는 대화는 하나씩 정리한 뒤(4개씩 동시에) 묶고, 그 뒤로는 새 글을 바로 맞댄다 — server/taskflow.py
+    const read = on.some((x) => st.fresh || !x.read) ? on : total > (st.direct || 48000) ? on.filter((x) => amount(x) > 5000) : [];
+    const secs = read.length ? 15 + read.reduce((s, x) => s + Math.ceil(amount(x) / 40000), 0) * 2.5 : 5 + total / 4000;
+    eta.textContent = !on.length ? '' : !total ? t('새로 읽을 글이 없습니다 — 「처음부터 다시 읽기」를 켜면 다시 맞춥니다')
+      : `${llmFeatModel('tasks')} · ` + (f && f.choice === 'claude' ? t('요금제 한도를 씁니다') : f && f.paused ? t('로컬 모델이 꺼져 있어 켜지면 시작합니다') : etaText(secs));
+    go.disabled = !on.length || !total;
+  };
+  async function load() {
+    const seq = ++st.seq;
+    list.replaceChildren(h('span.tk-spin')); sum.textContent = ''; go.disabled = true;
+    if (!st.cwd && (!st.node || st.node === NEW)) { st.items = []; draw(); return; }
+    try {
+      const d = await api(`/api/tasks/flow/sources?node=${st.node && st.node !== NEW ? encodeURIComponent(st.node) : ''}&cwd=${encodeURIComponent(st.cwd)}`);
+      if (seq !== st.seq) return;
+      Object.assign(st, { items: d.items, more: d.more, direct: d.direct, days: d.days });
+      st.on = new Set(d.items.filter((x) => x.pick).map((x) => x.id));
+      draw();
+    } catch (e) { if (seq === st.seq) list.replaceChildren(h('div.err', e.message)); }
+  }
+  async function run() {
+    const on = st.items.filter(want).map((x) => x.id);
+    const isNew = st.node === NEW;
+    if (isNew && !name.value.trim()) return name.focus();
+    go.disabled = true;
+    // 골라 두지 않은 것 가운데 다른 업무의 대화가 아닌 것만 「따라 읽지 않음」으로 남긴다
+    const skip = st.items.filter((x) => !want(x) && (x.mine || !x.links.length)).map((x) => x.id);
+    const j = await startFlow({ ...(isNew ? { title: name.value.trim() } : { node: st.node }), cwd: st.cwd || null, sessions: on, skip, fresh: st.fresh });
+    if (!j) { go.disabled = false; return; }
+    m.close();
+    A.openTasks(j.node);
+  }
+  const pick = (label, fn) => h('button.btn.small', { onclick: () => { st.on = new Set(st.items.filter(fn).map((x) => x.id)); draw(); } }, label);
+  const days = (d) => (x) => !x.auto && !x.links.some((l) => !l.inside) && Date.now() / 1000 - x.last < d * 86400;
+  const m = modal({ title: t('대화를 읽고 업무 현행화'), cls: 'lg',
+    body: h('div.tk-form', h('div.tk-note', t('고른 대화를 읽어 업무 흐름(그래프)과 진행 상태를 지금에 맞춥니다. 한 번 맞춘 뒤에는 새로 오간 내용만 이어서 반영합니다.')),
+      h('div.tk-two', h('div', h('label', t('프로젝트 폴더')), fSel), h('div', h('label', t('맞출 업무')), tSel, name)),
+      h('label', t('읽을 대화')),
+      h('div.tk-row.tk-src-bar', pick(t('추천'), (x) => x.pick), pick(t('최근 3일'), days(3)), pick(t('최근 14일'), days(14)), pick(t('모두'), (x) => !x.auto), pick(t('고르기 풀기'), () => false), sum),
+      list,
+      h('label.tk-check', again, h('span', t(' 처음부터 다시 읽기 — 이미 반영한 대화도 다시 읽어 그래프를 맞춥니다')))),
+    foot: [eta, h('button.btn', { onclick: () => m.close() }, t('취소')), go] });
+  if (!nodeId) st.node = owners(st.cwd)[0] || NEW;
+  drawFolders(); drawTask(); load();
+}
+
+// 작업이 읽은 대화(어디부터 얼마나)
+function readList(j) {
+  const ss = (j.sessions || []).filter((s) => s.chars);
+  if (!ss.length) return null;
+  const nm = (s) => (S.sessions.get(s.id) || T.meta[s.id] || {}).title || s.id.slice(0, 8);
+  return h('details.tk-more', h('summary', tn(ss.length, '읽은 대화 {0}개', '{0} conversation read', '{0} conversations read')),
+    ss.map((s) => h('div.tk-item', h('div.grow', h('div.t', nm(s)), h('div.s', (s.from ? t('이어진 부분만') : t('처음부터')) + ' · ' + chars(s.chars))),
+      h('button.btn.small', { onclick: () => viewTranscript(s.id, s.from) }, t('보기')))));
 }
 
 // ======================================================================== 프롬프트 칸(그래프 아래) — 지시대로 Qwen이 그래프를 고친다
@@ -1047,9 +1307,11 @@ function opNode(op) {
     case 'status': return [h('b', t('상태 ')), `${nm(op.id)} ${STK[N(op.id)?.status] || ''} → `, h('b', STK[op.status] || op.status), op.note ? ' — ' + op.note : ''];
     case 'log': return [h('b', t('기록 ')), `${nm(op.id)}: ${op.text}`];
     case 'add': return [h('b', t('추가 ')), h('b', op.title), t(' ({0}) · 아래: {1}', STK[op.status] || STK.todo, nm(op.parent)), (op.after || []).length ? t(' · 앞: {0}', op.after.map(nm).join(', ')) : '', op.detail ? h('div.why', op.detail) : null];
-    case 'update': return [h('b', t('고침 ')), nm(op.id), op.title ? t(' 제목 → {0}', op.title) : '', op.detail ? h('div.why', t('설명 → {0}', op.detail)) : null];
+    case 'update': return [h('b', t('고침 ')), nm(op.id), op.title ? t(' 제목 → {0}', op.title) : '', op.status ? [' → ', h('b', STK[op.status] || op.status)] : '', op.detail ? h('div.why', t('설명 → {0}', op.detail)) : null];
     case 'edge': return [h('b', t('연결 ')), `${nm(op.from)} → ${nm(op.to)}`];
     case 'unedge': return [h('b', t('끊기 ')), `${nm(op.from)} ↛ ${nm(op.to)}`];
+    case 'move': return [h('b', t('옮김 ')), t('{0} → {1} 아래로', nm(op.id), op.parent ? nm(op.parent) : t('맨 위'))];
+    case 'remove': return [h('b', t('지움 ')), nm(op.id)];
     default: return JSON.stringify(op);
   }
 }
@@ -1069,7 +1331,8 @@ export async function openJob(jid) {
   const meta = `${KIND_KO[j.kind]} · ${j.title ? L('「', '“') + j.title + L('」', '”') + ' · ' : ''}${j.model || ''} · ${secs} · `
     + (j.kind === 'prompt' ? '' : t('읽은 대화 {0}개', (j.sessions || []).length))
     + (j.prompt_chars ? t(' · 입력 {0}천 자', Math.round(j.prompt_chars / 1000)) : '')
-    + (j.trigger === 'turn' ? t(' · 턴 끝 자동') : j.trigger === 'first' ? t(' · 새 대화 자동') : '');
+    + (j.fresh ? t(' · 처음부터 다시 읽음') : '')
+    + (j.trigger === 'follow' ? t(' · 새 대화를 따라 자동') : j.trigger === 'turn' ? t(' · 턴 끝 자동') : j.trigger === 'first' ? t(' · 새 대화 자동') : '');
   const DEC = { link: t('기존 업무에 연결'), new: t('새 업무 등록'), ignore: t('관리하지 않음') };
   const dec = j.decision ? h('div.tk-note', t('판단: {0} — {1}', DEC[j.decision.action] || j.decision.action, j.decision.why || '')) : null;
   const foot = [];
@@ -1088,6 +1351,7 @@ export async function openJob(jid) {
   if (j.kind === 'place' && j.sid) foot.push(h('button.btn', { onclick: async () => { await api('/api/tasks/place', { sid: j.sid }); m.close(); toast(t('모델이 다시 판단합니다')); } }, t('다시 판단')));
   const m = modal({ title: `${KIND_KO[j.kind] || ''} — ${JOB_KO[j.state] || j.state}${j.model ? ' · ' + j.model : ''}`, cls: 'lg',
     body: h('div', h('div.tk-note', meta), j.text ? h('div.tk-pq', h('b', t('지시')), j.text) : null, dec, j.error ? h('div.err', j.error) : null, j.summary ? h('p', { style: { lineHeight: 1.6 } }, j.summary) : null,
+      readList(j),
       boxes.length ? boxes : (j.kind !== 'place' && !j.error ? h('div.tk-note', t('바꿀 것이 없다고 판단했습니다.')) : null),
       j.skipped && j.skipped.length ? h('div.tk-note', t('적용하지 못한 것: {0}', j.skipped.join(' / '))) : null),
     foot: foot.length ? foot : null });
@@ -1121,7 +1385,7 @@ function settingsDlg() {
     routeRow(),
     S.settings && S.settings.auto_refresh === false ? h('div.tk-note', h('b', t('지금은 설정 › 자동 갱신이 꺼져 있어 아래 자동 동작이 모두 쉽니다.'))) : null,
     row('auto_place', t('새 대화 자리 정하기'), t('Bridge 새 세션의 첫 턴이 끝나면 기존 업무에 연결하거나, 새 업무로 등록하고 그래프를 짜거나, 일회성 대화면 그냥 둡니다.')),
-    row('auto_sync', t('턴 끝 진행 동기화'), t('업무에 연결된 대화의 턴이 끝나면 상태·진행 기록·새로 드러난 단계를 반영합니다.')),
+    row('auto_sync', t('새 대화 내용 이어서 반영'), t('업무에 연결된 대화의 턴이 끝나면 새로 오간 내용만 읽어 상태·진행 기록·새로 드러난 단계를 반영합니다. 한 번 현행화한 업무는 Bridge 밖(터미널)에서 이어진 대화도 따라갑니다.')),
     row('auto_build', t('새 업무 그래프 짜기'), t('업무를 등록할 때 「모델이 하위 그래프 짜기」를 기본으로 켭니다.')),
     row('auto_apply', t('바로 적용'), t('끄면 변경안만 만들고, 알림에서 골라 적용합니다. 켜 두어도 작업마다 되돌릴 수 있습니다.')),
     h('label', t('같은 업무 동기화 최소 간격')), iv),
@@ -1175,7 +1439,7 @@ export async function renderTasksTab(box) {
 // 업무 하나(root)의 작은 지도 — 이 대화의 노드(hl)를 강조, 누르면 업무 지도로
 function miniMap(root, hl) {
   if (!T.board || !T.board.nodes[root]) return null;
-  const L = layoutLevel(root, 1, 0);
+  const L = layoutLevel(root, 1, GROUP_ASPECT);
   if (!L.items.length) return null;
   const { svg, world, g } = newSvg('tk-mini');
   const rects = {};

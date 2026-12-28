@@ -98,7 +98,7 @@ try:
 except llmstate.Down:
     check("B일 때만 → 부르지 않음", True)
 v = llmroute.view()
-check("화면용 view: 기능 8개 · 쉼 표시 · 지금 쓰는 모델", len(v["features"]) == 8 and next(f for f in v["features"] if f["key"] == "titles")["paused"]
+check("화면용 view: 기능 9개 · 쉼 표시 · 지금 쓰는 모델", len(v["features"]) == 9 and next(f for f in v["features"] if f["key"] == "titles")["paused"]
       and next(f for f in v["features"] if f["key"] == "digest")["use"] == "Qwen A")
 check("helper 이름 = 로컬 모델(여럿)", engines.helper()["name"] == "로컬 모델" and engines.helper()["kofix"] is True)
 

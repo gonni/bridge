@@ -9,7 +9,7 @@ GPU 한 장에 로컬 모델을 번갈아 올리면(Qwen4 ↔ Muse) 둘이 동�
 
 고른 값은 설정(store settings 의 llm_routes = {"*": 기본, 기능: 값})에 있다. 기능 칸이 비면 「*」, 그것도 비면
 BRIDGE_HELPER 를 따른다(llm → active, claude → claude, off → off).
-로컬 전용 기능(한국어 정제 · 결정 도우미의 페르소나 답)은 Claude 를 고를 수 없다 — 고르면 active 로 돈다.
+로컬 전용 기능(한국어 정제 · 결정 도우미의 페르소나 답 · 기획서의 「내 페르소나」 검토)은 Claude 를 고를 수 없다 — 고르면 active 로 돈다.
 """
 import os
 
@@ -24,6 +24,7 @@ FEATURES = [
     ("qsum", "긴 질의 요약", True),
     ("persona", "페르소나", True),
     ("decide", "결정 도우미", True),
+    ("planrev", "기획서 페르소나 검토", True),
     ("kofix", "한국어 정제", False),
 ]
 _KEYS = {k for k, _, _ in FEATURES}

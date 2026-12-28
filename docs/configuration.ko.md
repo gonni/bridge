@@ -134,6 +134,8 @@
 | `auto_allow_bypass` | 켬 | 「모두 허용」 세션에서 CLI 안전 확인도 대신 허용(뿌리 경로 `rm`만 묻기) |
 | `auto_safe_rm` | 켬 | 위를 껐을 때: `/tmp` · 프로젝트 안 고정 경로 `rm`만 대신 허용 |
 | `auto_resume` | 켬 | 한도에 걸려 멈춘 Claude 턴을 초기화 뒤 이어 하기 |
+| `auto_pick` | 끔 | 이어 하다가 골라야 하면 페르소나가 대신 고르고 계속(새 예약의 기본값) |
+| `auto_pick_risky` | 끔 | 배포 · 푸시처럼 되돌릴 수 없는 선택도 대신 고르기 |
 | `auto_refresh` | 켬 | 자동 작업 전체 스위치(제목 · 업무 지도 · 한눈에 · 질의 요약) |
 | `auto_title` | 켬 | 대화 제목 자동 짓기 |
 | `llm_routes` | | 기능마다 자동 정리 모델(뒷일 모델) |
@@ -142,7 +144,7 @@
 | `project_view` · `project_groups` | 전체 | 사이드바 프로젝트 보기(전체 · 그룹별)와 그룹 목록 |
 | 앱 푸시 | 끔 | 기기마다. https에서만, iPhone은 홈 화면 앱에서 |
 
-업무 지도 자동화 스위치는 업무 지도의 ✦ 메뉴에, 프로젝트별 기본값·할 일·기획 문서는 프로젝트 창에 있습니다.
+업무 지도 자동화 스위치는 업무 지도의 ✦ 메뉴에, 프로젝트별 기본값·할 일·기획서는 프로젝트 창에 있습니다.
 
 ## Bridge가 넣어 주는 환경 변수
 
@@ -162,8 +164,10 @@
   uploads/<세션>/               첨부
   runs/<세션>.<시각>/           살아 있는 CLI와 서버가 주고받는 파일
   schedule.json                 예약 지시
+  checkpoints/                  되돌릴 지점(git이 아닌 폴더의 저장본 포함)
   tasks/                        업무 지도
   digest/  persona/             한눈에 · 페르소나
+  planreview/                   기획서 페르소나 검토
   btw/  summaries/  kofix/      곁 대화 · 흐름 요약 · 한국어 정제
   decide.json  qsum.json        결정 도우미 · 질의 요약
   qwen_usage.json  rate.json    로컬 모델 사용량 · Claude 한도

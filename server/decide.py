@@ -199,6 +199,17 @@ PERSONA_SYSTEM = (
     "JSON 으로만 답한다:\n"
     "{\"questions\": [{\"i\": 0, \"pick\": [1], \"answer\": \"\", \"why\": \"\", \"sure\": \"mid\"}], \"reply\": \"\", \"reply_why\": \"\"}"
 )
+# 자동 진행(server/autopick.py) — 사용자가 없는 동안 고른 것이 그대로 실행된다. 칸 셋을 더 받는다
+AUTO_RULES = (
+    "\n추가 규칙(자동 진행 — 사용자가 자리에 없어 네가 고른 답이 그대로 도우미에게 전달되고 작업이 이어진다):\n"
+    "- pick 은 되도록 비우지 않는다. 자료에 비슷한 사례가 없으면 도우미가 권한 것을, 권한 것도 없으면 나중에 되돌리기 쉬운 쪽을 고르고 sure 는 low 로 한다.\n"
+    "- need: 이 답이 있어야 사용자가 맡긴 일이 이어지면 true. 맡긴 일은 이미 끝났고 덤으로 더 해 줄지 묻는 것이면 false.\n"
+    "- risk: 고른 것을 실행하면 작업 폴더의 파일과 대화를 되돌려도 원래대로 돌아오지 않는 일이 생기면 true — 운영 서버 배포·재시작, git push, "
+    "외부로 보내기·게시·발송, 결제·구매, 작업 폴더 밖 파일의 삭제·덮어쓰기, 운영 데이터베이스 자료를 지우거나 옮기거나 고치기(백업을 남기더라도), 계정·권한·열쇠 변경. "
+    "작업 폴더 안의 코드·문서 수정, 시험 실행, 설계 고르기는 false.\n"
+    "- risk_why: risk 가 true 면 무엇이 되돌아오지 않는지 한 구절, 아니면 빈 글.\n"
+    "questions 의 항목마다 위 칸을 더한다: {\"i\": 0, \"pick\": [1], \"answer\": \"\", \"why\": \"\", \"sure\": \"mid\", \"need\": true, \"risk\": false, \"risk_why\": \"\"}"
+)
 BRIEF_DECISIONS = 24
 BRIEF_ASKS = 14
 
@@ -270,7 +281,7 @@ def _qwen(system, prompt, temperature=0.3, max_tokens=4000):
     return json.loads(raw), rt["model"]
 
 
-def _clean_pick(data, qs):
+def _clean_pick(data, qs, auto=False):
     out = []
     by_i = {q.get("i"): q for q in (data.get("questions") or []) if isinstance(q, dict) and isinstance(q.get("i"), int)}
     for i, q in enumerate(qs):
@@ -280,9 +291,28 @@ def _clean_pick(data, qs):
         if not q.get("multi"):
             picks = picks[:1]
         sure = str(p.get("sure") or "").lower()
-        out.append({"pick": sorted(set(picks)), "answer": _s(p.get("answer"), 300), "why": _s(p.get("why"), 240),
-                    "sure": sure if sure in ("high", "mid", "low") else "low"})
+        x = {"pick": sorted(set(picks)), "answer": _s(p.get("answer"), 300), "why": _s(p.get("why"), 240),
+             "sure": sure if sure in ("high", "mid", "low") else "low"}
+        if auto:                         # 빠진 칸은 조심하는 쪽으로 — 필요한 질문이고, 되돌릴 수 없는 것으로 본다
+            x.update(need=p.get("need") is not False, risk=p.get("risk") is not False, risk_why=_s(p.get("risk_why"), 160))
+        out.append(x)
     return {"questions": out, "reply": _s(data.get("reply"), 800), "reply_why": _s(data.get("reply_why"), 240)}
+
+
+def predict(ask, answer, qs, brief, auto=False):
+    """질문들에 페르소나라면 무엇을 고를지 → {"questions": […], "reply", "reply_why", "model"}. auto 면 need·risk 칸도(AUTO_RULES)."""
+    qtxt = "\n".join("%d. %s%s\n%s" % (i, q["q"], " (여러 개 고르기)" if q.get("multi") else "",
+                                        "\n".join("   [%d] %s%s%s" % (j, o["label"], " — " + o["detail"] if o.get("detail") else "",
+                                                                       " (도우미 추천)" if q.get("recommend") == j else "") for j, o in enumerate(q["options"])))
+                     for i, q in enumerate(qs)) or "(뽑힌 질문 없음 — reply 만 만든다)"
+    prompt = ("# 이 사용자의 업무 페르소나\n%s\n\n# 사용자의 직전 요청\n%s\n\n# 도우미의 답\n%s\n\n# 답에서 뽑은 질문\n%s\n\n"
+              "# 할 일\n질문마다 이 사용자라면 고를 선택지와 직접 쓸 법한 답을 예측하고, 이어서 보낼 법한 메시지(reply)를 써라."
+              % (brief, _clip(ask, ASK_MAX) or "(없음)", _clip(answer, 9000), qtxt))
+    system = PERSONA_SYSTEM + (AUTO_RULES if auto else "")
+    data, model = _qwen(system, prompt)
+    if tasksync._has_hanja(data):
+        data, model = _qwen(system + "\n\n주의: 직전 답에 한자가 섞였다. 한글만 쓴다.", prompt, temperature=0.2)
+    return dict(_clean_pick(data, qs, auto), model=model)
 
 
 def persona_pick(sid, cwd=None, fresh=False):
@@ -299,19 +329,8 @@ def persona_pick(sid, cwd=None, fresh=False):
     hit = base.get("persona")
     if hit and hit.get("pkey") == pkey and not fresh:
         return dict(hit, cached=True)
-    qs = base.get("questions") or []
-    qtxt = "\n".join("%d. %s%s\n%s" % (i, q["q"], " (여러 개 고르기)" if q.get("multi") else "",
-                                        "\n".join("   [%d] %s%s%s" % (j, o["label"], " — " + o["detail"] if o.get("detail") else "",
-                                                                       " (도우미 추천)" if q.get("recommend") == j else "") for j, o in enumerate(q["options"])))
-                     for i, q in enumerate(qs)) or "(뽑힌 질문 없음 — reply 만 만든다)"
-    prompt = ("# 이 사용자의 업무 페르소나\n%s\n\n# 사용자의 직전 요청\n%s\n\n# 도우미의 답\n%s\n\n# 답에서 뽑은 질문\n%s\n\n"
-              "# 할 일\n질문마다 이 사용자라면 고를 선택지와 직접 쓸 법한 답을 예측하고, 이어서 보낼 법한 메시지(reply)를 써라."
-              % (brief, _clip(ask, ASK_MAX) or "(없음)", _clip(answer, 9000), qtxt))
-    data, model = _qwen(PERSONA_SYSTEM, prompt)
-    if tasksync._has_hanja(data):
-        data, model = _qwen(PERSONA_SYSTEM + "\n\n주의: 직전 답에 한자가 섞였다. 한글만 쓴다.", prompt, temperature=0.2)
-    out = _clean_pick(data, qs)
-    out.update(model=model, pkey=pkey, ts=time.time())
+    out = predict(ask, answer, base.get("questions") or [], brief)
+    out.update(pkey=pkey, ts=time.time())
     with _lock:
         db = _load()
         if k in db:

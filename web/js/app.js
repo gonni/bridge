@@ -3,11 +3,12 @@ import { envSetup } from './setup.js';
 import { h, api, toast, toastErr, confirmDlg, modal, copyText, shq, narrow, LS, $, U } from './util.js';
 import { S, on, emit, loadState, connect, runState, project, engine, engineKind, engineModel } from './state.js';
 import { initSidebar, renderList } from './sidebar.js';
-import { initChat, openSession, openDraft, showHome, showPage, focusComposer } from './chat.js';
+import { initChat, openSession, openDraft, showHome, showPage, focusComposer, fillSession, fillDraft } from './chat.js';
 import { initTasks, showTasksPage, T as TK } from './tasks.js';
 import { initDigest, showDigestPage } from './digest.js';
 import { initPersona, showPersonaPage } from './persona.js';
 import { initMcp, showMcpPage } from './mcp.js';
+import { initPlans, showPlanPage } from './plans.js';
 import { initPanel, openPanel, closePanel, openPath, panelOpen, panelTab, askBtw } from './panel.js';
 import { initTermDock, showTerm, toggleTerm } from './termdock.js';
 import { initStatusBar } from './statusbar.js';
@@ -62,6 +63,9 @@ const actions = {
   openDigest: () => go('#/today'),   // 오늘의 진행 현황
   openPersona: () => go('#/persona'),   // 업무 페르소나
   openMcp: () => go('#/mcp'),   // MCP 서버 관리
+  openPlan: (pid, rel) => go(`#/plan/${pid}/${encodeURIComponent(rel)}`),   // 기획서 읽기 · 페르소나 검토
+  fillSession: (sid, text) => fillSession(sid, text),   // 그 대화 입력창에 글 넣기
+  fillDraft: (pid, text) => fillDraft(pid, text),
   // 업무 지도: view = 들어가 볼 노드(null = 전체), keepSel = 고른 노드 유지, selId = 고를 노드
   openTasks: (view, keepSel, selId) => {
     if (selId) TK.sel = { type: 'node', id: selId };
@@ -87,6 +91,7 @@ function route() {
   else if (hsh === '#/today') showDigestPage();
   else if (hsh === '#/persona') showPersonaPage();
   else if (hsh === '#/mcp') showMcpPage();
+  else if ((m = hsh.match(/^#\/plan\/(p[0-9a-f]+)\/(.+)$/))) showPlanPage(m[1], decodeURIComponent(m[2]));
   else showHome();
   $('#app').classList.remove('side-open');
   LS.set('last', hsh);
@@ -154,6 +159,7 @@ async function start() {
   initDigest(actions);
   initPersona(actions);
   initMcp(actions);
+  initPlans(actions);
   $('#side-scrim').addEventListener('click', () => $('#app').classList.remove('side-open'));
   connect();
   initNet();   // 통신 지연 재기(아래 상태 표시줄)

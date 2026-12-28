@@ -134,6 +134,8 @@ Changed in the **Settings** dialog and stored in `state.json` (shared by all dev
 | `auto_allow_bypass` | on | In "allow all" sessions, also approve CLI safety checks (only root-path `rm` is asked) |
 | `auto_safe_rm` | on | When the above is off: approve only `rm` of fixed paths in `/tmp` · the project |
 | `auto_resume` | on | Resume Claude turns that stopped at the limit after the reset |
+| `auto_pick` | off | If the resumed work needs a choice, let the persona choose and continue (default for new schedules) |
+| `auto_pick_risky` | off | Also make choices that cannot be undone, such as a deploy or push |
 | `auto_refresh` | on | Master switch for automatic work (titles · task map · At a glance · query summaries) |
 | `auto_title` | on | Automatic conversation titles |
 | `llm_routes` | | Helper model per feature (background model) |
@@ -142,7 +144,7 @@ Changed in the **Settings** dialog and stored in `state.json` (shared by all dev
 | `project_view` · `project_groups` | all | Sidebar project view (all · by group) and the group list |
 | App push | off | Per device. https only; on iPhone, from the home-screen app |
 
-Task-map automation switches are in the task map's ✦ menu; per-project defaults, to-dos and planning docs are in the project window.
+Task-map automation switches are in the task map's ✦ menu; per-project defaults, to-dos and plans are in the project window.
 
 ## Variables Bridge sets
 
@@ -162,8 +164,10 @@ Task-map automation switches are in the task map's ✦ menu; per-project default
   uploads/<session>/            attachments
   runs/<session>.<time>/        files exchanged between a live CLI and the server
   schedule.json                 scheduled messages
+  checkpoints/                  restore points (and saved copies of folders without git)
   tasks/                        task map
   digest/  persona/             At a glance · persona
+  planreview/                   persona reviews of plans
   btw/  summaries/  kofix/      side chats · flow summaries · Korean clean-up
   decide.json  qsum.json        decision helper · query summaries
   qwen_usage.json  rate.json    local-model usage · Claude limits

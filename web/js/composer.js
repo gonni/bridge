@@ -1,5 +1,5 @@
 // 입력창: 글·첨부(끌어 놓기·붙여 넣기·고르기)·/명령과 @파일·@대화 자동 완성·모델/권한 고르기
-import { h, icon, api, size, agoShort, toast, toastErr, debounce, isTouch, LS, U } from './util.js';
+import { h, icon, api, size, agoShort, toast, toastErr, debounce, isTouch, LS, sendFile } from './util.js';
 import { S, project, engine, engineModel } from './state.js';
 import { t, L } from './i18n.js';
 
@@ -127,26 +127,13 @@ const CODEX_MODES = () => [['bypassPermissions', t('모두 허용')], ['acceptEd
 export const modeLabel = (m) => (MODE_OPTS.find((x) => x[0] === m) || [m, m])[1];
 
 /** 파일 하나 올리기(XHR — 진행률) */
-function upload(sid, file, onProg) {
-  return new Promise((res, rej) => {
-    const x = new XMLHttpRequest();
-    x.open('POST', U(`/api/upload?sid=${sid}`));
-    x.setRequestHeader('X-Bridge', '1');
-    x.setRequestHeader('X-Filename', encodeURIComponent(file.name || 'file'));
-    if (file.type) x.setRequestHeader('X-Mime', file.type);
-    x.upload.onprogress = (e) => { if (e.lengthComputable) onProg(e.loaded / e.total); };
-    x.onload = () => {
-      let d = {};
-      try { d = JSON.parse(x.responseText); } catch { }
-      if (x.status >= 200 && x.status < 300) res(d);
-      else {
-        if (x.status === 401) window.dispatchEvent(new Event('bridge:unauth'));
-        rej(new Error(d.error || (x.status === 413 ? t('파일이 너무 큽니다') : t('올리기 실패 (HTTP {0})', x.status))));
-      }
-    };
-    x.onerror = () => rej(new Error(t('올리기 실패(연결 끊김)')));
-    x.send(file);
-  });
+async function upload(sid, file, onProg) {
+  const hd = { 'X-Filename': encodeURIComponent(file.name || 'file') };
+  if (file.type) hd['X-Mime'] = file.type;
+  const { status, data } = await sendFile(`/api/upload?sid=${sid}`, file, hd, (n) => onProg(n / file.size));
+  if (status >= 200 && status < 300) return data;
+  if (status === 401) window.dispatchEvent(new Event('bridge:unauth'));
+  throw new Error(data.error || (!status ? t('올리기 실패(연결 끊김)') : status === 413 ? t('파일이 너무 큽니다') : t('올리기 실패 (HTTP {0})', status)));
 }
 
 export class Composer {

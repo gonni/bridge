@@ -117,7 +117,7 @@ def ask(sid, text):
             "--no-session-persistence", "--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob",
             "--max-turns", "8"]
     if has_tx:
-        args += ["--resume", sid, "--fork-session"]
+        args += ["--resume", sid, "--fork-session", *transcript.rewind_args(sid, cwd)]
     backend = s.get("backend") or "claude"
     if engines.is_claude(s) and s.get("model"):
         args += ["--model", s["model"]]

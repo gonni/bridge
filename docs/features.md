@@ -8,6 +8,7 @@ In screen order. All screenshots show a made-up demo project.
 - [Tools next to the conversation](#tools-next-to-the-conversation)
 - [Scheduled messages · auto-resume](#scheduled-messages--auto-resume)
 - [Organizing projects](#organizing-projects)
+- [Plans · persona review](#plans--persona-review)
 - [Task map](#task-map)
 - [At a glance — Today's progress](#at-a-glance--todays-progress)
 - [Work persona](#work-persona)
@@ -84,6 +85,14 @@ A model inside a conversation can't wake itself up, so the Bridge server watches
 - Bridge sends one word first to confirm the limit really reset. If the session is busy, it sends after the turn.
 - Each send triggers an app push. Schedules survive a server restart.
 
+**Persona chooses** (off by default): when the resumed work needs a choice, your work persona makes it and the work continues.
+
+- Turn it on in Settings (default for new schedules), in the schedule dialog, or with "Persona chooses" on the schedule bar under the chat. It needs a persona analysis and a local model, and is not available for Codex sessions.
+- Before each choice the code is **committed to the current branch** and a restore point is made. The chat shows what was chosen and why.
+- Choices that cannot be undone (deploy · push · sending things out) are left for you, with a notification.
+
+**Restore points**: from "Go back to before the choice" in the chat or "Restore points" in the session menu, review the files that will change, then restore the conversation and code together or separately. "Save this point" makes one by hand, and a restore can be undone. Anything outside the working folder (a deploy, a message sent) does not come back.
+
 ---
 
 ## Organizing projects
@@ -95,8 +104,8 @@ Drag to reorder.
 
 | Tab | Contents |
 | --- | --- |
+| Plans | HTML plans in this project ([read · review](#plans--persona-review)) + other planning docs such as Markdown |
 | To-dos | Your own list + open task-map items linked to this project |
-| Planning docs | Docs you picked + candidates found in the root and `docs/` · `plan/` etc. |
 | Planned · Notes | What comes next, free notes |
 | Created docs | Files the model wrote in this project's conversations |
 | URLs | Pinned URLs + public URLs from conversations + Bridge file links |
@@ -115,6 +124,26 @@ Drag to reorder.
 
 ---
 
+## Plans · persona review
+
+Click a project name in the sidebar: the first tab, "Plans", lists the HTML plans in that folder by title. They are split into "Plans | Reports & reviews | Other HTML", and copies with the same title are merged. Each row shows the conversation that made it and its review result.
+
+Click one to open the plan on the left and the review column on the right. When the file changes it reloads and keeps your place.
+
+| Reviewer | Point of view |
+| --- | --- |
+| My persona | Your principles from the [work persona](#work-persona). Local model only |
+| First-time user · Developer · Business & operations · Designer · Skeptic | Built-in roles |
+| Create your own | A person you describe. Available in every project |
+
+- Each reviewer gives a verdict (go ahead · fix first · rethink), what to keep, and comments with a suggested fix.
+- Comments are checked against the plan once more. Ones that misread it, or that it already covers, are removed with the reason.
+- Click a comment's quote to jump to that spot in the plan. Click highlighted text in the plan to jump to its comment.
+- Pick comments and press "Add to conversation" to put them into the input box of the conversation that made the plan, or a new one. You press send.
+- Only text is read: not what's inside images, and not pages that draw their text with scripts.
+
+---
+
 ## Task map
 
 ![Task map overview: one card per topic](images/en/tasks-overview.png)
@@ -126,6 +155,7 @@ One card per topic: progress · step strip · blocked steps · next steps · num
 - **Graph**: steps form a tree. Arrow = "after", siblings without arrows = parallel. Status rolls up from the leaves.
 - **Text pane**: edit the same graph as Markdown · JSON. Applying makes one undoable batch.
 - **Prompt bar**: give instructions in plain language, like "mark build check done, add a press release after launch".
+- **Update from conversations**: pick a project folder and the conversations to read; the work actually done there is laid out on the graph with its current status. After that only what is new gets added. Conversations you leave out are not read.
 - **Automation**: decides which step a new conversation belongs to, and syncs status and log when a turn ends. Everything can be undone, or switched to "propose only".
 - **`tb` command line**: `tb next` · `tb show` · `tb add` · `tb set` — agents and scripts use the same board.
 
@@ -174,6 +204,8 @@ GPU data comes from `nvidia-smi` over SSH or from the [GPU box API](gpu-api.md).
 <br clear="right">
 
 **Bottom status bar** — latency · per-GPU core/VRAM · Claude 5-hour and 7-day limits · local-model tokens today · sessions working/waiting/done.
+
+**Energy bar** (status bar) — based on 50 min of work and a 10 min break; a 10 min break restores about 90%. More than 8 min in Bridge without a request or any input counts as a break. Only the time of input is recorded. The instance name follows the same color: green → purple → red.
 If a local model is down it shows here; hover to see which features are paused meanwhile.
 
 | | |
@@ -216,13 +248,13 @@ Sidebar "MCP". Bridge reads and edits Claude Code's own config, so it uses the s
 
 ## Helper model
 
-Titles · task map · At a glance · summaries · query strip · persona · decision helper · Korean clean-up are done by the "helper model".
+Titles · task map · At a glance · summaries · query strip · persona · decision helper · plan review · Korean clean-up are done by the "helper model".
 
 - Pick one per feature under **Settings › Background model — per feature**: active local model · only when a given local model is up · Claude · off.
 - With several local models (swapped on one GPU) it follows whichever is up.
 - While its model is down a feature pauses, and resumes on its own when the model is back.
 - **Automatic updates off**: stops all automatic work at once; use each screen's button when you need it.
-- Korean clean-up and the decision helper's persona answers use the local model only.
+- Korean clean-up, the decision helper's persona answers and plan reviews by "My persona" use the local model only.
 
 ---
 

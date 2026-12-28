@@ -5,7 +5,7 @@
 //  · schedSection()    아래 상태 줄 한도 창 안의 「예약」 칸(기다리는 것)
 //  · schedListDialog() 모든 예약 창 — 기다리는 것 + 끝난 기록(보냄·못 보냄·취소, 최근 60개)
 import { h, icon, api, modal, toast, toastErr } from './util.js';
-import { S, on, engineKind } from './state.js';
+import { S, on, engineKind, runState } from './state.js';
 import { t, tn, LOCALE } from './i18n.js';
 
 const p2 = (n) => String(n).padStart(2, '0');
@@ -63,6 +63,17 @@ const nearLimit = () => {
   return [r.five_hour, r.seven_day].some((w) => w && (w.resetsAt || 0) > now && (w.status === 'rejected' || (w.utilization || 0) >= 0.8));
 };
 
+const canPick = (s) => engineKind(s.backend) !== 'codex';
+const PICK_TIP = () => t('이어 하다가 골라야 할 것이 나오면 업무 페르소나가 대신 고르고 계속합니다. 고르기 전마다 코드를 커밋하고 되돌릴 지점을 만듭니다. 배포·푸시·외부 전송처럼 되돌릴 수 없는 선택은 남겨 둡니다.');
+/** 예약 하나의 「선택은 페르소나가」 켜고 끄기 */
+function pickToggle(x) {
+  const inp = h('input', { type: 'checkbox', checked: !!x.pick, onchange: () => api(`/api/sched/${x.id}/update`, { pick: inp.checked }).then((r) => {
+    if (r.items) S.sched = r.items;
+    toast(inp.checked ? t('골라야 할 것이 나오면 페르소나가 대신 고릅니다') : t('골라야 할 것이 나오면 기다립니다'));
+  }).catch((e) => { inp.checked = !inp.checked; toastErr(e); }) });
+  return h('label.check.sb-pick', { title: PICK_TIP() }, inp, t('선택은 페르소나가'));
+}
+
 /** 한 번 눌러 「한도가 초기화되면 기본 이어 하기 글 보내기」 예약 */
 export async function quickResume(sid) {
   try {
@@ -87,7 +98,7 @@ export function resumeBtn(s) {
     return h('button.btn.small.ghost.resume-btn', { type: 'button', title: t('정한 시각에 이 세션에 메시지를 보내도록 예약합니다'), onclick: () => schedDialog(s.id) },
       icon('clock'), h('span.lbl', t('예약')));
   }
-  const hot = s.limit_hit || nearLimit();
+  const hot = (s.limit_hit && runState(s) !== 'busy') || nearLimit();
   return h('button.btn.small.ghost.resume-btn' + (hot ? '.hot' : ''), { type: 'button',
     title: t('한도가 초기화되면 Bridge 가 이 세션에 「이어서 진행」을 보내도록 예약합니다(한 번 누르면 끝)') + '\n' + t('글·시각을 정하려면 세션 메뉴 「예약 지시」'),
     onclick: () => quickResume(s.id) },
@@ -109,11 +120,13 @@ export function resumeBar(s) {
       x.note ? h('span.sb-note.faint', x.note) : null,
       list.length > 1 ? h('span.chip', t('외 {0}개', list.length - 1)) : null,
       h('span.grow'),
+      canPick(s) ? pickToggle(x) : null,
       h('button.btn.small.primary', { title: t('기다리지 않고 지금 보냅니다 — 아직 한도가 막혀 있으면 다시 한도 오류가 날 수 있습니다'), onclick: () => act(x, 'fire', t('곧 보냅니다')) }, t('지금 이어 하기')),
       h('button.btn.small', { onclick: () => schedDialog(s.id) }, t('고치기')),
       h('button.btn.small', { onclick: () => act(x, 'cancel', t('예약을 취소했습니다')) }, t('취소')));
   }
-  if (s.limit_hit && engineKind(s.backend) === 'claude') {
+  // 세션이 지금 일하는 중이면(한도가 풀려 새 턴이 도는 중) 띠를 숨긴다 — 한도에 걸린 턴은 끝나므로 「일하는 중 + 한도 멈춤」은 지난 표시
+  if (s.limit_hit && engineKind(s.backend) === 'claude' && runState(s) !== 'busy') {
     const rs = s.limit_reset && s.limit_reset * 1000 > Date.now() ? t('{0} 초기화 예상', fmtAt(s.limit_reset)) : '';
     return h('div.sched-bar.warn',
       icon('alert'),
@@ -136,6 +149,7 @@ function itemRow(x, { onEdit, showSess, close } = {}) {
       h('span.sched-st' + (cls ? '.' + cls : ''), { title: STATE_LABEL()[x.state] || x.state }, icon(ic)),
       showSess ? h('a.sched-sess', { href: '#/s/' + x.sid, onclick: () => close && close() }, (s && s.title) || t('세션')) : null,
       x.auto ? h('span.chip', { title: t('한도에 걸려 멈춘 턴을 보고 Bridge 가 저절로 만든 예약') }, t('자동')) : null,
+      x.pick ? h('span.chip', { title: PICK_TIP() }, icon('brain'), t('페르소나 선택')) : null,
       h('span.sched-when', wait ? whenText(x) : (STATE_LABEL()[x.state] || '') + (x.done_at ? ' · ' + fmtAt(x.done_at) : '')),
       h('span.grow'),
       wait ? h('button.btn.small', { title: t('기다리지 않고 지금 보냅니다(세션이 작업 중이면 끝난 뒤 바로)'), onclick: () => act('fire', t('곧 보냅니다')) }, t('지금 보내기')) : null,
@@ -165,6 +179,7 @@ export async function schedDialog(sid) {
   atIn.addEventListener('focus', () => { whenAt.checked = true; });
   const quick = [[30, t('+30분')], [60, t('+1시간')], [180, t('+3시간')], [300, t('+5시간')]].map(([m, lb]) => h('button.btn.small', { type: 'button', onclick: () => setAt(Date.now() + m * 60000) }, lb));
   const resetLine = info.reset && info.reset * 1000 > Date.now() ? t('다음 초기화 예상 {0}({1})', fmtAt(info.reset), left(info.reset)) : t('다음 초기화 시각을 모릅니다 — 가까운 때 확인해 정합니다');
+  const pickIn = h('input', { type: 'checkbox' });
   const listEl = h('div.sched-list');
   const formTitle = h('b');
   const okBtn = h('button.btn.primary', { onclick: () => save() });
@@ -172,6 +187,7 @@ export async function schedDialog(sid) {
     editing = null;
     formTitle.textContent = t('새 예약');
     okBtn.textContent = t('예약하기');
+    pickIn.checked = !!(S.settings && S.settings.auto_pick);
     ta.value = info.resume_text || '';
   };
   const edit = (x) => {
@@ -179,6 +195,7 @@ export async function schedDialog(sid) {
     formTitle.textContent = t('예약 고치기');
     okBtn.textContent = t('저장');
     ta.value = x.text || '';
+    pickIn.checked = !!x.pick;
     if (x.when === 'at') setAt(x.at * 1000); else whenReset.checked = true;
     ta.focus();
   };
@@ -192,11 +209,11 @@ export async function schedDialog(sid) {
     if (when === 'at' && !(at > 0)) { toast(t('보낼 시각을 고르세요'), { err: true }); return; }
     try {
       if (editing) {
-        const r = await api(`/api/sched/${editing.id}/update`, { text: ta.value, when, at });
+        const r = await api(`/api/sched/${editing.id}/update`, { text: ta.value, when, at, pick: pickIn.checked });
         if (r.items) S.sched = r.items;
         toast(t('예약을 고쳤습니다'));
       } else {
-        const r = await api('/api/sched', { sid, text: ta.value, when, at });
+        const r = await api('/api/sched', { sid, text: ta.value, when, at, pick: pickIn.checked });
         if (r.item) S.sched = [...(S.sched || []).filter((x) => x.id !== r.item.id), r.item];
         toast(when === 'reset' ? t('한도가 초기화되면 보냅니다') : t('{0}에 보냅니다', fmtAt(at)));
       }
@@ -218,6 +235,8 @@ export async function schedDialog(sid) {
         ta,
         h('label.check', whenReset, t('한도가 초기화되면'), h('span.faint', ' ' + (claude ? resetLine : t('(Claude 세션에서만)')))),
         h('div.sched-at', h('label.check', whenAt, t('정한 시각에')), atIn, ...quick),
+        canPick(s) ? h('label.check', pickIn, t('골라야 할 것이 나오면 페르소나가 대신 고르고 계속')) : null,
+        canPick(s) ? h('small.faint', PICK_TIP()) : null,
         h('small.faint', t('설정에서 「한도에 걸리면 자동으로 이어 하기 예약」을 켜 두면, 한도 때문에 멈춘 턴은 이 창에 「자동」 예약이 저절로 생깁니다.')))),
     foot: [h('button.btn', { onclick: () => m.close() }, t('닫기')), okBtn],
   });

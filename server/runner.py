@@ -201,11 +201,38 @@ def _models_path():
     return os.path.join(config.DATA, "models.json")
 
 
-def set_models(lst, publish=True, save=True):
+def _cli_id():
+    """지금 설정된 CLI 실행 파일(심볼릭 링크를 따라간 실제 파일) — CLI 를 올리면 바뀐다."""
+    try:
+        return os.path.realpath(config.CLAUDE_BIN) if config.CLAUDE_BIN else ""
+    except OSError:
+        return ""
+
+
+def _resolved(lst):
+    return {m.get("resolvedModel") or m.get("value") for m in lst or []}
+
+
+def _saved_cli():
+    try:
+        with open(_models_path(), encoding="utf-8") as f:
+            return json.load(f).get("cli") or ""
+    except (OSError, ValueError):
+        return ""
+
+
+def set_models(lst, publish=True, save=True, src="session"):
+    """src: probe(지금 설정된 CLI 에 직접 물음 — 늘 믿음) · session(세션 CLI 의 initialize) · file(저장본).
+    CLI 를 올린 뒤에도 옛 판으로 떠 있던 세션이 다시 붙으면 옛 목록(새 모델이 빠진 것)을 알려 온다(12-25 Opus 5.6) —
+    세션이 알려 준 목록이 지금 목록의 진부분집합이면 옛 CLI 로 보고 받지 않는다."""
     global MODELS
     new = [{k: m[k] for k in _MODEL_KEYS if m.get(k) is not None}
            for m in lst or [] if isinstance(m, dict) and m.get("value")]
     if not new:
+        return
+    if src == "session" and not MODELS:
+        load_models()          # 서버가 막 떠서 저장본을 아직 안 읽었으면 먼저(다시 붙은 옛 세션이 빈자리를 차지하지 않게)
+    if src == "session" and MODELS and _resolved(new) < _resolved(MODELS):
         return
     changed = new != MODELS
     MODELS = new
@@ -213,7 +240,8 @@ def set_models(lst, publish=True, save=True):
         try:
             tmp = _models_path() + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"ts": time.time(), "models": new}, f, ensure_ascii=False)
+                json.dump({"ts": time.time(), "models": new, "cli": _cli_id() if src == "probe" else _saved_cli()},
+                          f, ensure_ascii=False)
             os.replace(tmp, _models_path())
         except OSError:
             pass
@@ -222,11 +250,13 @@ def set_models(lst, publish=True, save=True):
 
 
 def load_models():
-    """저장해 둔 목록을 읽는다. 돌려주는 값 = 몇 초 묵었는지(없으면 None)."""
+    """저장해 둔 목록을 읽는다. 돌려주는 값 = 몇 초 묵었는지(없으면 None). CLI 를 바꿨으면 None(다시 물어야 함)."""
     try:
         with open(_models_path(), encoding="utf-8") as f:
             d = json.load(f)
-        set_models(d.get("models"), publish=False, save=False)
+        set_models(d.get("models"), publish=False, save=False, src="file")
+        if (d.get("cli") or "") != _cli_id():
+            return None
         return time.time() - float(d.get("ts") or 0)
     except (OSError, ValueError):
         return None
@@ -257,7 +287,7 @@ def probe_models(timeout=45):
             if o.get("type") == "control_response":
                 body = (o.get("response") or {}).get("response") or {}
                 if body.get("models"):
-                    set_models(body["models"])
+                    set_models(body["models"], src="probe")
                     ok = True
                 break
     except Exception as e:
@@ -340,6 +370,27 @@ def learn_ctx_window(model, n):
 def gateway_ctx_window(model):
     """관문 모델의 맥락 한도: 설정(BRIDGE_QWEN_CTX) → 관문이 알려 준 값(/v1/models 의 max_input_tokens) → 모름(0)."""
     return config.QWEN_CTX.get(model or "") or config.QWEN_CTX.get("*") or qwenuse.ctx_window(model) or 0
+
+
+_probing = threading.Lock()
+_cli_try = {"cli": "", "t": 0.0}     # 받기에 실패했으면 같은 CLI 는 10분 뒤에 다시
+
+
+def refresh_models_if_cli_changed():
+    """설정된 CLI 실행 파일이 목록을 받은 때와 다르면(자동 업데이트로 링크가 바뀜) 다시 묻는다."""
+    cur = _cli_id()
+    if not cur or cur == _saved_cli() or not os.path.exists(cur):
+        return False
+    if _cli_try["cli"] == cur and time.time() - _cli_try["t"] < 600:
+        return False
+    if not _probing.acquire(blocking=False):
+        return False
+    try:
+        _cli_try.update(cli=cur, t=time.time())
+        print("CLI 가 바뀜 → 모델 목록 다시 받기:", cur, flush=True)
+        return probe_models()
+    finally:
+        _probing.release()
 
 
 def refresh_models_if_stale(max_age=6 * 3600):
@@ -669,7 +720,7 @@ class Run:
                 args += ["--disallowedTools", *READONLY_DENY, "--append-system-prompt", READONLY_SYS]
             has_tx = bool(transcript.find(self.sid, cwd))
             if s.get("started") or has_tx:
-                args += ["--resume", self.sid]
+                args += ["--resume", self.sid, *transcript.rewind_args(self.sid, cwd)]   # 앞 지점으로 되돌렸으면 거기서부터
             else:
                 args += ["--session-id", self.sid]
                 if s.get("worktree"):
@@ -851,6 +902,10 @@ class Run:
         self.unechoed += 1
         if self.state != "busy":
             self.turn_started = time.time()
+        # 새 턴을 보냈으면 지난 「한도에 걸려 멈춤」 표시를 지운다 — 예전엔 한도 없이 끝난 턴이 나와야만 지워져,
+        # 한도가 풀린 뒤 긴 턴이 도는 내내 안내 띠가 남았다(12-25). 아직 막혀 있으면 이번 턴 결과가 다시 표시한다.
+        if (store.session(self.sid) or {}).get("limit_hit"):
+            store.update_session(self.sid, limit_hit=None, limit_reset=None)
         self.state = "busy"
         self.last_activity = time.time()
         if not self.activity or self.activity.startswith(("Claude Code 시작", "Codex 시작")):
@@ -1350,6 +1405,7 @@ class Run:
         limited = bool(self.limit_msg) or (is_err0 and (self.limit_info is not None or bool(LIMIT_RE.search(res_txt[:500]))))
         if not limited and s.get("limit_hit"):
             upd["limit_hit"], upd["limit_reset"] = None, None
+        upd["turn_end"] = "limit" if limited else "error" if is_err0 else "ok"     # 페르소나 자동 선택이 턴 끝을 가릴 때(server/autopick.py)
         if not self.silent:             # 다시 붙으며 다시 읽는 결과는 이미 셌다
             if not HUB.watching(self.sid):
                 upd["unread"] = True
@@ -1451,6 +1507,8 @@ def public_session(sid):
     d = dict(s)
     if engines.kind(s.get("backend")) == "gateway":
         d["ctx_window"] = gateway_ctx_window(engines.model_for(s))
+    if (s.get("autopick") or {}).get("note"):
+        d["autopick"] = dict(s["autopick"], note=i18n.tr(s["autopick"]["note"]))
     r = RUNS.get(sid)
     if r:
         d["run"] = r.summary()

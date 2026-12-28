@@ -176,9 +176,21 @@ def norm_entry(o, sink=None):
 
 # ---------- 파일 읽기 ----------
 
-def _parse(path):
+def _rewind(sid):
+    """앞 지점으로 되돌린 세션이면 {"at": 되돌린 답의 uuid, "leaf": 되돌릴 때의 마지막 줄}(server/checkpoint.py)."""
+    from . import store
+    try:
+        w = (store.session(sid) or {}).get("rewind")
+    except Exception:
+        w = None
+    return w if isinstance(w, dict) and w.get("at") and w.get("leaf") else None
+
+
+def _parse(path, rw=None):
+    """rw(_rewind): 되돌린 뒤 아직 새 메시지가 없으면(파일의 마지막 줄이 그대로면) 되돌린 답까지만 — 새로 이어 쓰면 그 갈래가
+    마지막 줄이 되어 저절로 풀린다."""
     st = os.stat(path)
-    key = (path, st.st_size, st.st_mtime)
+    key = (path, st.st_size, st.st_mtime, (rw or {}).get("at"))
     with _lock:
         c = _parse_cache.get(path)
         if c and c[0] == key:
@@ -215,9 +227,14 @@ def _parse(path):
             order.append(u)
             if t in ("user", "assistant", "system"):
                 leaf = u
+    meta["leaf"] = leaf
+    meta["cut"] = bool(rw and leaf == rw["leaf"] and rw["at"] in entries)
+    # 압축된 뒤에는 그 앞의 답으로 이을 수 없다(CLI 가 압축 경계 앞을 읽지 않음) — 되돌리기가 길을 고를 때 쓴다
+    last_compact = max((i for i, u in enumerate(order) if entries[u].get("subtype") == "compact_boundary"), default=-1)
+    meta["before_compact"] = set(order[:max(0, last_compact)])
     chain = []
     seen = set()
-    cur = leaf
+    cur = rw["at"] if meta["cut"] else leaf
     while cur and cur in entries and cur not in seen:
         seen.add(cur)
         chain.append(cur)
@@ -248,7 +265,8 @@ def history(sid, cwd_hint=None, before=None, limit=250):
     path = find(sid, cwd_hint)
     if not path:
         return {"messages": [], "has_more": False, "start": 0, "found": False}
-    msgs, meta, _ = _parse(path)
+    msgs, meta, _ = _parse(path, _rewind(sid))
+    meta = {k: v for k, v in meta.items() if k not in ("leaf", "cut", "before_compact")}
     end = len(msgs) if before is None else max(0, min(int(before), len(msgs)))
     start = max(0, end - limit)
     # 도구 호출과 결과가 쪼개지지 않게: 첫 메시지가 tool_result 뿐이면 한 칸 더 앞에서 시작
@@ -258,12 +276,51 @@ def history(sid, cwd_hint=None, before=None, limit=250):
             "meta": meta, "mtime": os.path.getmtime(path)}
 
 
+# ---------- 되돌릴 지점(server/checkpoint.py) ----------
+
+def tip(sid, cwd_hint=None, tool=None):
+    """지금 대화의 마지막 답 uuid. tool(tool_use id)을 주면 그 도구 호출이 든 답. 없으면 None."""
+    path = find(sid, cwd_hint)
+    if not path:
+        return None
+    for m in reversed(_parse(path, _rewind(sid))[0]):
+        if m["role"] == "assistant" and not m.get("ptu") and m.get("uuid"):
+            if not tool or any(b.get("type") == "tool_use" and b.get("id") == tool for b in m["blocks"]):
+                return m["uuid"]
+    return None
+
+
+def leaf(sid, cwd_hint=None):
+    path = find(sid, cwd_hint)
+    return _parse(path)[1]["leaf"] if path else None
+
+
+def where(sid, cwd_hint, at):
+    """그 답으로 되돌릴 수 있나: ok · compacted(그 뒤 대화가 압축됨) · gone(기록에 없음)"""
+    path = find(sid, cwd_hint)
+    if not path:
+        return "gone"
+    if at in _parse(path)[1]["before_compact"]:
+        return "compacted"
+    needle = ('"%s"' % at).encode()
+    with open(path, "rb") as f:
+        return "ok" if any(needle in line for line in f) else "gone"
+
+
+def rewind_args(sid, cwd_hint=None):
+    """되돌린 뒤 아직 이어 쓰지 않은 세션이면 --resume 뒤에 붙일 인자."""
+    rw, path = _rewind(sid), find(sid, cwd_hint)
+    if rw and path and _parse(path, rw)[1]["cut"]:
+        return ["--resume-session-at", rw["at"]]
+    return []
+
+
 def image(sid, key, cwd_hint=None):
     """기록 속 그림 하나 → (media_type, bytes). 없으면 None. 파싱 결과(캐시)에서 찾는다."""
     path = find(sid, cwd_hint)
     if not path:
         return None
-    hit = _parse(path)[2].get(key)
+    hit = _parse(path, _rewind(sid))[2].get(key) or _parse(path)[2].get(key)
     if not hit:
         return None
     try:
@@ -277,7 +334,7 @@ def meta_of(sid, cwd_hint=None):
     if not path:
         return None
     _, meta, _ = _parse(path)
-    d = dict(meta)
+    d = {k: v for k, v in meta.items() if k not in ("leaf", "cut", "before_compact")}
     d["mtime"] = os.path.getmtime(path)
     d["size"] = os.path.getsize(path)
     d["path"] = path

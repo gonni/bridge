@@ -1,8 +1,10 @@
 """업무 지도 자동화 — gpu2 Qwen4가 대화를 읽고 업무 그래프를 맞춘다.
 
-세 가지 흐름(설정은 board.json settings, 화면 「업무 지도」 머리줄에서 켜고 끔):
+흐름(자동인 것의 설정은 board.json settings, 화면 「업무 지도」 머리줄에서 켜고 끔):
+  현행화(flow)           사용자가 고른 대화를 읽고 업무 그래프와 진행 상태를 지금에 맞춤 — 뒤로는 새로 오간 글만 이어서(server/taskflow.py)
   자동 배치(auto_place)  Bridge 새 대화의 첫 턴이 끝나면: 기존 노드에 연결 / 새 업무 등록 + 그래프 짜기 / 일회성이면 무시
-  턴 끝 동기화(auto_sync) 노드에 연결된 대화의 턴이 끝나면: 상태·기록·새로 드러난 단계 반영(같은 노드는 min_interval초에 한 번)
+  턴 끝 동기화(auto_sync) 노드에 연결된 대화의 턴이 끝나면: 새로 오간 글만 읽어 상태·기록·새로 드러난 단계 반영(같은 노드는 min_interval초에 한 번)
+                         현행화한 업무는 1분마다 새 글이 있는지도 본다(터미널 대화·실패했던 동기화·서버 재시작 뒤)
   새 업무 그래프(auto_build) 업무를 새로 등록하면: 설명·연결 폴더 대화로 하위 그래프를 짬
 auto_apply가 켜져 있으면 바로 적용(되돌리기 가능), 꺼져 있으면 변경안으로 두고 사람이 골라 적용.
 
@@ -41,8 +43,8 @@ def llm_model(feature="tasks"):
 
 JOB_DIR = os.path.join(tasks.STATE_DIR, "jobs")
 PLACE_FILE = os.path.join(tasks.STATE_DIR, "placements.json")
-BUDGET_CHARS = 60000
 DEBOUNCE = 45            # 턴이 끝나고 이만큼 조용하면 동기화(연달아 오는 턴을 한 번에)
+SWEEP = 60               # 현행화한 업무에 새 글이 있는지 보는 간격
 HANJA = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
 
 PUBLISH = None           # app.main이 HUB.publish를 넣어 준다
@@ -50,47 +52,13 @@ _q = queue.Queue()
 _pending = {}            # 노드 → 동기화 예정 시각
 _last = {}               # 노드 → 마지막 동기화 시각
 _busy = {}               # 노드 → 줄에 있거나 도는 작업 id
+_held = []               # 모델이 켜지기를 기다리는 작업
+_live = {}               # 작업 id → 줄에 있거나 도는 작업의 요약(화면을 새로 열어도 진행이 보이게)
 _lock = threading.Lock()
 _started = False
 
 LANG_RULE = """**언어 규칙(반드시):** 모든 글은 한국어로만 쓴다. 한자(漢字)·간체자·일본어 표기를 절대 쓰지 않는다. 영어 단어도 섞지 않는다.
 중국어 표현이 떠오르면 순한국어로 바꾼다(예: 외곽, 능력, 각 단계, 추론, 동일, 자유). 코드·파일 이름·고유 명칭은 원문 그대로."""
-
-SYSTEM = """너는 업무 진행 관리자다. 사용자의 업무를 노드 그래프로 관리한다.
-- 노드 = 업무 단위. 상태: todo(대기) doing(진행) blocked(막힘) done(완료) drop(보류).
-- parent = 그 노드가 「속한」 상위 업무. 같은 업무를 이루는 단계들은 모두 같은 parent를 쓴다.
-  parent에 앞 단계를 넣지 않는다. 앞뒤 순서는 오직 after(또는 edge)로 나타낸다.
-- after = 먼저 끝나야 하는 형제 노드(같은 parent). 선행 관계가 없는 형제는 병렬로 진행할 수 있다는 뜻이니,
-  서로 기다릴 필요가 없는 일(예: 인물 여러 명을 각각 만드는 일)은 억지로 한 줄로 잇지 않는다.
-- 대화 기록에서 실제로 일어난 일(끝낸 것, 시작한 것, 막힌 것, 새로 드러난 할 일)만 근거로 삼는다. 추측으로 완료 처리하지 않는다.
-
-""" + LANG_RULE + """
-
-출력은 JSON 하나: {"summary": "변경 요약 2~4문장", "ops": [...]}
-ops 항목 형식(이것만 쓴다). **모든 항목에 "why"(대화의 어느 대목이 근거인지 한 문장)를 반드시 넣는다.**
-- {"op":"status","id":"기존id","status":"doing","note":"무엇이 일어났는지","why":"..."}
-- {"op":"log","id":"기존id 또는 ref","text":"진행 기록 한두 문장","why":"..."}
-- {"op":"add","ref":"새이름(영문 짧게)","parent":"속한 상위 업무의 id 또는 ref","title":"짧은 제목","detail":"설명","status":"todo","after":["앞 단계 id 또는 ref"],"why":"..."}
-- {"op":"update","id":"기존id","title":"...","detail":"...","why":"..."}
-- {"op":"edge","from":"id 또는 ref","to":"id 또는 ref","why":"..."}
-- {"op":"unedge","from":"id","to":"id","why":"..."}
-삭제는 하지 않는다(필요 없으면 status를 drop으로). 기존 id는 아래 목록에 있는 것만 쓴다.
-
-예) 업무 X(id "x") 아래에 「준비 → (가, 나 병렬) → 마무리」를 만들 때:
-{"op":"add","ref":"prep","parent":"x","title":"준비","why":"..."}
-{"op":"add","ref":"a","parent":"x","title":"가","after":["prep"],"why":"..."}
-{"op":"add","ref":"b","parent":"x","title":"나","after":["prep"],"why":"..."}
-{"op":"add","ref":"end","parent":"x","title":"마무리","after":["a","b"],"why":"..."}
-가의 세부 단계가 필요하면 그때만 parent를 "a"로 둔다."""
-
-MODE_TEXT = {
-    "sync": "대화 기록을 읽고 이 업무 그래프의 진행 상황을 갱신하라. 〔새〕 표시가 붙은 최근 내용을 중심으로, "
-            "상태 변화·진행 기록을 우선하고 대화에서 새로 드러난 할 일만 노드로 더한다. 바뀐 것이 없으면 ops를 비운다. "
-            "같은 내용의 기록을 되풀이해 남기지 않는다(최근 기록을 보고 판단).",
-    "build": "이 업무의 하위 그래프를 짜라. 업무 설명·기존 노드·대화 기록을 바탕으로 목표까지 가는 단계를 "
-             "5~15개 노드로 나누고(필요하면 2단계 깊이), 순차 관계는 after로, 동시에 할 수 있는 일은 병렬로 둔다. "
-             "이미 있는 노드는 다시 만들지 말고 활용한다. 대화에서 이미 끝난 단계는 done, 하고 있는 단계는 doing으로 둔다.",
-}
 
 SYSTEM_PROMPT = """너는 업무 진행 관리자다. 사용자가 업무 그래프를 직접 고쳐 달라고 지시한다. 지시를 ops로 옮긴다.
 - 노드 = 업무 단위. 상태: todo(대기) doing(진행) blocked(막힘) done(완료) drop(보류).
@@ -203,14 +171,14 @@ def call_llm(system, user, temperature=0.3, max_tokens=6000, feature="tasks", lo
     return openai_json(rt, system + i18n.llm_rule(), user + i18n.user_rule(), temperature, max_tokens)   # 화면이 영어면 답도 영어로
 
 
-def ask_json(system, prompt, rec, feature="tasks"):
+def ask_json(system, prompt, rec, feature="tasks", max_tokens=6000):
     """JSON 답을 받는다. 한자가 섞이면 한 번 더 묻는다."""
     rec["model"] = llm_model(feature)
-    raw, usage = call_llm(system, prompt, feature=feature)
+    raw, usage = call_llm(system, prompt, max_tokens=max_tokens, feature=feature)
     data = json.loads(raw)
     if _has_hanja(data):
         rec["retried"] = "한자 섞임 → 다시 요청"
-        raw, usage = call_llm(system + "\n\n주의: 직전 답에 한자가 섞였다. 한글만 쓴다.", prompt, temperature=0.2, feature=feature)
+        raw, usage = call_llm(system + "\n\n주의: 직전 답에 한자가 섞였다. 한글만 쓴다.", prompt, temperature=0.2, max_tokens=max_tokens, feature=feature)
         data = json.loads(raw)
     rec["hanja"] = _has_hanja(data)
     rec["usage"] = usage
@@ -234,7 +202,7 @@ def get(jid):
 
 
 SUMMARY_KEYS = ("id", "kind", "node", "sid", "trigger", "state", "created", "summary", "elapsed", "error",
-                "n_applied", "n_ops", "decision", "title", "text")
+                "n_applied", "n_ops", "decision", "title", "text", "progress", "counts", "changed", "t0")
 
 
 def list_jobs(node=None, sid=None, n=30):
@@ -303,76 +271,27 @@ def _outline(board, root_id, agg, depth=0, max_depth=4, with_projects=False):
     return lines
 
 
-def gather_sessions(board, nid, extra=None, limit=4):
-    ids = list(extra or [])
-    scope = [nid] + tasks.descendants(board, nid)
-    projects = []
-    for x in scope:
-        n = board["nodes"][x]
-        ids.extend(n.get("sessions", []))
-        projects.extend(n.get("projects", []))
-    since = (board["nodes"][nid].get("analyzed") or {}).get("t")
-    since_ep = time.mktime(time.strptime(since, "%Y-%m-%dT%H:%M:%S")) if since else 0
-    for p in dict.fromkeys(projects):
-        for s in taskconv.sessions_for_cwd(p, limit=3):
-            if s["mtime"] > since_ep:
-                ids.append(s["id"])
-    out = []
-    for sid in dict.fromkeys(ids):
-        path = taskconv.find(sid)
-        if path:
-            out.append((os.path.getmtime(path), sid))
-    out.sort(reverse=True)
-    return [sid for _, sid in out[:limit]]
-
-
-def _sizes_of(board, nid):
-    out = {}
-    for x in [nid] + tasks.descendants(board, nid):
-        out.update((board["nodes"][x].get("analyzed") or {}).get("sizes", {}))
-    return out
-
-
-def build_prompt(board, nid, mode, sids):
-    agg = tasks.rollup(board)
-    n = board["nodes"][nid]
-    analyzed = _sizes_of(board, nid)
-    parts = ["## 대상 업무", "위치: " + " > ".join(tasks.path_titles(board, nid)),
-             "id: %s · 상태: %s · 진척: %d%%" % (nid, tasks.STATUS_KO[agg[nid]["status"]], agg[nid]["pct"])]
-    if n.get("detail"):
-        parts.append("설명: " + n["detail"])
-    if n.get("log"):
-        parts.append("최근 기록:\n" + "\n".join("- %s %s" % (l["t"][:10], l["text"]) for l in n["log"][-6:]))
-    outline = _outline(board, nid, agg)
-    parts.append("\n## 지금 하위 노드(들여쓰기 = 하위)\n" + ("\n".join(outline) if outline else "(없음)"))
-    used = {}
-    if sids:
-        per = BUDGET_CHARS // len(sids)
-        parts.append("\n## 대화 기록 (오래된 → 최근, 〔새〕 = 지난 분석 뒤 내용)")
-        for sid in sids:
-            tr = taskconv.transcript(sid, max_chars=per, since_size=analyzed.get(sid, 0))
-            if not tr:
-                continue
-            used[sid] = tr["size"]
-            info = tr["info"]
-            parts.append("\n### 세션 %s — %s (폴더 %s)" % (sid[:8], info["title"], info["cwd"]))
-            if tr["truncated"] and info.get("first"):
-                parts.append("[첫 요청] " + info["first"][:600])
-            for m in tr["messages"]:
-                who = "사용자" if m["role"] == "user" else "Claude"
-                parts.append("%s[%s %s] %s" % ("〔새〕" if m["new"] else "", who, (m["t"] or "")[:16], m["text"][:3000]))
-    else:
-        parts.append("\n(연결된 대화 없음 — 업무 설명만 근거로)")
-    parts.append("\n## 할 일\n" + MODE_TEXT[mode])
-    return "\n".join(parts), used
-
-
 GRAPH_OPS = ("status", "log", "add", "update", "edge", "unedge")
 PROMPT_OPS = GRAPH_OPS + ("move", "remove")
 
 
-def validate(board, nid, ops, allow=GRAPH_OPS):
-    """op마다 따로 시험 적용해 오류를 표시(앞선 add의 ref는 이어서 쓴다). 흔한 실수는 바로잡는다."""
+def _as_siblings(ctx, parent, after):
+    """앞 단계 가운데 parent 아래의 형제가 아닌 것은 그 가지에서 형제인 상위로 올리고, 없으면 뺀다."""
+    nodes, parent, out = ctx.board["nodes"], ctx.refs.get(parent, parent), []
+    for a in tasks._list(after):
+        cur = ctx.refs.get(a, a)
+        while cur in nodes and nodes[cur].get("parent") != parent:
+            cur = nodes[cur].get("parent")
+        if cur in nodes:
+            keep = a if cur == ctx.refs.get(a, a) else cur
+            if keep not in out:
+                out.append(keep)
+    return out
+
+
+def validate(board, nid, ops, allow=GRAPH_OPS, guard=None):
+    """op마다 따로 시험 적용해 오류를 표시(앞선 add의 ref는 이어서 쓴다). 흔한 실수는 바로잡는다.
+    guard(op) → 까닭 글이면 그 op는 뺀다."""
     ctx = tasks._Ctx(json.loads(json.dumps(board)), "check")
     scope = set([nid] + tasks.descendants(board, nid))
     out = []
@@ -396,6 +315,17 @@ def validate(board, nid, ops, allow=GRAPH_OPS):
                 op["parent"] = nid
             if op.get("ref"):
                 parent_of[op["ref"]] = op.get("parent")
+            keep = _as_siblings(ctx, op["parent"], op.get("after"))
+            if keep != tasks._list(op.get("after")):   # 다른 가지의 단계를 앞 단계로 적는 실수 — 노드까지 버리지 않고 연결만 고친다
+                op["after"] = keep
+                fixed = fixed or "앞 단계를 같은 상위의 것으로 바로잡음"
+        elif op.get("op") == "edge":
+            a, b = ctx.refs.get(op.get("from"), op.get("from")), ctx.refs.get(op.get("to"), op.get("to"))
+            if a in ctx.board["nodes"] and b in ctx.board["nodes"]:
+                up = _as_siblings(ctx, ctx.board["nodes"][b].get("parent"), [a])
+                if up and up[0] != op.get("from") and up[0] not in (a, b):
+                    op["from"] = up[0]
+                    fixed = "앞 단계를 같은 상위의 것으로 바로잡음"
         if op.get("op") not in allow:
             err = "허용하지 않는 op"
         elif op.get("op") != "add" and op.get("id") and ctx.refs.get(op["id"], op["id"]) not in scope:
@@ -404,6 +334,8 @@ def validate(board, nid, ops, allow=GRAPH_OPS):
             err = "대상 업무 자신은 옮기거나 지울 수 없음"
         elif op.get("op") == "move" and ctx.refs.get(op.get("parent"), op.get("parent")) not in scope:
             err = "대상 범위 밖으로 옮길 수 없음: %s" % op.get("parent")
+        if not err and guard:
+            err = guard(op)
         if not err and op.get("op") == "edge":
             a, b = ctx.refs.get(op.get("from"), op.get("from")), ctx.refs.get(op.get("to"), op.get("to"))
             if any(e["from"] == a and e["to"] == b for e in ctx.board["edges"]):
@@ -429,55 +361,65 @@ def validate(board, nid, ops, allow=GRAPH_OPS):
 
 # ---------------------------------------------------------------- 작업
 
+def _announce(rec):
+    """작업의 지금 모습을 화면에 알린다(줄에 있거나 도는 동안은 기억해 둔다)."""
+    job = {k: rec.get(k) for k in SUMMARY_KEYS}
+    with _lock:
+        if rec["state"] in ("queued", "running"):
+            _live[rec["id"]] = job
+        else:
+            _live.pop(rec["id"], None)
+    _pub({"t": "tasks_job", "job": job})
+
+
 def _apply_rec(rec, indexes, src):
     board = tasks.load()
     ops = []
     for i in indexes:
         it = rec["ops"][i]
         op = dict(it["op"])
-        if it.get("why") and op.get("op") in ("status", "add") and not op.get("note"):
+        if it.get("why") and (op.get("op") in ("status", "add") or op.get("op") == "update" and op.get("status")) and not op.get("note"):
             op["note"] = it["why"]
         ops.append(op)
+    from . import taskread
     sizes = {s["id"]: s["size"] for s in rec.get("sessions", []) if s.get("size")}
     rec["pre_rev"] = board["rev"]
     res = tasks.apply(ops, src=src, note="%s「%s」 %d건" % (
-        {"sync": "Qwen 동기화", "build": "Qwen 그래프 짜기", "prompt": "프롬프트"}.get(rec["kind"], rec["kind"]),
+        {"flow": "현행화", "sync": "Qwen 동기화", "build": "Qwen 그래프 짜기", "prompt": "프롬프트"}.get(rec["kind"], rec["kind"]),
         board["nodes"].get(rec["node"], {}).get("title", rec["node"]), len(ops)), lenient=True) if ops else {"rev": board["rev"], "skipped": []}
     if rec["kind"] != "prompt":   # 프롬프트는 대화를 읽지 않으니 읽은 위치를 건드리지 않는다
-        tasks.apply([{"op": "analyzed", "id": rec["node"], "sizes": sizes}], src=src)
+        taskread.mark(rec["node"], sizes, src)
     rec["applied"] = sorted(indexes)
     rec["n_applied"] = len(indexes) - len(res.get("skipped") or [])
     rec["applied_rev"] = res["rev"] if ops else None
     rec["skipped"] = res.get("skipped", [])
+    rec["counts"] = {}
+    for op in ops:
+        rec["counts"][op.get("op")] = rec["counts"].get(op.get("op"), 0) + 1
+    rec["changed"] = (res.get("changed") or [])[:300]      # 화면이 바뀐 노드를 짚어 준다
     return res
 
 
 def _run_graph(rec, extra_sids=None):
-    """sync / build: 변경안을 만들고 설정에 따라 바로 적용하거나 검토 대기로 둔다."""
-    board = tasks.load()
-    nid = rec["node"]
-    if nid not in board["nodes"]:
-        raise tasks.OpError("노드가 없어짐: %s" % nid)
-    rec["title"] = board["nodes"][nid]["title"]
-    sids = gather_sessions(board, nid, extra_sids)
-    prompt, used = build_prompt(board, nid, rec["kind"], sids)
-    rec["sessions"] = [{"id": s, "size": used.get(s)} for s in sids]
-    rec["prompt_chars"] = len(prompt)
+    """flow / sync / build: 대화를 읽어 변경안을 만들고(server/taskflow.py) 설정에 따라 바로 적용하거나 검토 대기로 둔다."""
+    from . import taskflow
     rec["state"] = "running"
+    rec["t0"] = time.time()
     _save(rec)
-    _pub({"t": "tasks_job", "job": {k: rec.get(k) for k in SUMMARY_KEYS}})
-    data = ask_json(SYSTEM, prompt, rec)
-    rec["summary"] = data.get("summary", "")
-    rec["ops"] = validate(tasks.load(), nid, data.get("ops") or [])
+
+    def progress(done, total, what):
+        rec["progress"] = {"done": done, "total": total, "what": what}
+        _announce(rec)
+    _announce(rec)
+    asked = taskflow.run(rec, extra_sids, progress)
     rec["n_ops"] = len(rec["ops"])
     good = [i for i, o in enumerate(rec["ops"]) if not o["error"]]
-    if tasks.settings().get("auto_apply") or rec.get("force_apply"):
-        _apply_rec(rec, good, "qwen:" + rec["kind"])
-        rec["state"] = "applied" if good else "nochange"
-    else:
-        rec["state"] = "ready" if good else "nochange"
-        if not good:   # 바꿀 것이 없어도 읽은 위치는 남긴다
-            tasks.apply([{"op": "analyzed", "id": nid, "sizes": {s["id"]: s["size"] for s in rec["sessions"] if s.get("size")}}], src="qwen")
+    if good and not (tasks.settings().get("auto_apply") or rec.get("force_apply")):
+        rec["state"] = "ready"
+        return
+    if asked or rec["sessions"]:
+        _apply_rec(rec, good, "qwen:" + rec["kind"])     # 바꿀 것이 없어도 읽은 위치는 남긴다
+    rec["state"] = "applied" if good else "nochange"
 
 
 def _run_prompt(rec):
@@ -502,7 +444,7 @@ def _run_prompt(rec):
     rec["prompt_chars"] = len(prompt)
     rec["state"] = "running"
     _save(rec)
-    _pub({"t": "tasks_job", "job": {k: rec.get(k) for k in SUMMARY_KEYS}})
+    _announce(rec)
     data = ask_json(SYSTEM_PROMPT, prompt, rec)
     rec["summary"] = data.get("summary", "")
     rec["ops"] = validate(tasks.load(), nid, data.get("ops") or [], allow=PROMPT_OPS)
@@ -576,6 +518,59 @@ def _run_place(rec):
         _set_placement(sid, place)
 
 
+def _hold(rec, e):
+    """모델이 꺼져 있어(gpu2가 다른 일을 하는 동안 등) 못 한 대화 읽기는 실패로 끝내지 않고, 켜지면 이어서 한다."""
+    if rec["kind"] not in ("flow", "sync", "build") or not isinstance(e, OSError):
+        return False
+    llmstate.up_now()                                # 방금 꺼졌으면 상태가 아직 「켜짐」일 수 있다
+    if not llmroute.available("tasks")[2]:
+        if rec.get("tries") or not llmstate.conn_error(e):
+            return False
+        rec["tries"] = 1                             # 잠깐 끊긴 것 — 한 번만 더
+    rec["state"], rec["progress"], rec["t0"] = "queued", {"done": 0, "total": 1, "what": "wait"}, None
+    _save(rec)
+    with _lock:
+        _held.append(rec)
+    _announce(rec)
+    return True
+
+
+def _release():
+    """기다리던 작업을 다시 줄에(모델이 켜졌을 때)."""
+    with _lock:
+        recs, _held[:] = list(_held), []
+    for rec in recs:
+        rec["progress"] = None
+        _announce(rec)
+        _q.put(rec)
+
+
+def cancel(jid):
+    """모델을 기다리는 작업을 그만둔다."""
+    with _lock:
+        rec = next((r for r in _held if r["id"] == jid), None)
+        if not rec:
+            raise tasks.OpError("기다리는 작업이 아닙니다")
+        _held.remove(rec)
+        for key in [k for k, v in _busy.items() if v == jid]:
+            _busy.pop(key)
+    rec["state"] = "dismissed"
+    _save(rec)
+    _announce(rec)
+    return rec
+
+
+def _resume():
+    """서버가 다시 뜨면 끝내지 못한 현행화를 이어서 한다(정리해 둔 대화는 다시 읽지 않는다)."""
+    names = sorted((f for f in os.listdir(JOB_DIR) if f.endswith(".json")), reverse=True)[:60] if os.path.isdir(JOB_DIR) else []
+    day = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 86400))
+    for f in reversed(names):
+        rec = get(f[:-5])
+        if rec and rec.get("kind") == "flow" and rec.get("state") in ("queued", "running") and rec.get("created", "") > day and rec.get("node") in tasks.load()["nodes"]:
+            rec.update(state="queued", progress=None, t0=None)
+            _enqueue(rec)
+
+
 def _worker():
     while True:
         rec = _q.get()
@@ -588,6 +583,8 @@ def _worker():
             else:
                 _run_graph(rec, [rec["sid"]] if rec.get("sid") else None)
         except Exception as e:  # noqa — 화면에 그대로 보여 준다
+            if _hold(rec, e):
+                continue
             rec["state"] = "error"
             rec["error"] = "%s: %s" % (type(e).__name__, e)
             rec["trace"] = traceback.format_exc()[-2000:]
@@ -598,9 +595,9 @@ def _worker():
             for key in (rec.get("busy"), rec.get("node"), "sid:%s" % rec.get("sid")):
                 if key and _busy.get(key) == rec["id"]:
                     _busy.pop(key, None)
-            if rec.get("node") and rec["kind"] in ("sync", "build"):
+            if rec.get("node") and rec["kind"] in ("sync", "build", "flow"):
                 _last[rec["node"]] = time.time()
-        _pub({"t": "tasks_job", "job": {k: rec.get(k) for k in SUMMARY_KEYS}})
+        _announce(rec)
         _pub({"t": "tasks", "rev": tasks.load()["rev"]})
 
 
@@ -619,15 +616,47 @@ def _enqueue(rec, front=False):
             _q.not_empty.notify()
     else:
         _q.put(rec)
-    _pub({"t": "tasks_job", "job": {k: rec.get(k) for k in SUMMARY_KEYS}})
+    _announce(rec)
     return rec
 
 
+def _sweep():
+    """현행화한 업무에 새로 오간 글이 있으면 이어서 반영한다 — 턴 끝 알림이 없는 대화(터미널·데스크톱), 실패했던 동기화,
+    서버가 다시 떠서 잊은 예약까지. 한 번에 하나만 줄에 넣는다."""
+    from . import taskflow, taskread
+    board = tasks.load()
+    st = tasks.settings(board)
+    if not st.get("auto_sync") or not store.settings().get("auto_refresh", True) or not llmroute.available("tasks")[0]:
+        return
+    now = time.time()
+    with _lock:
+        waiting = set(_busy) | {k[0] for k in _pending}
+    for nid, n in board["nodes"].items():
+        if not n.get("flow") or nid in waiting or "flow:" + nid in waiting or n.get("status") in ("done", "drop"):
+            continue
+        if now - _last.get(nid, 0) < int(st.get("min_interval") or 180):
+            continue
+        got, pos = taskflow.pick_sessions(board, nid, "sync")
+        last = [taskread.new_since(taskread.index(p), pos.get(sid, 0))["last"] for sid, p in got]
+        if last and now - max(last) >= taskflow.QUIET:
+            _enqueue(_new_rec("sync", nid, None, "follow"))
+            return
+
+
 def _scheduler():
+    swept = time.time()
     while True:
         time.sleep(3)
+        if time.time() - swept >= SWEEP:
+            swept = time.time()
+            try:
+                _sweep()
+            except Exception:  # noqa — 다음 번에 다시 본다
+                traceback.print_exc()
         if llmroute.available("tasks")[2]:
             continue                 # 업무 지도에 정한 로컬 모델이 꺼져 있는 동안은 미뤄 둔다 — 켜지면 그때 돈다
+        if _held:
+            _release()
         now = time.time()
         due = []
         with _lock:
@@ -683,7 +712,9 @@ def start():
     _started = True
     os.makedirs(JOB_DIR, exist_ok=True)
     taskconv.set_cache_file(os.path.join(tasks.STATE_DIR, "sessions_cache.json"))
-    for fn in (_worker, _scheduler, _watcher):
+    from . import taskread
+    _resume()
+    for fn in (_worker, _scheduler, _watcher, taskread.warm):
         threading.Thread(target=fn, daemon=True).start()
 
     def saver():
@@ -691,6 +722,7 @@ def start():
             time.sleep(120)
             try:
                 taskconv.save_cache()
+                taskread.save_index()
             except Exception:
                 pass
     threading.Thread(target=saver, daemon=True).start()
@@ -744,6 +776,70 @@ def run(nid, kind="sync", force_apply=False):
     return _enqueue(rec)
 
 
+def flow(nid=None, title=None, cwd=None, sessions=None, skip=None, fresh=False):
+    """현행화 — 고른 대화를 업무에 연결하고, 읽어서 그래프와 진행 상태를 맞춘다. nid가 없으면 새 업무(title)를 만든다.
+    sessions = 읽을 대화(None이면 연결된 대화 중 새로 오간 글이 있는 것), skip = 이 업무가 따라 읽지 않을 대화."""
+    from . import taskread
+    board = tasks.load()
+    if nid and nid not in board["nodes"]:
+        raise tasks.OpError("없는 노드: %s" % nid)
+    if sessions is not None:
+        sessions = [s for s in dict.fromkeys(sessions) if taskconv.find(s)]
+        if not sessions:
+            raise tasks.OpError("읽을 대화를 하나 이상 고르세요")
+        if len(sessions) > 40:
+            raise tasks.OpError("한 번에 40개까지 읽을 수 있습니다")
+    ok, why, paused = llmroute.available("tasks")
+    if not ok and not paused:
+        raise tasks.OpError(why)
+    with _lock:
+        if nid and "flow:" + nid in _busy:
+            raise tasks.OpError("이 업무는 이미 현행화하는 중입니다")
+    ops = []
+    if not nid:
+        if not (title or "").strip():
+            raise tasks.OpError("업무 이름을 적어 주세요")
+        ops.append({"op": "add", "ref": "new", "title": title.strip()[:80], "status": "doing"})
+    ref = nid or "new"
+    if sessions is not None:
+        have = set(taskread.linked(board, nid)) if nid else set()
+        add = [s for s in sessions if s not in have]
+        if add:
+            ops.append({"op": "link", "id": ref, "session": add})
+        off = [s for s in skip or [] if nid and s in (board["nodes"][nid].get("sessions") or [])]
+        if off:                      # 이 업무에 바로 연결돼 있던 대화를 골라내지 않았다 → 더는 따라 읽지 않는다
+            ops.append({"op": "unlink", "id": ref, "session": off})
+        old = ((board["nodes"][nid].get("flow") or {}).get("skip") or []) if nid else []     # 창에 안 보인 대화까지 되살아나지 않게 이어 간다
+        ops.append({"op": "flow", "id": ref, "skip": [s for s in dict.fromkeys((skip or []) + old) if s not in sessions][:200]})
+    elif nid and not board["nodes"][nid].get("flow"):
+        ops.append({"op": "flow", "id": nid})
+    if cwd and (not nid or cwd not in (board["nodes"][nid].get("projects") or [])):
+        ops.append({"op": "link", "id": ref, "project": cwd})
+    if ops:
+        res = tasks.apply(ops, src="web", note="현행화할 대화 고름 — %s" % (board["nodes"][nid]["title"] if nid else title.strip()[:80]))
+        nid = nid or res["refs"]["new"]
+    rec = _new_rec("flow", nid, None, "manual")
+    rec["title"] = tasks.load()["nodes"][nid]["title"]
+    rec["busy"] = "flow:" + nid
+    rec["fresh"] = bool(fresh)
+    if sessions is not None:
+        rec["pick"] = sessions
+    return _enqueue(rec, front=sessions is not None)
+
+
+def flow_all():
+    """새로 오간 대화가 있는 맨 위 업무를 모두 현행화한다(새 글만)."""
+    from . import taskflow
+    board = tasks.load()
+    out = []
+    for n in tasks.children(board, None):
+        with _lock:
+            busy = "flow:" + n["id"] in _busy
+        if not busy and taskflow.pick_sessions(board, n["id"], "flow")[0]:
+            out.append(flow(n["id"])["id"])
+    return out
+
+
 def prompt(nid, text, focus=None):
     """업무 지도 화면의 프롬프트 칸 — 지시대로 그래프를 바꾼다(작업 줄 맨 앞, 바로 적용)."""
     text = (text or "").strip()
@@ -786,8 +882,8 @@ def dismiss(jid):
     if not rec:
         raise tasks.OpError("없는 작업")
     if rec.get("state") == "ready":
-        sizes = {s["id"]: s["size"] for s in rec.get("sessions", []) if s.get("size")}
-        tasks.apply([{"op": "analyzed", "id": rec["node"], "sizes": sizes}], src="web")
+        from . import taskread
+        taskread.mark(rec["node"], {s["id"]: s["size"] for s in rec.get("sessions", []) if s.get("size")}, "web")
     rec["state"] = "dismissed"
     _save(rec)
     return rec
@@ -811,4 +907,4 @@ def revert(jid):
 def queue_state():
     with _lock:
         return {"pending": [{"node": k[0], "sid": k[1], "due": round(v - time.time())} for k, v in _pending.items()],
-                "busy": dict(_busy), "queued": _q.qsize()}
+                "busy": dict(_busy), "queued": _q.qsize(), "jobs": sorted(_live.values(), key=lambda j: j["id"])}

@@ -93,7 +93,7 @@ The server listens on `127.0.0.1:8198` only. Put an HTTPS reverse proxy in front
 
 - pass WebSocket upgrades (terminal), keep long responses open (SSE), and not buffer responses
 - send `X-Forwarded-Proto: https` (the login cookie gets `Secure`)
-- allow large request bodies if you attach big files (up to 300 MB; Cloudflare allows 100 MB)
+- allow large request bodies if you attach big files (up to 300 MB per file; files over 32 MB are sent in 32 MB parts, so allowing 40 MB per request is enough and Cloudflare's 100 MB limit is not hit)
 
 nginx example:
 
@@ -150,9 +150,11 @@ Tests start their own server with a throw-away data folder. **Read the run line 
 | `tests/survive_test.py` | Kill the server mid-turn and reattach | Claude Haiku |
 | `tests/archive_test.py` | Session archive (`BRIDGE_DATA` · `BRIDGE_ARCHIVE` must point at temp folders) | None |
 | `tests/sched_test.py` · `sched_live.py` | Scheduled messages · auto-resume | None · Haiku |
+| `tests/autopick_test.py` · `checkpoint_test.py` · `autopick_live.py` | Persona auto-pick · restore points | None · None · Haiku + local model |
 | `tests/llmstate_test.py` | Local-model down detection · per-feature model choice | None |
 | `tests/saferm_test.py` | "Allow all" auto-approval decisions | None |
 | `tests/projgroup_test.py` | Project groups · project window | None |
+| `tests/planreview_test.py` | Finding plans · persona review | None (fake replies) |
 | `tests/digest_test.py` · `persona_test.py` · `tidy_test.py` · `remote_test.py` | At a glance · persona · list upkeep · remote features | None (fake replies) |
 | `tests/mcpman_test.py` | MCP server management (real CLI in a temp HOME) | None |
 | `node tests/tasktext_test.mjs` | Task-map text ⇄ graph | None |

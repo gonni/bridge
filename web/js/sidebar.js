@@ -11,8 +11,10 @@ import { digestPill } from './digest.js';
 import { personaPill } from './persona.js';
 import { mcpPill } from './mcp.js';
 import { openSummary, openHandoff } from './sumup.js';
+import { fatigueTip } from './fatigue.js';
 import { t, tn, L } from './i18n.js';
 import { schedDialog, schedMark, pendingOf } from './sched.js';
+import { rewindDialog } from './rewind.js';
 
 let A = {};       // 앱이 넘겨주는 동작들
 let scrollEl, barEl, instEl;
@@ -20,13 +22,17 @@ let scrollEl, barEl, instEl;
 // ---------- 인스턴스 별칭(12-23): 같은 Bridge를 여러 원격에 띄울 때 어느 곳인지 로고 옆에 ----------
 export const instName = () => ((S.settings && S.settings.instance_name) || '').trim();
 function instHue(name) { let x = 0; for (const c of name) x = (x * 31 + c.codePointAt(0)) % 360; return x; }
+// 색은 작업자 피로도(fatigue.js): 초록 → 보라(50분, 쉴 때) → 빨강(과로). 아직 못 받았으면 이름에서 나온 색.
 function syncInst() {
   if (!instEl) return;
   const n = instName();
   instEl.hidden = !n;
   instEl.textContent = n;
-  instEl.title = t('이 Bridge 인스턴스: {0}', n) + '\n' + t('눌러서 바꾸기 (설정에서도 고칠 수 있습니다)');
-  instEl.setAttribute('style', n ? `--ih:${instHue(n)}` : '');
+  const f = S.fatigue;
+  instEl.title = t('이 Bridge 인스턴스: {0}', n) + (f ? '\n\n' + fatigueTip(f) : '') + '\n\n' + t('눌러서 바꾸기 (설정에서도 고칠 수 있습니다)');
+  instEl.setAttribute('style', n ? `--ih:${f ? f.hue : instHue(n)}` : '');
+  instEl.classList.toggle('fatigue-rest', !!(f && f.level === 'rest'));
+  instEl.classList.toggle('fatigue-danger', !!(f && f.level === 'danger'));
 }
 async function editInstName() {
   const v = await promptDlg(t('이 Bridge의 별칭'), instName(), { placeholder: t('예: 집 Mac, 회사, gpu2 — 비우면 숨김') });
@@ -59,6 +65,7 @@ export function initSidebar(actions) {
   barEl = h('div.list-bar');
   instEl = h('span.inst-name', { onclick: editInstName });
   syncInst();
+  on('fatigue', syncInst);
   side.replaceChildren(
     h('div.side-head',
       h('div.brand', h('span.brand-mark'), h('span.brand-name', { title: t('눌러서 이 Bridge의 별칭 정하기'), onclick: editInstName }, 'Bridge'), instEl, netBadge('brand'), h('span.grow'),
@@ -259,7 +266,7 @@ function projBlock(p, f) {
     const nTodo = openTodos(p);
     // 이름을 누르면 토큰 사용량, 나머지(화살표·빈 곳)를 누르면 접기/펴기
     const head = h('div.proj-head', {
-      title: p.path + '\n' + t('이름: 프로젝트 창(할 일·기획 문서·메모·문서·주소) · 화살표: 접기/펴기 · 끌어서 순서 바꾸기') + (p.note ? '\n\n' + t('메모: {0}', p.note) : ''),
+      title: p.path + '\n' + t('이름: 프로젝트 창(기획서·할 일·메모·문서·주소) · 화살표: 접기/펴기 · 끌어서 순서 바꾸기') + (p.note ? '\n\n' + t('메모: {0}', p.note) : ''),
       draggable: f ? 'false' : 'true', onclick: () => toggle(p), oncontextmenu: (e) => { e.preventDefault(); projMenu(e, p); },
       ondragstart: (e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.name); },
       ondragend: () => { dragPid = null; },
@@ -453,7 +460,8 @@ function projMenu(e, p) {
     { icon: 'inbox', label: t('이 폴더의 기존 세션 가져오기'), fn: () => A.importSessions(p.id) },
     { icon: 'term', label: t('터미널 열기 (아래 도크)'), fn: () => A.openTerminal(p.id) },
     { icon: 'folder', label: t('파일 보기'), fn: () => A.openPanel('files', p.id) },
-    { icon: 'check', label: t('할 일·기획 문서·주소 (프로젝트 창)'), fn: () => projectHub(p.id, A, 'todo') },
+    { icon: 'plan', label: t('기획서 보기·검토'), fn: () => projectHub(p.id, A, 'plan') },
+    { icon: 'check', label: t('할 일·문서·주소 (프로젝트 창)'), fn: () => projectHub(p.id, A, 'todo') },
     { icon: 'edit', label: p.note || p.roadmap ? t('추가 개발 예정·메모 보기') : t('추가 개발 예정·메모 남기기'), fn: () => projectHub(p.id, A, 'memo') },
     { icon: 'zap', label: t('토큰 사용량'), fn: () => projectHub(p.id, A, 'usage') },
     { icon: 'list', label: t('그룹: {0}', (projGroups().find((g) => g.id === groupOf(p)) || {}).name || t('없음')), fn: () => groupPick(e, p) },
@@ -500,6 +508,7 @@ export function sessMenu(e, sid) {
     { icon: 'copy', label: t('터미널에서 이어 하는 명령 복사'), fn: () => A.copyResume(sid) },
     { icon: 'clock', label: t('이 폴더의 이전 대화 이어 하기 (/resume)'), fn: () => A.resume(s.project, sid) },
     { icon: 'clock', label: t('예약 지시 (한도 초기화 뒤·정한 시각에 보내기)'), fn: () => schedDialog(sid) },
+    { icon: 'refresh', label: t('되돌릴 지점 (코드 · 대화)'), fn: () => rewindDialog(sid) },
     '-',
     { icon: 'list', label: t('대화 흐름 요약'), fn: () => openSummary(sid) },
     { icon: 'ext', label: t('맥락 이어 새 세션'), fn: () => openHandoff(sid) },

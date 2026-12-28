@@ -7,6 +7,7 @@
   id · sid · text(보낼 글) · when("reset" 한도 초기화 뒤 | "at" 정한 시각) · at(when=at 의 시각, epoch)
   target(when=reset 의 예상 초기화 시각 — 모르면 None) · auto(한도에 걸려 Bridge 가 저절로 만든 「이어 하기」)
   state("wait" 기다림 | "sent" 보냄 | "failed" 못 보냄 | "cancelled" 취소) · note(지금 상태 한 줄) · created · done_at
+  pick(이어 하다가 골라야 할 것이 나오면 페르소나가 대신 고름 — server/autopick.py)
   streak(한도 → 이어 하기 → 또 한도가 몇 번 이어졌나 — AUTO_STREAK_MAX 를 넘으면 더 만들지 않는다)
 
 한도 초기화 감지:
@@ -28,7 +29,7 @@ import time
 import traceback
 import uuid
 
-from . import config, engines, i18n, runner, store, transcript
+from . import autopick, config, engines, i18n, runner, store, transcript
 
 PATH = os.path.join(config.DATA, "schedule.json")
 PUBLISH = None            # app.main 이 HUB.publish 를 넣어 준다
@@ -174,7 +175,7 @@ def _check_now():
 
 # ---------------------------------------------------------------- 만들기·고치기
 
-def add(sid, text="", when="reset", at=None, auto=False, target=None, streak=0, note=""):
+def add(sid, text="", when="reset", at=None, auto=False, target=None, streak=0, note="", pick=None):
     s = store.session(sid)
     if not s:
         raise ValueError("세션이 없습니다")
@@ -195,7 +196,8 @@ def add(sid, text="", when="reset", at=None, auto=False, target=None, streak=0, 
     text = (text or "").strip()[:TEXT_MAX] or resume_text()
     x = {"id": uuid.uuid4().hex[:12], "sid": sid, "text": text, "when": when, "at": at if when == "at" else None,
          "target": target, "auto": bool(auto), "state": "wait", "note": note, "created": time.time(), "done_at": None,
-         "streak": int(streak or 0), "checks": 0, "next_check": 0}
+         "streak": int(streak or 0), "checks": 0, "next_check": 0,
+         "pick": autopick.usable(s) and bool(store.settings().get("auto_pick") if pick is None else pick)}
     with _lock:
         _load().append(x)
         _save()
@@ -210,7 +212,7 @@ def find(iid):
         return next((x for x in _load() if x["id"] == iid), None)
 
 
-def update(iid, text=None, when=None, at=None):
+def update(iid, text=None, when=None, at=None, pick=None):
     with _lock:
         x = find(iid)
         if not x or x.get("state") != "wait":
@@ -232,6 +234,8 @@ def update(iid, text=None, when=None, at=None):
                 x["target"] = t if t and t > time.time() else None
             x["when"] = when
             x["next_check"] = 0
+        if pick is not None:
+            x["pick"] = bool(pick) and autopick.usable(store.session(x["sid"]))
         x["auto"] = False if text is not None else x.get("auto")   # 손으로 고친 것은 사용자 예약
         _save()
     _pub()
@@ -327,7 +331,8 @@ def on_limit(sid, info=None, text=""):
                 PUBLISH({"t": "note", "sid": sid, "level": "warn",
                          "text": i18n.tr("한도 초기화 뒤 자동 이어 하기가 %d번 잇달아 다시 한도에 걸려 더 예약하지 않습니다 — 직접 예약하거나 보내세요") % streak}, sid)
             return None
-        x = add(sid, resume_text(), "reset", auto=True, target=target, streak=streak, note="한도에 걸려 자동으로 예약함")
+        x = add(sid, resume_text(), "reset", auto=True, target=target, streak=streak, note="한도에 걸려 자동으로 예약함",
+                pick=True if autopick.state(sid) else None)       # 자동 선택으로 돌던 중 다시 한도 — 다음에도 이어서
         if PUBLISH:
             when = time.strftime("%m-%d %H:%M", time.localtime(target)) if target else i18n.tr("확인되는 대로")
             PUBLISH({"t": "note", "sid": sid, "level": "warn",
@@ -419,6 +424,16 @@ def tick(now=None):
             changed = changed or before != (x.get("note"), x.get("target"), x.get("next_check"))
             continue
         why = _busy(x["sid"])
+        if why and x.get("pick") and not autopick.state(x["sid"]) and autopick.cards(x["sid"]):
+            # 이미 질문 카드를 띄우고 기다리는 중 — 카드에 페르소나가 답하면 하던 턴이 그대로 이어진다
+            autopick.arm(x["sid"], x["id"])
+            changed = True
+            if x["text"].strip() == resume_text().strip():         # 「이어서 진행」은 따로 보낼 것이 없다
+                with _lock:
+                    x.pop("force", None)
+                    _finish(x, "sent", "기다리던 질문을 페르소나가 이어받음")
+                _audit("sent %s %s auto=%s (card)" % (x["id"], x["sid"], x.get("auto")))
+                continue
         if why:
             if x.get("note") != why:
                 x["note"] = why
@@ -429,7 +444,13 @@ def tick(now=None):
         try:
             if not DELIVER:
                 raise RuntimeError("보내기 연결이 없습니다")
-            DELIVER(x["sid"], x["text"])
+            if x.get("pick"):
+                autopick.arm(x["sid"], x["id"])
+            try:
+                DELIVER(x["sid"], x["text"])
+            except Exception:
+                autopick.disarm(x["sid"], "보내지 못함")
+                raise
             with _lock:
                 x.pop("force", None)
                 _finish(x, "sent", "보냄")

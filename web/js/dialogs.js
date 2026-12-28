@@ -204,7 +204,7 @@ function llmRoutesSection() {
   }
   const el = h('div',
     h('div.lr-grid', h('b', t('기본')), def, h('span.faint', t('기능 칸이 「기본 따름」이면 이 값')), ...rows),
-    h('small.faint', t('활성 로컬 모델 = 지금 떠 있는 로컬 모델(앞에 등록한 것부터). 「…일 때만」은 그 모델이 떠 있을 때만 돌고, 다른 모델이 떠 있으면 쉬었다가 돌아오면 저절로 이어집니다. Claude 는 요금제 한도를 씁니다. 한국어 정제와 결정 도우미의 페르소나 답은 로컬 모델에서만 돕니다.')));
+    h('small.faint', t('활성 로컬 모델 = 지금 떠 있는 로컬 모델(앞에 등록한 것부터). 「…일 때만」은 그 모델이 떠 있을 때만 돌고, 다른 모델이 떠 있으면 쉬었다가 돌아오면 저절로 이어집니다. Claude 는 요금제 한도를 씁니다. 한국어 정제, 결정 도우미의 페르소나 답, 기획서의 내 페르소나 검토는 로컬 모델에서만 돕니다.')));
   const value = () => {
     const out = {};
     if (def.value) out['*'] = def.value;
@@ -223,6 +223,8 @@ export function settings() {
   const allowAll = h('input', { type: 'checkbox', checked: st.auto_allow_bypass !== false });
   const saferm = h('input', { type: 'checkbox', checked: st.auto_safe_rm !== false });
   const autoResume = h('input', { type: 'checkbox', checked: st.auto_resume !== false });
+  const autoPick = h('input', { type: 'checkbox', checked: !!st.auto_pick });
+  const pickRisky = h('input', { type: 'checkbox', checked: !!st.auto_pick_risky });
   const saferRow = h('label.check', saferm, t('「모두 허용」 세션에서 안전한 rm은 묻지 않고 허용'), h('span.faint', ' ' + t('(위를 껐을 때만 씁니다. 대상이 /tmp·프로젝트 폴더 안의 고정 경로일 때만, 변수·~·.. 가 섞이면 묻습니다)')));
   const syncSafer = () => saferRow.classList.toggle('dim', allowAll.checked);
   allowAll.addEventListener('change', syncSafer);
@@ -241,7 +243,7 @@ export function settings() {
   const nw = h('input.input', { type: 'password', placeholder: t('새 비밀번호(10자 이상)'), autocomplete: 'new-password' });
   const save = async () => {
     try {
-      const r = await api('/api/settings', { default_backend: backend.value, default_model: model.value, default_mode: mode.value, default_effort: effort.value, idle_minutes: Math.max(0, parseInt(idle.value || '0', 10)), enter_sends: enter.checked, auto_allow_bypass: allowAll.checked, auto_safe_rm: saferm.checked, auto_resume: autoResume.checked, auto_title: autoTitle.checked, auto_refresh: autoAll.checked, auto_archive_days: Math.max(0, parseFloat(arcDays.value || '0') || 0), lang: langSel.value, instance_name: inst.value, ...(routes ? { llm_routes: routes.value() } : {}) });
+      const r = await api('/api/settings', { default_backend: backend.value, default_model: model.value, default_mode: mode.value, default_effort: effort.value, idle_minutes: Math.max(0, parseInt(idle.value || '0', 10)), enter_sends: enter.checked, auto_allow_bypass: allowAll.checked, auto_safe_rm: saferm.checked, auto_resume: autoResume.checked, auto_pick: autoPick.checked, auto_pick_risky: pickRisky.checked, auto_title: autoTitle.checked, auto_refresh: autoAll.checked, auto_archive_days: Math.max(0, parseFloat(arcDays.value || '0') || 0), lang: langSel.value, instance_name: inst.value, ...(routes ? { llm_routes: routes.value() } : {}) });
       S.settings = r.settings;
       emit('state');   // 로고 옆 별칭·탭 제목을 바로
       if (r.llm_routes) S.llmRoutes = r.llm_routes;
@@ -276,6 +278,8 @@ export function settings() {
       h('label.check', allowAll, t('「모두 허용」 세션에서는 CLI의 안전 확인도 묻지 않고 허용'), h('span.faint', ' ' + t('(bash -c 속 rm, $( ) 대상 rm, .git 쓰기 등. 질문·계획 승인은 그대로 묻고, / · ~ · /Users 같은 뿌리 경로를 지우는 rm만 묻습니다)'))),
       saferRow,
       h('label.check', autoResume, t('Claude 한도에 걸려 멈추면 초기화 뒤 자동으로 이어 하기'), h('span.faint', ' ' + t('(Bridge 서버가 한도 초기화를 확인하면 그 세션에 「이어서 진행」을 보냅니다. 보낼 글·시각은 세션 메뉴 「예약 지시」에서 고칠 수 있음)'))),
+      h('label.check', autoPick, t('이어 하다가 골라야 할 것이 나오면 페르소나가 대신 고르고 계속'), h('span.faint', ' ' + t('(새 예약의 기본값. 고르기 전마다 코드를 커밋하고 되돌릴 지점을 만듭니다. 페르소나 분석과 로컬 모델이 있어야 하고, 예약마다 따로 켜고 끌 수 있음)'))),
+      h('label.check', { style: { marginLeft: '22px' } }, pickRisky, t('되돌릴 수 없는 선택도 대신 고르기'), h('span.faint', ' ' + t('(끄면 배포·푸시·외부 전송·폴더 밖 삭제가 걸린 선택은 남겨 두고 알림을 보냅니다)'))),
       h('label.check', notif, t('다른 세션이 끝나거나 응답을 기다리면 브라우저 알림'), h('span.faint', ' ' + t('(지금 권한: {0})', { granted: t('허용'), denied: t('막힘'), default: t('아직 묻지 않음'), unsupported: t('지원 안 함') }[perm]))),
       h('div.sect-h', { style: { padding: '6px 0 0' } }, t('앱 푸시(브라우저를 닫아도 알림)')),
       pushSection(),

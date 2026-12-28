@@ -147,7 +147,7 @@ print("[질의 요약]")
 calls = []
 
 
-def fake_ask(system, prompt, rec):
+def fake_ask(system, prompt, rec, **_kw):
     calls.append(prompt)
     return {"title": "화면 개선", "points": ["질의 띠 요약", "5시간 사용처", " "]}
 
@@ -324,6 +324,25 @@ r, _ = req("POST", "/api/files/put?project=%s&path=&name=x.txt" % pid, body=b"x"
 check("X-Bridge 없으면 거절", r.status == 403)
 r, _ = req("POST", "/api/files/put?project=%s&path=&name=sub" % pid, body=b"x", headers=P)
 check("폴더 이름과 겹치면 409", r.status == 409)
+UPID = "ab" * 16
+r, _ = req("POST", "/api/upload/part?up=%s&off=0" % UPID, body=b"12345", headers=P)
+r2, _ = req("POST", "/api/upload/part?up=%s&off=5" % UPID, body=b"xx", headers=P)
+r3, _ = req("POST", "/api/upload/part?up=%s&off=5" % UPID, body=b"6789", headers=P)
+check("조각 올리기(같은 조각 다시 보내기)", (r.status, r2.status, r3.status) == (200, 200, 200))
+r, _ = req("POST", "/api/upload/part?up=%s&off=99" % UPID, body=b"x", headers=P)
+check("건너뛴 조각 거절", r.status == 400)
+r, _ = req("POST", "/api/upload/part?up=../x&off=0", body=b"x", headers=P)
+check("이상한 조각 id 거절", r.status == 400)
+r, _ = req("POST", "/api/files/put?project=%s&path=&name=big.bin&up=%s&size=10" % (pid, UPID), body=b"", headers=P)
+check("길이가 다르면 거절", r.status == 400 and not os.path.exists(os.path.join(proot, "big.bin")))
+r, _ = req("POST", "/api/files/put?project=%s&path=&name=keep.txt&up=%s&size=9" % (pid, UPID), body=b"", headers=P)
+check("조각도 있으면 409", r.status == 409)
+r, _ = req("POST", "/api/files/put?project=%s&path=&name=big.bin&up=%s&size=9" % (pid, UPID), body=b"", headers=P)
+check("409 뒤 같은 조각으로 마무리", r.status == 200 and open(os.path.join(proot, "big.bin")).read() == "123456789")
+req("POST", "/api/upload/part?up=%s&off=0" % UPID, body=b"att", headers=P)
+r, data = req("POST", "/api/upload?sid=11111111-2222-4333-8444-555555555555&up=%s&size=3" % UPID, body=b"", headers=dict(P, **{"X-Filename": "a.bin"}))
+check("첨부도 조각으로", r.status == 200 and open(json.loads(data)["path"]).read() == "att", data)
+check("남은 조각 없음", not os.listdir(os.path.join(config.DATA, "parts")))
 check("남은 .part 없음", not [f for _, _, fs in os.walk(proot) for f in fs if f.endswith(".bridge-part")])
 r, data = req("GET", "/api/files/zip?project=%s&path=" % pid)
 names = zipfile.ZipFile(io.BytesIO(data)).namelist() if r.status == 200 else []

@@ -4,7 +4,8 @@ Bridge 서버(화면·자동 동기화)와 명령줄 도구(tb)가 같은 파일
 「읽기 → 바꾸기 → 임시 파일 → 이름 바꾸기」로 하고, 바꾸기 직전 판을 snap/에 남겨 되돌릴 수 있다.
 
 노드:  id, parent(None = 맨 위 업무), title, detail, status, tags, projects, sessions,
-       log[{t, text, src}], order, created, updated, analyzed{t, sizes{sid: 바이트}}
+       log[{t, text, src}], order, created, updated, analyzed{t, sizes{sid: 바이트}},
+       flow{t, skip[sid]} — 「현행화」로 대화를 골라 맞춘 업무(뒤로는 새로 오간 글만 이어서 반영), skip = 고르지 않은 대화
 연결선: {from, to} — 같은 부모 아래 형제끼리만. from이 끝나야 to를 시작한다(순차).
        선이 없는 형제끼리는 병렬로 본다.
 """
@@ -295,6 +296,12 @@ def _apply_one(ctx, op):
                     cur.append(v)
                 elif kind == "unlink" and v in cur:
                     cur.remove(v)
+                if key == "session" and node.get("flow"):      # 끊은 대화는 폴더를 따라 다시 읽지 않는다
+                    sk = node["flow"].setdefault("skip", [])
+                    if kind == "unlink" and v not in sk:
+                        sk.append(v)
+                    elif kind == "link" and v in sk:
+                        sk.remove(v)
         _touch(node)
     elif kind in ("edge", "unedge"):
         a, b = ctx.rid(op.get("from")), ctx.rid(op.get("to"))
@@ -320,8 +327,10 @@ def _apply_one(ctx, op):
         for g in gone:
             bd["nodes"].pop(g, None)
         bd["edges"] = [e for e in bd["edges"] if e["from"] not in gone and e["to"] not in gone]
-    elif kind == "analyzed":
-        node["analyzed"] = {"t": now(), "sizes": op.get("sizes") or {}}
+    elif kind == "analyzed":     # 이번에 읽은 대화의 위치만 바꾼다 — 예전엔 통째로 갈아 끼워, 이번에 안 읽은 대화의 위치가 사라졌다
+        node["analyzed"] = {"t": now(), "sizes": {**((node.get("analyzed") or {}).get("sizes") or {}), **(op.get("sizes") or {})}}
+    elif kind == "flow":
+        node["flow"] = {"t": (node.get("flow") or {}).get("t") or now(), "skip": _list(op.get("skip"))}
     elif kind == "settings":
         s = bd.setdefault("settings", dict(DEFAULT_SETTINGS))
         for k in DEFAULT_SETTINGS:
@@ -374,6 +383,25 @@ def apply(ops, src="web", note=None, lenient=False):
                 "results": results, "skipped": skipped}
 
 
+def fill_positions(fill):
+    """{노드: {세션: 바이트}} — 비어 있는 읽은 위치만 채운다(판 번호·읽은 때는 그대로). 한 번 하면 다시 하지 않게 표시한다."""
+    n = 0
+    with _locked():
+        board = load()
+        for nid, sizes in fill.items():
+            an = (board["nodes"].get(nid) or {}).get("analyzed")
+            if not an:
+                continue
+            cur = an.setdefault("sizes", {})
+            for sid, sz in sizes.items():
+                if sid not in cur:
+                    cur[sid] = sz
+                    n += 1
+        board["reads_v"] = 2
+        _write(board)
+    return n
+
+
 def _short(op):
     o = {k: v for k, v in op.items() if k not in ("detail",)}
     for k, v in list(o.items()):
@@ -396,6 +424,8 @@ def undo(src="web"):
         _snapshot(board)
         prev["rev"] = board["rev"] + 1
         prev["undo_base"] = base - 1
+        if board.get("reads_v"):
+            prev["reads_v"] = board["reads_v"]
         prev["updated"] = now()
         _write(prev)
         _history({"rev": prev["rev"], "t": now(), "src": src, "note": "되돌리기 → 판 %d 내용" % (base - 1)})

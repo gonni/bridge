@@ -52,13 +52,30 @@
 .sb-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 .sb-bar i.hi { background: var(--warn); } .sb-bar i.max { background: var(--bad); } .sb-bar i.rec { background: var(--ok); }
 .sb-meter .sb-num { min-width: 3.5ch; text-align: right; }
+/* 작업자 에너지(fatigue.js) — 칸이 나뉜 막대, 남은 만큼 참. 색은 피로도(--fh: 초록 → 보라 → 빨강) */
+.energy { --fh: 130; position: relative; display: inline-block; flex: none; width: 74px; height: 11px; padding: 1px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--bg-3); overflow: hidden; }
+.energy i { display: block; height: 100%; border-radius: 2px; background: hsl(var(--fh) 62% 50%); transition: width .8s, background-color 2s; }
+.energy::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), var(--bg-2) calc(10% - 1px) 10%); }
+.energy.big { width: 100%; height: 16px; border-radius: 6px; }
+.sb-energy .sb-num { min-width: 4ch; text-align: right; }
+.sb-energy.danger .energy { border-color: var(--bad); animation: energy-low 1.6s ease-in-out infinite; }
+@keyframes energy-low { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .sb-energy.danger .energy { animation: none; } }
 .sb-st > b { font-variant-numeric: tabular-nums; }
 .sb-st.busy { color: var(--bad); } .sb-st.ask { color: var(--warn); } .sb-st.error { color: var(--bad); } .sb-st.unread { color: var(--ok); }
 .sb-st .st-dot { width: 11px; height: 11px; }
-@media (max-width: 1100px) { .sbar .hide-md { display: none; } }
-@media (max-width: 860px) {
+@media (max-width: 1700px) { .sb-energy .sb-t { display: none; } }   /* 몇 분째인지는 올려 보기·누르기에 — 칸이 다 차면 오른쪽 단추를 덮는다 */
+@media (max-width: 1500px) { .sb-energy > b { display: none; } }
+@media (max-width: 1280px) {
   .sbar { overflow-x: auto; scrollbar-width: none; }
   .sbar::-webkit-scrollbar { display: none; }
+  .sb-l, .sb-r { flex: none; }          /* 줄어들며 서로 겹치지 않게 — 넘치면 옆으로 민다 */
+  .sb-m { flex: 1 0 auto; }
+  .energy { width: 46px; }
+  .energy.big { width: 100%; }
+}
+@media (max-width: 1100px) { .sbar .hide-md { display: none; } }
+@media (max-width: 860px) {
   :root { --sbar-h: 32px; }
   .sb-item { padding: 0 7px; }
   .sb-gl, .sb-gcell .sb-num, .sb-k { display: none; }

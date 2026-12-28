@@ -55,3 +55,34 @@
 .composer .resume-btn svg { width: 15px; height: 15px; }
 @container composer (max-width: 760px) { .composer .resume-btn .lbl { display: none; } .composer .resume-btn { padding: 0 6px; } }
 .sched-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* 페르소나 자동 선택 · 되돌릴 지점(rewind.js) */
+.sched-bar .sb-pick { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.cp-mark { align-self: stretch; border: 1px dashed var(--accent); border-radius: 10px; padding: 7px 10px; font-size: 13px; background: color-mix(in srgb, var(--accent-soft) 40%, transparent); }
+.cp-mark > summary, .cp-item > summary { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; cursor: pointer; list-style: none; }
+.cp-mark > summary::-webkit-details-marker, .cp-item > summary::-webkit-details-marker { display: none; }
+.cp-mark > summary > svg, .cp-item > summary > svg { width: 15px; height: 15px; color: var(--accent); flex: none; }
+.cp-mark .grow { flex: 1; }
+.cp-mark .btn svg { width: 13px; height: 13px; }
+.cp-pick { margin: 7px 0 0 22px; display: flex; flex-direction: column; gap: 2px; }
+.cp-pick .q { color: var(--ink-2); }
+.cp-pick .a { display: flex; align-items: center; gap: 6px; }
+.cp-pick .a b { min-width: 0; overflow-wrap: anywhere; }
+.cp-pick .a .chip { flex: none; }
+.cp-pick .a svg { width: 13px; height: 13px; color: var(--accent); flex: none; }
+.cp-code { margin: 7px 0 0 22px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2); }
+.cp-code svg { width: 13px; height: 13px; flex: none; }
+.cp-body { display: flex; flex-direction: column; gap: 10px; }
+.cp-list { display: flex; flex-direction: column; gap: 6px; }
+.cp-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; background: var(--bg-2); }
+.cp-item[open] { border-color: var(--accent); }
+.cp-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.cp-item[open] .cp-sum { visibility: hidden; }
+.cp-detail { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; }
+.cp-files { max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.cp-files > div { display: flex; align-items: center; gap: 6px; }
+.cp-files svg { width: 12px; height: 12px; flex: none; color: var(--mute); }
+.cp-files .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-files small { flex: none; }
+.cp-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.bubble.auto-pick { border: 1px dashed var(--accent); }

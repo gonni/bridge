@@ -93,7 +93,7 @@ BRIDGE_QWEN_METRICS=http://gpu-box:8001/metrics          # 선택: 하루 사용
 
 - WebSocket 업그레이드(터미널), 긴 응답 유지(SSE), 응답 버퍼링 끄기
 - `X-Forwarded-Proto: https` 전달(로그인 쿠키에 `Secure`가 붙음)
-- 큰 첨부를 쓸 거라면 큰 요청 본문 허용(최대 300MB, Cloudflare는 100MB까지)
+- 큰 첨부를 쓸 거라면 큰 요청 본문 허용(파일 하나 최대 300MB, 32MB 넘는 파일은 32MB 조각으로 나눠 보내므로 요청 하나는 40MB면 충분 — Cloudflare 100MB 제한에 걸리지 않음)
 
 nginx 예:
 
@@ -150,9 +150,11 @@ Bridge는 화면이 있는 원격 셸입니다. 들어온 사람은 내 macOS �
 | `tests/survive_test.py` | 턴 도중 서버를 죽이고 다시 붙기 | Claude Haiku |
 | `tests/archive_test.py` | 세션 보관(`BRIDGE_DATA`·`BRIDGE_ARCHIVE`를 꼭 임시 폴더로) | 없음 |
 | `tests/sched_test.py` · `sched_live.py` | 예약 지시 · 자동 이어 하기 | 없음 · Haiku |
+| `tests/autopick_test.py` · `checkpoint_test.py` · `autopick_live.py` | 페르소나 자동 선택 · 되돌릴 지점 | 없음 · 없음 · Haiku + 로컬 모델 |
 | `tests/llmstate_test.py` | 로컬 모델 꺼짐 감시 · 기능별 모델 고르기 | 없음 |
 | `tests/saferm_test.py` | 「모두 허용」 자동 허용 판정 | 없음 |
 | `tests/projgroup_test.py` | 프로젝트 그룹 · 프로젝트 창 | 없음 |
+| `tests/planreview_test.py` | 기획서 찾기 · 페르소나 검토 | 없음(가짜 응답) |
 | `tests/digest_test.py` · `persona_test.py` · `tidy_test.py` · `remote_test.py` | 한눈에 · 페르소나 · 목록 정리 · 원격 작업 기능 | 없음(가짜 응답) |
 | `tests/mcpman_test.py` | MCP 서버 관리(임시 HOME에서 진짜 CLI) | 없음 |
 | `node tests/tasktext_test.mjs` | 업무 지도 텍스트 ⇄ 그래프 | 없음 |
